@@ -1,9 +1,9 @@
 import { t as tr } from './i18n'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
-  BringToFront, Captions, ChevronsDownUp, ClipboardCopy, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
+  BringToFront, Captions, ChevronsDownUp, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
   ChartSpline, Copy, Expand, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
 import { strokePath } from './ink'
@@ -17,7 +17,7 @@ import { MdEditor, NoteMd } from './NoteMd'
 import CtxMenu from './CtxMenu'
 import ColorPick from './ColorPick'
 import { Slider } from './controls'
-import { DEFAULT_FONT, DEFAULT_SIZE, FONT_STACK, looksTurkish, stepSize, type FontKey } from './fonts'
+import { DEFAULT_FONT, DEFAULT_SIZE, FONT_GROUPS, FONT_SCALE, FONT_STACK, looksTurkish, stepSize, type FontKey } from './fonts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'graph' | 'image' | 'arrow' | 'pen' | 'eraser'
 type Pt = { x: number; y: number }
@@ -36,8 +36,36 @@ export const GRIDS: BoardGrid[] = ['none', 'dots', 'squares', 'major']
 const gridName = (g: BoardGrid) => ({ none: tr('No lines'), dots: tr('Dots'), squares: tr('Squares'), major: tr('Squares, every fifth bolder') })[g]
 const bgName = (c: ChalkBg | 'paper') => ({ paper: tr('Paper'), black: tr('Black'), slate: tr('Slate'), green: tr('Green board'), navy: tr('Navy') })[c]
 
-const FONT_KEYS: FontKey[] = ['serif', 'sans', 'mono', 'hand', 'print', 'chalk', 'chalkhead']
-const fontName = (k: FontKey) => ({ serif: tr('Serif'), sans: tr('Sans'), mono: tr('Typewriter'), hand: tr('Handwriting'), print: tr('Neat handwriting'), chalk: tr('Chalk'), chalkhead: tr('Chalk titles') })[k]
+type ImageItem = Extract<CanvasItem, { type: 'image' }>
+type Rect = { x: number; y: number; w: number; h: number }
+/** a picture's adjustments as a CSS filter */
+const imgFilter = (it: ImageItem) => {
+  const f = [it.invert ? 'invert(1)' : '', it.bright !== undefined ? `brightness(${it.bright / 100})` : '', it.contrast !== undefined ? `contrast(${it.contrast / 100})` : '',
+    it.sat !== undefined ? `saturate(${it.sat / 100})` : ''].filter(Boolean).join(' ')
+  return f || undefined
+}
+/** the whole picture, in board px, of a picture cropped to its card */
+const fullRect = (it: ImageItem): Rect => {
+  const c = it.crop ?? { x: 0, y: 0, w: 1, h: 1 }
+  const w = it.w / c.w, h = it.h / c.h
+  return { x: it.x - c.x * w, y: it.y - c.y * h, w, h }
+}
+/** the <img> inside a card, showing only the cropped part */
+const cropStyle = (it: ImageItem, filter?: string): CSSProperties => {
+  const c = it.crop
+  return c ? { position: 'absolute', width: `${100 / c.w}%`, height: `${100 / c.h}%`, left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%`, objectFit: 'fill', filter }
+    : { filter }
+}
+const IMAGE_LOOK_KEYS = ['blend', 'invert', 'bright', 'contrast', 'sat', 'opacity', 'glow', 'radius', 'border'] as const
+
+const FONT_KEYS: FontKey[] = FONT_GROUPS.flatMap((g) => g.keys)
+const fontName = (k: FontKey): string => ({
+  serif: tr('Serif'), sans: tr('Sans'), mono: tr('Typewriter'), oldprint: tr('19th-century print'), caslon: tr('18th-century print'),
+  hand: tr('Handwriting'), print: tr('Neat handwriting'), notebook: tr('Notebook'), fineline: tr('Fine pen'), marker: tr('Felt pen'),
+  quill: tr('Quill (1800s)'), copperplate: tr('Copperplate'), formal: tr('Formal script'), letter: tr('Old letter'), scrawl: tr('Quick notes'),
+  chalk: tr('Chalk'), chalkhead: tr('Chalk titles'),
+} satisfies Record<FontKey, string>)[k]
+const groupName = (g: (typeof FONT_GROUPS)[number]['group']) => ({ print: tr('Print'), hand: tr('Handwritten'), ink: tr('1800s · ink'), board: tr('Blackboard') })[g]
 
 /** turning: a slider, and the angles one wants most */
 function RotPanel({ rot, onRot }: { rot: number; onRot: (deg: number, merge?: string) => void }) {
@@ -150,6 +178,8 @@ type Drag =
   | { k: 'arrow'; from: End; to: Pt }
   | { k: 'bend'; start: Board; id: string }
   | { k: 'rotate'; start: Board; id: string; cx: number; cy: number }
+  | { k: 'crop'; start: Board; id: string; dir: string; full: Rect; r0: Rect; sx: number; sy: number }
+  | { k: 'cropPan'; start: Board; id: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'marquee'; a: Pt; b: Pt }
 
 /** An editable board: cards of text (Markdown + LaTeX), graphs and images, freehand ink, and arrows that stay
@@ -198,8 +228,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   /** the board's own right-click menu: where it opened (screen) and the board point under it */
   const [menu, setMenu] = useState<{ x: number; y: number; at: Pt } | null>(null)
   const [capEdit, setCapEdit] = useState<string | null>(null)
+  /** the picture being cropped: its card's edges are the crop, the rest of it shows faintly around */
+  const [cropId, setCropId] = useState<string | null>(null)
   /** which small window under the selection toolbar is open */
-  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot'>(null)
+  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot' | 'img'>(null)
+  /** what the font window sets: the text, the formulas or the code */
+  const [fontFor, setFontFor] = useState<'text' | 'math' | 'code'>('text')
   /** full screen: 'api' when the browser shows the board alone, 'css' when it covers the window instead (the browser
    *  said no); `fullZoom` undoes the zoom of the page the board sits in, so it is drawn at 100 % */
   const [full, setFull] = useState<null | 'api' | 'css'>(null)
@@ -207,10 +241,14 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [note, setNote] = useState<string | null>(null)   // a line over the board: how to leave, or a message the app sent
   /** the board's size as last seen, and until when a change of size should keep the middle in the middle */
   const lastSize = useRef<{ w: number; h: number } | null>(null)
+  /** the board's size on screen: the background layers cover exactly this */
+  const [view, setView] = useState({ w: 0, h: 0 })
   const keepMiddle = useRef(0)
   /** how the board behaves: a block shown full screen pans and selects like a page */
   const live = full ? 'page' : mode
   useEffect(() => setPop(null), [sel])
+  // cropping ends when the picture is no longer the one thing selected
+  useEffect(() => { if (cropId && !(sel.length === 1 && sel[0] === cropId)) setCropId(null) }, [sel, cropId])
   // the handwriting fonts load when first used: fetch them as the font list opens, so its samples show the real letters
   useEffect(() => {
     if (pop !== 'font' && !lookOpen) return
@@ -421,6 +459,50 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (!ids.size) return
     commit({ ...b, items: b.items.map((i) => (ids.has(i.id) && i.type === 'text' ? { ...i, size: stepSize(sizeOf(i), up) } : i)) })
   }
+  /** the picture's own proportions, from the <img> on the board */
+  const naturalOf = (id: string) => {
+    const img = box.current?.querySelector<HTMLImageElement>(`[data-item="${id}"] .img-frame img`)
+    return img && img.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : null
+  }
+  const startCrop = (id: string) => {
+    const it = b.items.find((i) => i.id === id)
+    if (!it || it.type !== 'image') return
+    // a picture stretched out of its proportions (Shift) gets them back first, so the crop shows it as it is
+    const n = naturalOf(id)
+    if (!it.crop && n && Math.abs(it.w / it.h - n.w / n.h) > 0.01) patchItem(id, { h: Math.round((it.w * n.h) / n.w) } as Partial<CanvasItem>)
+    setSel([id]); setPop(null); setCropId(id)
+  }
+  const resetCrop = (id: string) => {
+    const it = b.items.find((i) => i.id === id)
+    if (!it || it.type !== 'image' || !it.crop) return
+    const f = fullRect(it)
+    const { crop: _, ...rest } = it
+    commit({ ...b, items: b.items.map((i) => (i.id === id ? ({ ...rest, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) } as CanvasItem) : i)) })
+  }
+  /** a new file for a picture: its place, width and look stay; the crop goes, the height follows the new proportions */
+  const replaceImage = (id: string) => {
+    const inp = document.createElement('input')
+    inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/gif,image/webp'
+    inp.onchange = async () => {
+      const f = inp.files?.[0]
+      if (!f) return
+      const src = await api.notesUpload(f).catch((e) => { window.dispatchEvent(new CustomEvent('ctu:notify', { detail: { text: tr("The picture wasn't added: {e}", { e: e.message }), tone: 'err' } })); return null })
+      if (!src) return
+      const img = new Image()
+      img.onload = () => {
+        const cur = latest.current, it = cur.items.find((i) => i.id === id)
+        if (!it || it.type !== 'image') return
+        const { crop: _, ...rest } = it
+        commit({ ...cur, items: cur.items.map((i) => (i.id === id ? ({ ...rest, src, h: Math.round((it.w * img.naturalHeight) / Math.max(1, img.naturalWidth)) } as CanvasItem) : i)) }, cur)
+      }
+      img.src = src
+    }
+    inp.click()
+  }
+  const patchImage = (id: string, p: Partial<ImageItem>, merge?: string) => {
+    const next = { ...b, items: b.items.map((i) => { if (i.id !== id || i.type !== 'image') return i; const n = { ...i, ...p }; for (const k of Object.keys(p) as (keyof ImageItem)[]) if (n[k] === undefined) delete n[k]; return n as CanvasItem }) }
+    if (merge) commitMerged(next, merge + id); else commit(next)
+  }
   /** turning applies to the selected text cards and pictures */
   const turnable = b.items.filter((i) => sel.includes(i.id) && (i.type === 'text' || i.type === 'image'))
   const setRot = (deg: number, merge?: string) => {
@@ -451,7 +533,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const onKey = (e: React.KeyboardEvent) => {
     if (editing || labelEdit) return
     const t = e.target as HTMLElement
-    if (t.closest('input, textarea, .ctxmenu')) return
+    // keys meant for a control (a slider, a box, a small window) are not board shortcuts: an arrow key there must not
+    // also move the selection
+    if (t.closest('input, textarea, select, .ctxmenu')) return
+    if (t.closest('[role=slider], .st-pop, .glook-pop, .board-look') && !(e.ctrlKey || e.metaKey)) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
@@ -464,6 +549,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (mod || e.altKey) return
     if (e.key === ' ') { e.preventDefault(); setSpace(true); return }
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); remove(sel); return }
+    if (cropId && (e.key === 'Enter' || e.key === 'Escape')) { e.preventDefault(); setCropId(null); return }
     if (e.key === 'Escape' && full === 'css' && !sel.length && !lookOpen) { e.preventDefault(); leaveFull(); return }
     if (e.key.toLowerCase() === 'f' && mode !== 'scratch') { e.preventDefault(); toggleFull(); return }
     if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) { e.preventDefault(); fitAll(); return }
@@ -534,6 +620,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       const w = el.clientWidth, h = el.clientHeight, p = lastSize.current
       if (p && (w !== p.w || h !== p.h) && performance.now() < keepMiddle.current) setCam((c) => ({ ...c, x: c.x + (w - p.w) / 2, y: c.y + (h - p.h) / 2 }))
       lastSize.current = { w, h }
+      setView((v) => (v.w === w && v.h === h ? v : { w, h }))
     })
     ro.observe(el)
     return () => ro.disconnect()
@@ -596,6 +683,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (tool === 'graph') { add({ id: uid(), type: 'graph', fns: STARTER, x: Math.round(p.x - 320), y: Math.round(p.y - 170), w: 640, h: 320 }); return }
     if (tool === 'image') { pickImage(p); setTool('select'); return }
     // select tool
+    if (cropId) {
+      const it = b.items.find((i) => i.id === cropId)
+      const h = target.closest<HTMLElement>('.rs-crop')
+      if (it && it.type === 'image' && h) { setDrag({ k: 'crop', start: b, id: it.id, dir: h.dataset.dir!, full: fullRect(it), r0: { x: it.x, y: it.y, w: it.w, h: it.h }, sx: e.clientX, sy: e.clientY }); return }
+      if (it && it.type === 'image' && target.closest(`[data-item="${cropId}"]`)) { setDrag({ k: 'cropPan', start: b, id: it.id, full: fullRect(it), r0: { x: it.x, y: it.y, w: it.w, h: it.h }, sx: e.clientX, sy: e.clientY }); return }
+      setCropId(null)   // a click anywhere else ends cropping
+    }
     const turn = target.closest<HTMLElement>('.rs-rot')
     if (turn) {
       const id = target.closest('[data-item]')!.getAttribute('data-item')!
@@ -694,6 +788,25 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           : { ...i, w: Math.round(w), h: Math.round(h) })) })
         break
       }
+      case 'crop': case 'cropPan': {
+        const k = zoomOf(box.current), dx = (e.clientX - drag.sx) / k / cam.z, dy = (e.clientY - drag.sy) / k / cam.z
+        const F = drag.full, r = drag.r0
+        let L = r.x, T = r.y, R = r.x + r.w, B = r.y + r.h, full = F
+        if (drag.k === 'crop') {
+          // the card's edges move over the still picture, never past it, never smaller than 16 px
+          if (drag.dir.includes('w')) L = Math.min(R - 16, Math.max(F.x, r.x + dx))
+          if (drag.dir.includes('e')) R = Math.max(L + 16, Math.min(F.x + F.w, r.x + r.w + dx))
+          if (drag.dir.includes('n')) T = Math.min(B - 16, Math.max(F.y, r.y + dy))
+          if (drag.dir.includes('s')) B = Math.max(T + 16, Math.min(F.y + F.h, r.y + r.h + dy))
+        } else {
+          // the picture slides under the card, which stays where it is
+          full = { ...F, x: Math.min(r.x, Math.max(r.x + r.w - F.w, F.x + dx)), y: Math.min(r.y, Math.max(r.y + r.h - F.h, F.y + dy)) }
+        }
+        const crop = { x: (L - full.x) / full.w, y: (T - full.y) / full.h, w: (R - L) / full.w, h: (B - T) / full.h }
+        const whole = crop.x < 0.001 && crop.y < 0.001 && crop.w > 0.999 && crop.h > 0.999
+        setB({ ...drag.start, items: drag.start.items.map((i) => { if (i.id !== drag.id || i.type !== 'image') return i; const { crop: _, ...rest } = i; return { ...rest, x: L, y: T, w: R - L, h: B - T, ...(whole ? {} : { crop }) } as CanvasItem }) })
+        break
+      }
       case 'rotate': {
         // the handle points away from the middle; Shift turns in steps of 15°, and it settles on square angles nearby
         let deg = (Math.atan2(p.y - drag.cy, p.x - drag.cx) * 180) / Math.PI + 90
@@ -755,7 +868,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
       case 'erase': if (erased.current) commit(b, d.start); break
       case 'move': if (d.moved) commit(b, d.start); break
-      case 'resize': case 'bend': case 'rotate': commit(b, d.start); break
+      case 'resize': case 'bend': case 'rotate': case 'crop': case 'cropPan': commit(b, d.start); break
       case 'arrow': {
         const id = itemAt(e.clientX, e.clientY)
         const to: End = id ? { item: id } : { x: d.to.x, y: d.to.y }
@@ -800,7 +913,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     for (const k of LOOK_KEYS) if (next[k] === undefined) delete next[k]
     if (merge) commitMerged(next, merge); else commit(next)
   }
-  const lay = layers(b, cam, grid)
+  const lay = layers(b, cam, grid, view)
   const customArrowInks = [...new Set(b.arrows.map((a) => a.color).filter(isHex).map((c) => c.toLowerCase()))]
   const geos = new Map(b.arrows.map((a) => [a.id, arrowGeo(a, rect)]))
   const one = sel.length === 1 ? sel[0] : null
@@ -817,15 +930,17 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
    *  above; pinned near the top of the board when the selection is taller than the view. Its small windows open
    *  upward unless the toolbar is near the top. (Board px; the toolbar itself is drawn at screen size.) */
   const bar = (() => {
-    if (!selBox) return { y: 0, below: false, popsUp: false }
+    if (!selBox) return { y: 0, below: false, popsUp: false, sideRight: true }
     const H = box.current?.clientHeight ?? 600, z = cam.z
+    // a window that changes how the selection looks opens beside it, on the side with room, so the change can be seen
+    const sideRight = view.w - (cam.x + (selBox.x + selBox.w) * z) > 360 || cam.x + selBox.x * z < 360
     const turnable1 = sel.length === 1 && b.items.some((i) => i.id === sel[0] && (i.type === 'text' || i.type === 'image'))
     const gap = (turnable1 ? 46 : 10) / z
     const topScreen = cam.y + (selBox.y - gap) * z, bottomScreen = cam.y + (selBox.y + selBox.h + 10 / z) * z
-    if (topScreen > 52) return { y: selBox.y - gap, below: false, popsUp: topScreen > 330 }
-    if (bottomScreen < H - 120) return { y: selBox.y + selBox.h + 10 / z, below: true, popsUp: bottomScreen > 330 }
+    if (topScreen > 52) return { y: selBox.y - gap, below: false, popsUp: topScreen > 330, sideRight }
+    if (bottomScreen < H - 120) return { y: selBox.y + selBox.h + 10 / z, below: true, popsUp: bottomScreen > 330, sideRight }
     const pinned = (56 - cam.y) / z
-    return { y: pinned, below: true, popsUp: false }
+    return { y: pinned, below: true, popsUp: false, sideRight }
   })()
   const preview = drag?.k === 'arrow' ? arrowGeo({ id: '_', from: drag.from, to: { x: drag.to.x, y: drag.to.y }, bend: 0.12 }, rect) : null
 
@@ -888,10 +1003,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           <feDisplacementMap in="grain" in2="n" scale="1.1" xChannelSelector="R" yChannelSelector="G" />
         </filter>
       </svg>
-      <div className="board-grid" aria-hidden style={lay.grid} />
-      {lay.dust && <div className="board-dust" aria-hidden style={lay.dust} />}
-      {b.vignette && <div className="board-vignette" aria-hidden />}
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` }}>
+        {/* the board itself, inside the zoomed world so pictures can blend with it (see layers) */}
+        <div className="board-paper" aria-hidden style={lay.paper} />
+        <div className="board-grid" aria-hidden style={lay.grid} />
+        {lay.dust && <div className="board-dust" aria-hidden style={lay.dust} />}
+        {lay.vignette && <div className="board-vignette" aria-hidden style={lay.vignette} />}
         <svg className="ink-layer" aria-hidden>
           <defs>
             {[...INKS, ...customArrowInks].map((c) => (
@@ -934,8 +1051,14 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           ) : <div key={a.id} className="arrow-label" data-arrow={a.id} style={{ left: g.mid.x, top: g.mid.y }}>{a.label}</div>
         })}
 
+        {cropId && (() => {
+          const it = b.items.find((i) => i.id === cropId)
+          if (!it || it.type !== 'image') return null
+          const f = fullRect(it)
+          return <img className="crop-ghost" src={it.src} alt="" draggable={false} style={{ left: f.x, top: f.y, width: f.w, height: f.h, filter: imgFilter(it) }} />
+        })()}
         {b.items.map((it) => (
-          <Item key={it.id} it={it} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? ['se'] : ['e', 's', 'se']} graphEdit={graphEdit === it.id} setGraphEdit={(on) => setGraphEdit(on ? it.id : null)} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id} z={cam.z} tool={tool}
+          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? ['se'] : ['e', 's', 'se']} graphEdit={graphEdit === it.id} setGraphEdit={(on) => setGraphEdit(on ? it.id : null)} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id} z={cam.z} tool={tool}
             onSize={(w, h) => { const s = sizes.current.get(it.id); if (!s || s.w !== w || s.h !== h) { sizes.current.set(it.id, { w, h }); bump((x) => x + 1) } }}
             onText={(md) => patchItem(it.id, { md } as Partial<CanvasItem>, false)}
             onEndEdit={endEdit}
@@ -955,8 +1078,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         })()}
 
         {sel.length > 0 && selBox && !editing && tool === 'select' && !drag && !menu && !capEdit && mode !== 'scratch' && (
-          <div className={'sel-tools' + (bar.popsUp ? ' pops-up' : '')} role="toolbar" aria-label={tr('Selection')}
-            style={{ left: selBox.x + selBox.w / 2, top: bar.y, transform: `translate(-50%, ${bar.below ? '0' : '-100%'}) scale(${1 / cam.z})`, transformOrigin: bar.below ? '50% 0' : '50% 100%' }}>
+          <div className={'sel-tools' + (bar.popsUp ? ' pops-up' : '') + (bar.sideRight ? ' side-right' : ' side-left')} role="toolbar" aria-label={tr('Selection')}
+            style={{ '--side': `${(selBox.w * cam.z) / 2 + 16}px`, left: selBox.x + selBox.w / 2, top: bar.y, transform: `translate(-50%, ${bar.below ? '0' : '-100%'}) scale(${1 / cam.z})`, transformOrigin: bar.below ? '50% 0' : '50% 100%' } as CSSProperties}>
             {textsOnly && (() => {
               const first = selTexts[0], f = fontOf(first), size = sizeOf(first)
               const same = <K extends keyof TextItem>(k: K) => selTexts.every((t) => t[k] === first[k])
@@ -976,22 +1099,51 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
                   <span className="st-sep" />
                 </>}
                 <span className="st-group" role="group" aria-label={tr('Type')}>
-                  {anchor('font', tr('Font'), <><span className="st-font-name" style={{ fontFamily: FONT_STACK[f] }}>{same('font') ? fontName(f) : tr('Mixed')}</span><span className="st-caret" aria-hidden>▾</span></>, () => <>
-                    <span className="font-list" role="radiogroup" aria-label={tr('Font')}>
-                      {FONT_KEYS.map((k) => (
-                        <button key={k} role="radio" aria-checked={same('font') && f === k} className={'font-row' + (same('font') && f === k ? ' on' : '')}
-                          onClick={() => patchTexts({ font: k === (b.textFont ?? DEFAULT_FONT) ? undefined : k })}>
-                          <span className="fr-sample" style={{ fontFamily: FONT_STACK[k] }}>Aa Ğğ Şş İı</span><span className="fr-name">{fontName(k)}</span>
-                        </button>
-                      ))}
-                    </span>
-                    <span className="font-opts">
-                      <button className={'chip' + (first.caps ? ' on' : '')} aria-pressed={!!first.caps} onClick={() => patchTexts({ caps: first.caps ? undefined : true })}>{tr('ALL CAPITALS')}</button>
-                      <button className={'chip' + (first.chalky ? ' on' : '')} aria-pressed={!!first.chalky} title={tr('A grain like chalk on a board')} onClick={() => patchTexts({ chalky: first.chalky ? undefined : true })}>{tr('Chalk grain')}</button>
-                    </span>
-                    <button className="btn ghost sm font-default" title={tr('New and unstyled cards on this board use this font and size')}
-                      onClick={() => setLook({ textFont: f === DEFAULT_FONT ? undefined : f, textSize: size === DEFAULT_SIZE ? undefined : size })}>{tr('Use for the whole board')}</button>
-                  </>, 'btn ghost sm st-font')}
+                  {anchor('font', tr('Font'), <><span className="st-font-name" style={{ fontFamily: FONT_STACK[f] }}>{same('font') ? fontName(f) : tr('Mixed')}</span><span className="st-caret" aria-hidden>▾</span></>, () => {
+                    // one list of fonts for three things: the words, the formulas, the code
+                    const mathNow = first.math ?? (b.mathFollows ? 'same' : 'tex'), codeNow = first.code ?? 'mono'
+                    type Row = { k: string; label: string; sample: string; family: string; head?: string }
+                    const sample = fontFor === 'text' ? 'Aa Ğğ Şş İı' : fontFor === 'math' ? 'x² + y = π' : 'f(x) = x * 2'
+                    // the fonts in their groups, each group under its name
+                    const grouped: Row[] = FONT_GROUPS.flatMap((g) => g.keys.filter((k) => fontFor === 'text' || k !== 'mono')
+                      .map((k, i) => ({ k, label: fontName(k), sample, family: FONT_STACK[k], head: i === 0 ? groupName(g.group) : undefined })))
+                    const rows: Row[] = fontFor === 'text' ? grouped
+                      : fontFor === 'math'
+                        ? [{ k: 'tex', label: tr('Classic LaTeX'), sample, family: 'KaTeX_Math, KaTeX_Main, serif' }, { k: 'same', label: tr('Same as the text'), sample, family: FONT_STACK[f] }, ...grouped]
+                        : [{ k: 'mono', label: tr('Typewriter'), sample, family: FONT_STACK.mono }, { k: 'same', label: tr('Same as the text'), sample, family: FONT_STACK[f] }, ...grouped]
+                    const now = fontFor === 'text' ? (same('font') ? f : '') : fontFor === 'math' ? mathNow : codeNow
+                    const choose = (k: string) => {
+                      if (fontFor === 'text') patchTexts({ font: k === (b.textFont ?? DEFAULT_FONT) ? undefined : (k as FontKey) })
+                      else if (fontFor === 'math') patchTexts({ math: k === (b.mathFollows ? 'same' : 'tex') ? undefined : (k as FontKey | 'tex' | 'same') })
+                      else patchTexts({ code: k === 'mono' ? undefined : (k as FontKey | 'same') })
+                    }
+                    return <>
+                      <span className="seg sm font-for" role="tablist" aria-label={tr('Font for')}>
+                        {([['text', tr('Text')], ['math', tr('Formulas')], ['code', tr('Code')]] as const).map(([k, l]) => (
+                          <button key={k} role="tab" aria-selected={fontFor === k} className={fontFor === k ? 'on' : ''} onClick={() => setFontFor(k)}>{l}</button>
+                        ))}
+                      </span>
+                      <span className="font-list" role="radiogroup" aria-label={tr('Font')}>
+                        {rows.map((r) => (
+                          <Fragment key={r.k}>
+                            {r.head && <span className="fr-head" aria-hidden>{r.head}</span>}
+                            <button role="radio" aria-checked={now === r.k} className={'font-row' + (now === r.k ? ' on' : '')} onClick={() => choose(r.k)}>
+                              <span className="fr-sample" style={{ fontFamily: r.family }}>{r.sample}</span><span className="fr-name">{r.label}</span>
+                            </button>
+                          </Fragment>
+                        ))}
+                      </span>
+                      {fontFor === 'math' && <span className="tpos-hint">{tr('Fractions, roots and big brackets keep their LaTeX shapes')}</span>}
+                      {fontFor === 'text' && <>
+                        <span className="font-opts">
+                          <button className={'chip' + (first.caps ? ' on' : '')} aria-pressed={!!first.caps} onClick={() => patchTexts({ caps: first.caps ? undefined : true })}>{tr('ALL CAPITALS')}</button>
+                          <button className={'chip' + (first.chalky ? ' on' : '')} aria-pressed={!!first.chalky} title={tr('A grain like chalk on a board')} onClick={() => patchTexts({ chalky: first.chalky ? undefined : true })}>{tr('Chalk grain')}</button>
+                        </span>
+                        <button className="btn ghost sm font-default" title={tr('New and unstyled cards on this board use this font and size')}
+                          onClick={() => setLook({ textFont: f === DEFAULT_FONT ? undefined : f, textSize: size === DEFAULT_SIZE ? undefined : size })}>{tr('Use for the whole board')}</button>
+                      </>}
+                    </>
+                  }, 'btn ghost sm st-font')}
                   <span className="st-size" role="group" aria-label={tr('Text size')}>
                     <button className="icon-btn sm" title={tr('Smaller text  Ctrl Shift ,')} aria-label={tr('Smaller text')} onClick={() => resizeText(false)}><Minus size={13} strokeWidth={1.8} /></button>
                     <SizeBox value={same('size') || selTexts.length === 1 ? size : null} onSet={(v) => patchTexts({ size: v })} />
@@ -1038,9 +1190,22 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
                 </span>
               </>
             })()}
-            {selItem?.type === 'image' && (
+            {selItem?.type === 'image' && cropId === selItem.id && (
               <span className="st-group">
-                <button className="btn ghost sm" onClick={() => setCapEdit(selItem.id)}><Captions size={14} strokeWidth={1.7} />{selItem.caption ? tr('Edit caption') : tr('Add caption')}</button>
+                <span className="st-l">{tr('Drag the edges to crop; drag the picture to move it inside')}</span>
+                {selItem.crop && <button className="btn ghost sm" onClick={() => resetCrop(selItem.id)}>{tr('Whole picture')}</button>}
+                <button className="btn primary sm" onClick={() => setCropId(null)}>{tr('Done')}</button>
+              </span>
+            )}
+            {selItem?.type === 'image' && cropId !== selItem.id && (
+              <span className="st-group">
+                <button className="icon-btn sm" title={tr('Crop')} aria-label={tr('Crop')} onClick={() => startCrop(selItem.id)}><Crop size={14} strokeWidth={1.7} /></button>
+                <span className="st-anchor st-beside">
+                  <button className={'icon-btn sm' + (pop === 'img' || IMAGE_LOOK_KEYS.some((k) => selItem[k] !== undefined) ? ' on' : '')} title={tr('How the picture looks')} aria-label={tr('How the picture looks')}
+                    aria-expanded={pop === 'img'} onClick={() => setPop((p) => (p === 'img' ? null : 'img'))}><Palette size={14} strokeWidth={1.7} /></button>
+                  {pop === 'img' && <span className="st-pop pop-img" role="dialog" aria-label={tr('How the picture looks')}><ImageLook it={selItem} onPatch={(p, merge) => patchImage(selItem.id, p, merge)} /></span>}
+                </span>
+                <button className="icon-btn sm" title={selItem.caption ? tr('Edit caption') : tr('Add caption')} aria-label={selItem.caption ? tr('Edit caption') : tr('Add caption')} onClick={() => setCapEdit(selItem.id)}><Captions size={14} strokeWidth={1.7} /></button>
                 <span className="st-anchor">
                   <button className={'icon-btn sm' + (pop === 'rot' ? ' on' : '')} title={tr('Turn')} aria-label={tr('Turn')} aria-expanded={pop === 'rot'} onClick={() => setPop((p) => (p === 'rot' ? null : 'rot'))}><RotateCw size={14} strokeWidth={1.7} /></button>
                   {pop === 'rot' && <span className="st-pop pop-rot" role="dialog" aria-label={tr('Turn')}><RotPanel rot={selItem.rot ?? 0} onRot={setRot} /></span>}
@@ -1193,11 +1358,18 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           )}
 
           <div className="bl-h">{tr('Text on this board')}</div>
-          <div className="bl-row bl-fonts">
-            {FONT_KEYS.map((k) => (
-              <button key={k} className={'chip' + ((b.textFont ?? DEFAULT_FONT) === k ? ' on' : '')} aria-pressed={(b.textFont ?? DEFAULT_FONT) === k} style={{ fontFamily: FONT_STACK[k] }}
-                onClick={() => setLook({ textFont: k === DEFAULT_FONT ? undefined : k })}>{fontName(k)}</button>
-            ))}
+          {FONT_GROUPS.map((g) => (
+            <div key={g.group} className="bl-row bl-fonts">
+              <span className="bl-fg">{groupName(g.group)}</span>
+              {g.keys.map((k) => (
+                <button key={k} className={'chip' + ((b.textFont ?? DEFAULT_FONT) === k ? ' on' : '')} aria-pressed={(b.textFont ?? DEFAULT_FONT) === k} style={{ fontFamily: FONT_STACK[k] }}
+                  onClick={() => setLook({ textFont: k === DEFAULT_FONT ? undefined : k })}>{fontName(k)}</button>
+              ))}
+            </div>
+          ))}
+          <div className="bl-row bl-sub">
+            <button className={'chip' + (b.mathFollows ? ' on' : '')} aria-pressed={!!b.mathFollows} title={tr('Cards write their formulas in their own font, not the classic LaTeX one')}
+              onClick={() => setLook({ mathFollows: b.mathFollows ? undefined : true })}>{tr('Formulas in the same font')}</button>
           </div>
           <div className="bl-fine">
             <label className="bl-l" htmlFor={'bl-t-' + uidRef.current}>{tr('Text size')}</label>
@@ -1248,7 +1420,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               text && item(<Plus {...I} />, tr('Bigger text'), () => resizeText(true), 'Ctrl Shift .'),
               text && item(<Minus {...I} />, tr('Smaller text'), () => resizeText(false), 'Ctrl Shift ,'),
               text?.sized && item(<ChevronsDownUp {...I} />, tr('Fit to the text'), () => patchItem(text.id, { sized: undefined } as Partial<CanvasItem>)),
+              selItem?.type === 'image' && item(<Crop {...I} />, tr('Crop'), () => startCrop(selItem.id)),
+              selItem?.type === 'image' && selItem.crop && item(<Crop {...I} />, tr('Whole picture'), () => resetCrop(selItem.id)),
+              selItem?.type === 'image' && item(<Palette {...I} />, tr('How the picture looks…'), () => setPop('img')),
               selItem?.type === 'image' && item(<Captions {...I} />, selItem.caption ? tr('Edit caption') : tr('Add caption'), () => setCapEdit(selItem.id)),
+              selItem?.type === 'image' && item(<ImageUp {...I} />, tr('Replace the picture…'), () => replaceImage(selItem.id)),
               selItem?.type === 'graph' && item(<Pencil {...I} />, tr('Edit graph'), () => setGraphEdit(selItem.id)),
               selArrow && item(<Type {...I} />, tr('Label'), () => setLabelEdit(selArrow.id)),
               selArrow && item(<MoveUpRight {...I} />, (selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved'), () => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })),
@@ -1282,8 +1458,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   )
 }
 
-function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit, handles, font, size }: {
-  it: CanvasItem; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; setGraphEdit: (on: boolean) => void; solo: boolean; editing: boolean; z: number; tool: Tool
+function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit, handles, font, size, cropping, mathFollows }: {
+  it: CanvasItem; cropping: boolean; mathFollows: boolean; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; setGraphEdit: (on: boolean) => void; solo: boolean; editing: boolean; z: number; tool: Tool
   onSize: (w: number, h: number) => void; onText: (md: string) => void; onEndEdit: () => void
   onFns: (f: Extract<CanvasItem, { type: 'graph' }>['fns']) => void; onView: (v: NonNullable<Extract<CanvasItem, { type: 'graph' }>['view']>) => void
 }) {
@@ -1295,17 +1471,26 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
     ro.observe(el)
     return () => ro.disconnect()
   })
+  const cardFont: FontKey = it.type === 'text' ? it.font ?? font : font
+  const math = it.type === 'text' ? it.math ?? (mathFollows ? 'same' : 'tex') : 'tex'
+  const code = it.type === 'text' ? it.code : undefined
   const own = it.type === 'text' && isHex(it.tone) ? it.tone : null
   const cls = `item ${it.type}` + (on ? ' on' : '') + (editing ? ' editing' : '') + (it.type === 'text' ? ' tone-' + (own ? 'own' : it.tone ?? 'sheet') : '')
     + (it.type === 'text' && it.align ? ' ta-' + it.align : '') + (it.type === 'text' && it.valign ? ' va-' + it.valign : '')
     + (it.type === 'text' ? (it.ink ? ' has-ink' : '') + (it.caps ? ' caps' : '') + (it.chalky ? ' chalky' : '') : '')
+    + (cropping ? ' cropping' : '') + (it.type === 'text' && math !== 'tex' ? ' own-math' : '') + (it.type === 'text' && code ? ' own-code' : '')
   // a text card's type: its own, else the board's
-  const type = it.type === 'text' ? { '--card-font': FONT_STACK[it.font ?? font], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}) } : {}
+  const type = it.type === 'text' ? { '--card-font': FONT_STACK[cardFont], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}),
+    // a formula or code in a font of its own is sized against the card's text: as large as the words when it is their font
+    ...(math !== 'tex' ? { '--math-font': FONT_STACK[math === 'same' ? cardFont : math], '--math-scale': FONT_SCALE[math === 'same' ? cardFont : math] / FONT_SCALE[cardFont] } : {}),
+    ...(code ? { '--code-font': FONT_STACK[code === 'same' ? cardFont : code], '--code-scale': FONT_SCALE[code === 'same' ? cardFont : code] / FONT_SCALE[cardFont] } : {}) } : {}
   // a card of the person's own colour: its text dark or light, whichever reads on it, in any board and theme
   const ownText = own ? (isDark(own) ? 'oklch(0.96 0.006 90)' : 'oklch(0.22 0.02 258)') : null
   return (
     <div ref={ref} className={cls} data-item={it.id} lang={it.type === 'text' && looksTurkish(it.md) ? 'tr' : undefined}
-      style={{ ...type, ...(it.rot ? { transform: `rotate(${it.rot}deg)` } : {}), left: it.x, top: it.y, width: it.w, height: it.type === 'text' ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
+      style={{ ...type, ...(it.rot && !cropping ? { transform: `rotate(${it.rot}deg)` } : {}),
+        // a picture mixes with the board under it as a whole (its glow and caption included)
+        ...(it.type === 'image' ? { mixBlendMode: it.blend, opacity: it.opacity } : {}), left: it.x, top: it.y, width: it.w, height: it.type === 'text' ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
         ...(own && ownText ? { '--tone-own': own, '--t1': ownText, '--t2': ownText, '--t3': ownText, '--white': ownText } : {}) } as CSSProperties}>
       {it.type === 'text' && (editing
         ? <MdEditor value={it.md} onChange={onText} onDone={onEndEdit} compact />
@@ -1313,14 +1498,20 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
       {it.type === 'graph' && (
         <GraphFigure panKey fns={it.fns} view={it.view} look={it.look} onFns={onFns} onView={onView} height={it.h} edit={graphEdit} setEdit={setGraphEdit} />
       )}
-      {it.type === 'image' && (
-        <>
-          <img src={it.src} alt={it.caption ?? ''} draggable={false} />
+      {it.type === 'image' && (() => {
+        const f = imgFilter(it), frame: CSSProperties = { borderRadius: it.radius ?? 12, ...(isHex(it.border) ? { boxShadow: `0 0 0 1.5px ${it.border}` } : {}) }
+        return <>
+          {/* glow: a blurred copy of the picture laid over it, adding its light */}
+          {!!it.glow && <div className="img-glow" aria-hidden style={{ filter: `blur(${it.glow}px) brightness(1.25)` }}>
+            <div className="img-frame" style={{ borderRadius: it.radius ?? 12 }}><img src={it.src} alt="" draggable={false} style={cropStyle(it, f)} /></div>
+          </div>}
+          <div className="img-frame" style={frame}><img src={it.src} alt={it.caption ?? ''} draggable={false} style={cropStyle(it, f)} /></div>
           {it.caption && <div className="item-cap">{it.caption}</div>}
         </>
-      )}
-      {solo && !editing && handles.map((d) => <span key={d} className={'rs-handle rs-' + d} data-dir={d} aria-hidden />)}
-      {solo && !editing && (it.type === 'text' || it.type === 'image') && <span className="rs-rot" title={tr('Drag to turn (Shift: 15° steps)')} aria-hidden />}
+      })()}
+      {solo && !editing && !cropping && handles.map((d) => <span key={d} className={'rs-handle rs-' + d} data-dir={d} aria-hidden />)}
+      {solo && !editing && !cropping && (it.type === 'text' || it.type === 'image') && <span className="rs-rot" title={tr('Drag to turn (Shift: 15° steps)')} aria-hidden />}
+      {cropping && ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map((d) => <span key={d} className={'rs-crop c-' + d} data-dir={d} aria-hidden />)}
     </div>
   )
 }
@@ -1363,5 +1554,56 @@ function SizeBox({ value, onSet }: { value: number | null; onSet: (v: number) =>
         else if (e.key === 'Escape') { setDraft(null); el.blur() }
         else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && value !== null) { e.preventDefault(); setDraft(null); onSet(stepSize(value, e.key === 'ArrowUp')) }
       }} />
+  )
+}
+
+/** How a picture looks: how it mixes with the board, its colours, light and frame. Presets for the usual cases. */
+function ImageLook({ it, onPatch }: { it: ImageItem; onPatch: (p: Partial<ImageItem>, merge?: string) => void }) {
+  const clear = Object.fromEntries(IMAGE_LOOK_KEYS.map((k) => [k, undefined])) as Partial<ImageItem>
+  const sliders: [keyof ImageItem, string, number, number, number, number, (v: number) => string][] = [
+    ['bright', tr('Brightness'), 0, 200, 1, it.bright ?? 100, (v) => v + '%'],
+    ['contrast', tr('Contrast'), 0, 200, 1, it.contrast ?? 100, (v) => v + '%'],
+    ['sat', tr('Colour'), 0, 200, 1, it.sat ?? 100, (v) => v + '%'],
+    ['opacity', tr('Opacity'), 10, 100, 1, Math.round((it.opacity ?? 1) * 100), (v) => v + '%'],
+    ['glow', tr('Glow'), 0, 40, 1, it.glow ?? 0, (v) => v + ' px'],
+    ['radius', tr('Corner radius'), 0, 60, 1, it.radius ?? 12, (v) => v + ' px'],
+  ]
+  const neutral: Partial<Record<keyof ImageItem, number>> = { bright: 100, contrast: 100, sat: 100, opacity: 100, glow: 0, radius: 12 }
+  return (
+    <span className="img-look">
+      <span className="il-presets">
+        <button className="btn ghost sm" title={tr('Its black drops away: a photo of the sky on a blackboard')} onClick={() => onPatch({ ...clear, blend: 'screen', radius: 0 })}>{tr('Blend into a blackboard')}</button>
+        <button className="btn ghost sm" title={tr('A drawing on white paper becomes white lines on the board')} onClick={() => onPatch({ ...clear, blend: 'screen', invert: true, sat: 0, contrast: 140, radius: 0 })}>{tr('Drawing → chalk')}</button>
+        <button className="btn ghost sm" title={tr('Its white drops away: a scan on paper')} onClick={() => onPatch({ ...clear, blend: 'multiply', radius: 0 })}>{tr('Blend into paper')}</button>
+      </span>
+      <span className="il-line">
+        <span>{tr('Mix')}</span>
+        <span className="glook-seg">
+          {([[undefined, tr('Normal')], ['screen', tr('Drop black')], ['multiply', tr('Drop white')]] as const).map(([v, l]) => (
+            <button key={l} className={'btn ghost sm' + (it.blend === v ? ' on' : '')} aria-pressed={it.blend === v} onClick={() => onPatch({ blend: v })}>{l}</button>
+          ))}
+        </span>
+      </span>
+      <span className="il-line">
+        <span>{tr('Colours')}</span>
+        <button className={'btn ghost sm' + (it.invert ? ' on' : '')} aria-pressed={!!it.invert} onClick={() => onPatch({ invert: it.invert ? undefined : true })}>{tr('Turn over')}</button>
+      </span>
+      {sliders.map(([k, label, min, max, step, value, show]) => (
+        <span key={k} className="il-line glook-sl">
+          <span>{label}</span>
+          <Slider className="glook-slider" label={label} min={min} max={max} step={step} value={value} valueText={show(value)}
+            onChange={(v) => onPatch({ [k]: v === neutral[k] ? undefined : k === 'opacity' ? v / 100 : v } as Partial<ImageItem>, 'img:' + k + ':')} />
+          <span className="glook-v">{show(value)}</span>
+        </span>
+      ))}
+      <span className="il-line">
+        <span>{tr('Border')}</span>
+        <span className="glook-seg">
+          <button className={'btn ghost sm' + (!it.border ? ' on' : '')} aria-pressed={!it.border} onClick={() => onPatch({ border: undefined })}>{tr('None')}</button>
+          <ColorPick className="ink-sw" value={isHex(it.border) ? it.border : undefined} label={tr('Border: your own colour')} onPick={(c) => onPatch({ border: c }, 'img:border:')} />
+        </span>
+      </span>
+      <button className="btn ghost sm il-reset" disabled={!IMAGE_LOOK_KEYS.some((k) => it[k] !== undefined)} onClick={() => onPatch(clear)}>{tr('As it was')}</button>
+    </span>
   )
 }

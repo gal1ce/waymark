@@ -90,6 +90,9 @@ export function DocPage({ title, setTitle, blank, created, words, setup, onSetup
 const FONTS: { f: PageFont; label: Key }[] = [
   { f: 'serif', label: 'Serif' }, { f: 'sans', label: 'Sans' }, { f: 'hand', label: 'Handwriting' }, { f: 'print', label: 'Neat handwriting' },
   { f: 'chalk', label: 'Chalk' }, { f: 'chalkhead', label: 'Chalk titles' },
+  { f: 'notebook', label: 'Notebook' }, { f: 'fineline', label: 'Fine pen' }, { f: 'marker', label: 'Felt pen' },
+  { f: 'quill', label: 'Quill (1800s)' }, { f: 'copperplate', label: 'Copperplate' }, { f: 'formal', label: 'Formal script' }, { f: 'letter', label: 'Old letter' }, { f: 'scrawl', label: 'Quick notes' },
+  { f: 'oldprint', label: '19th-century print' }, { f: 'caslon', label: '18th-century print' },
 ]
 const PAPERS: { p: PaperKind; label: Key }[] = [{ p: 'plain', label: 'Plain' }, { p: 'grid', label: 'Squared' }, { p: 'dots', label: 'Dotted' }]
 

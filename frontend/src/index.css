@@ -4501,7 +4501,8 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 }
 
 /* what lies behind the cards: the ruling (masked into patches when asked), chalk dust, dark edges */
-.board-grid, .board-dust, .board-vignette { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }
+.board-paper, .board-grid, .board-dust, .board-vignette { position: absolute; pointer-events: none; }
+.board-paper { background-color: var(--board-bg, var(--s-card)); }
 .board-vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, oklch(0 0 0 / 0.42) 100%); }
 .board.look-light .board-vignette, .board:not(.look-chalk):not(.look-light) .board-vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 60%, oklch(0.25 0.03 258 / 0.12) 100%); }
 :root[data-theme='dark'] .board:not(.look-chalk):not(.look-light) .board-vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, oklch(0 0 0 / 0.35) 100%); }
@@ -4680,3 +4681,82 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .sel-tools.pops-up .st-pop { top: auto; bottom: calc(100% + 12px); }
 .sel-tools .st-pop { max-height: min(60vh, 440px); overflow-y: auto; }
 .sel-tools.pops-up .glook-pop { top: auto; bottom: calc(100% + 8px); }
+
+/* ---------------------------------------------------------------- pictures on a board (step 4) */
+.item.image .img-frame { position: absolute; inset: 0; overflow: hidden; }
+.item.image .img-frame img { border-radius: 0; }
+/* glow: a blurred copy over the picture that only adds light */
+.item.image .img-glow { position: absolute; inset: 0; z-index: 1; pointer-events: none; mix-blend-mode: screen; opacity: 0.9; }
+.item.image .item-cap { position: absolute; top: calc(100% + 4px); left: 0; right: 0; }
+/* cropping: the whole picture shows faintly round the part kept; the picture moves inside its card */
+.crop-ghost { position: absolute; opacity: 0.3; pointer-events: none; outline: 1px dashed var(--accent-edge); }
+.item.image.cropping { cursor: move; outline: 2px solid var(--accent); }
+.rs-crop { position: absolute; z-index: 3; background: var(--white, #fff); border: 1.5px solid var(--accent); border-radius: 3px; }
+.rs-crop.c-n, .rs-crop.c-s { left: 50%; width: 26px; height: 8px; margin-left: -13px; cursor: ns-resize; }
+.rs-crop.c-e, .rs-crop.c-w { top: 50%; width: 8px; height: 26px; margin-top: -13px; cursor: ew-resize; }
+.rs-crop.c-n { top: -5px; } .rs-crop.c-s { bottom: -5px; } .rs-crop.c-e { right: -5px; } .rs-crop.c-w { left: -5px; }
+.rs-crop.c-nw, .rs-crop.c-ne, .rs-crop.c-sw, .rs-crop.c-se { width: 14px; height: 14px; }
+.rs-crop.c-nw { left: -7px; top: -7px; cursor: nwse-resize; } .rs-crop.c-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.rs-crop.c-ne { right: -7px; top: -7px; cursor: nesw-resize; } .rs-crop.c-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+/* the picture's look */
+.sel-tools .st-pop.pop-img { width: 330px; }
+.img-look { display: flex; flex-direction: column; gap: 8px; }
+.il-presets { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.il-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 12px var(--sans); color: var(--t2); }
+.il-line.glook-sl { display: grid; grid-template-columns: 92px minmax(0, 1fr) 44px; }
+.il-line .btn.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+.il-reset { align-self: flex-start; }
+/* a window that changes how the selection looks opens beside the selection (on the side with room), top level with the toolbar */
+.sel-tools .st-anchor.st-beside { position: static; }
+.sel-tools .st-beside .st-pop, .sel-tools.pops-up .st-beside .st-pop { top: 0; bottom: auto; transform: none; }
+.sel-tools.side-right .st-beside .st-pop { left: calc(50% + var(--side)); right: auto; }
+.sel-tools.side-left .st-beside .st-pop { right: calc(50% + var(--side)); left: auto; }
+
+/* ---------------------------------------------------------------- formulas and code in a font of one's choosing */
+/* KaTeX names its own fonts on these classes; the sized ones (big brackets, ∑, roots: KaTeX_Size*, KaTeX_AMS) stay */
+.own-math .katex, .own-math .katex :is(.textrm, .mathnormal, .mathit, .mathbf, .boldsymbol, .mainrm) { font-family: var(--math-font); }
+.paper [data-math='text'] .katex, .paper [data-math='text'] .katex :is(.textrm, .mathnormal, .mathit, .mathbf, .boldsymbol, .mainrm) { font-family: var(--doc-font); }
+.own-code .note-md code { font-family: var(--code-font); }
+.paper [data-code='text'] .note-md code { font-family: var(--doc-font); }
+/* code in a card grows with the card's text */
+.item.text .note-md pre code { font-size: 0.86em; line-height: 1.5; }
+/* code on a board takes the board's tone: a faint wash on a blackboard, the paper colours on a light board */
+.board.look-chalk { --s-deep: oklch(1 0 0 / 0.07); --code-kw: oklch(0.8 0.08 300); --code-ty: oklch(0.8 0.07 200); --code-str: oklch(0.82 0.08 80); --code-num: oklch(0.8 0.09 35); --code-pp: oklch(0.76 0.07 250); --code-fn: oklch(0.87 0.03 225); }
+.board.look-light { --s-deep: oklch(0.3 0.04 252 / 0.06); --code-kw: oklch(0.5 0.16 300); --code-ty: oklch(0.5 0.1 200); --code-str: oklch(0.52 0.12 70); --code-num: oklch(0.55 0.16 35); --code-pp: oklch(0.5 0.11 255); --code-fn: oklch(0.45 0.11 235); }
+.sel-tools .font-for { margin-bottom: 2px; }
+.bl-sub { margin-top: 6px; }
+
+/* formulas and code in another font are scaled to look as large as the text around them (fonts.ts FONT_SCALE) */
+.own-math .katex { font-size: calc(1em * var(--math-scale, 1)); }
+.own-code .note-md code, .item.text.own-code .note-md pre code { font-size: calc(0.94em * var(--code-scale, 1)); }
+/* a document's formulas and code in the text's own font: as large as its words */
+.paper [data-math='text'] .katex { font-size: 1em; }
+.paper [data-code='text'] .note-md code { font-size: 0.94em; }
+
+/* ---------------------------------------------------------------- more fonts for documents (sizes from their measured x-heights) */
+.paper[data-font='quill'], .paper [data-font='quill'] { --doc-font: 'Meddon', cursive; --doc-size: 21px; --doc-lh: 34px; --title-size: 47px; --head-w: 400; }
+.look-font[data-font='quill'] .look-sample, .tstyle-fonts [data-sample='quill'] .look-sample { font-family: 'Meddon', cursive; font-size: 23px; }
+.paper[data-font='copperplate'], .paper [data-font='copperplate'] { --doc-font: 'Pinyon Script', cursive; --doc-size: 25px; --doc-lh: 40px; --title-size: 56px; --head-w: 400; }
+.look-font[data-font='copperplate'] .look-sample, .tstyle-fonts [data-sample='copperplate'] .look-sample { font-family: 'Pinyon Script', cursive; font-size: 28px; }
+.paper[data-font='formal'], .paper [data-font='formal'] { --doc-font: 'Petit Formal Script', cursive; --doc-size: 15px; --doc-lh: 24px; --title-size: 32px; --head-w: 400; }
+.look-font[data-font='formal'] .look-sample, .tstyle-fonts [data-sample='formal'] .look-sample { font-family: 'Petit Formal Script', cursive; font-size: 16px; }
+.paper[data-font='letter'], .paper [data-font='letter'] { --doc-font: 'La Belle Aurore', cursive; --doc-size: 19px; --doc-lh: 31px; --title-size: 42px; --head-w: 400; }
+.look-font[data-font='letter'] .look-sample, .tstyle-fonts [data-sample='letter'] .look-sample { font-family: 'La Belle Aurore', cursive; font-size: 21px; }
+.paper[data-font='scrawl'], .paper [data-font='scrawl'] { --doc-font: 'Zeyada', cursive; --doc-size: 23px; --doc-lh: 37px; --title-size: 50px; --head-w: 400; }
+.look-font[data-font='scrawl'] .look-sample, .tstyle-fonts [data-sample='scrawl'] .look-sample { font-family: 'Zeyada', cursive; font-size: 25px; }
+.paper[data-font='oldprint'], .paper [data-font='oldprint'] { --doc-font: 'Old Standard TT', var(--serif); --doc-size: 19px; --doc-lh: 31px; --title-size: 42px; --head-w: 600; }
+.look-font[data-font='oldprint'] .look-sample, .tstyle-fonts [data-sample='oldprint'] .look-sample { font-family: 'Old Standard TT', var(--serif); font-size: 21px; }
+.paper[data-font='caslon'], .paper [data-font='caslon'] { --doc-font: 'Libre Caslon Text', var(--serif); --doc-size: 16px; --doc-lh: 26px; --title-size: 36px; --head-w: 600; }
+.look-font[data-font='caslon'] .look-sample, .tstyle-fonts [data-sample='caslon'] .look-sample { font-family: 'Libre Caslon Text', var(--serif); font-size: 18px; }
+.paper[data-font='notebook'], .paper [data-font='notebook'] { --doc-font: 'Kalam', cursive; --doc-size: 17px; --doc-lh: 28px; --title-size: 38px; --head-w: 400; }
+.look-font[data-font='notebook'] .look-sample, .tstyle-fonts [data-sample='notebook'] .look-sample { font-family: 'Kalam', cursive; font-size: 19px; }
+.paper[data-font='fineline'], .paper [data-font='fineline'] { --doc-font: 'Shadows Into Light', cursive; --doc-size: 14px; --doc-lh: 23px; --title-size: 32px; --head-w: 400; }
+.look-font[data-font='fineline'] .look-sample, .tstyle-fonts [data-sample='fineline'] .look-sample { font-family: 'Shadows Into Light', cursive; font-size: 16px; }
+.paper[data-font='marker'], .paper [data-font='marker'] { --doc-font: 'Covered By Your Grace', cursive; --doc-size: 18px; --doc-lh: 29px; --title-size: 39px; --head-w: 400; }
+.look-font[data-font='marker'] .look-sample, .tstyle-fonts [data-sample='marker'] .look-sample { font-family: 'Covered By Your Grace', cursive; font-size: 20px; }
+/* group names in the font lists */
+.font-list .fr-head { padding: 8px 8px 2px; font: 500 10.5px var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--t3); }
+.font-list .fr-head:first-child { padding-top: 2px; }
+.bl-fonts { align-items: center; }
+.bl-fonts + .bl-fonts { margin-top: 4px; }
+.bl-fg { width: 100%; font: 500 10.5px var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--t3); }
