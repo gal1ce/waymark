@@ -4760,3 +4760,12 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .bl-fonts { align-items: center; }
 .bl-fonts + .bl-fonts { margin-top: 4px; }
 .bl-fg { width: 100%; font: 500 10.5px var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--t3); }
+
+/* ---------------------------------------------------------------- line styles and shapes (step 5) */
+.ink-style { display: flex; flex-direction: column; gap: 8px; }
+.board-look.board-ink { width: 360px; }
+.pen-opts .tool.shape-k { width: 32px; height: 32px; border-radius: 9px; }
+.ink-style .glook-seg .btn.sm { padding: 0 6px; }
+.ink-style .glook-seg .btn.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+/* "reset" buttons with nothing to reset look off but keep the keyboard where it is (a disabled button would drop it) */
+.btn[aria-disabled='true'] { opacity: 0.45; pointer-events: none; }

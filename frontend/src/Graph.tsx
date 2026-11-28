@@ -604,7 +604,7 @@ export function GraphLookMenu({ look, onLook }: { look?: GraphLook; onLook: (l: 
           </div>
           <div className="glook-acts">
             <button className="btn ghost sm" onClick={plain}>{t('Only the curves')}</button>
-            <button className="btn ghost sm" onClick={() => onLook(undefined)} disabled={!look}>{t('Reset')}</button>
+            <button className="btn ghost sm" onClick={() => onLook(undefined)} aria-disabled={!look}>{t('Reset')}</button>
           </div>
         </div>
       )}
