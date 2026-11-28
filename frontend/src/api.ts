@@ -291,7 +291,12 @@ export type CanvasItem = { id: string; x: number; y: number; w: number; h: numbe
       radius?: number; border?: string })
 export type End = { item: string } | { x: number; y: number }
 export type Arrow = { id: string; from: End; to: End; label?: string; color?: string; bend?: number }
-export type Stroke = { id: string; pts: number[]; color: string; size: number }
+export type Stroke = { id: string; pts: number[]; color: string; size: number
+  /** a shape instead of a free line: `pts` is then its two corners (or ends) */
+  shape?: 'line' | 'rect' | 'ellipse'
+  /** how it is drawn: dashed or dotted (unset: whole), a glow round it (px), chalk grain, see-through (0.1–1),
+   *  a shape filled with a wash of its colour */
+  line?: 'dashed' | 'dotted'; glow?: number; chalk?: boolean; alpha?: number; fill?: boolean }
 /** The lines a board is ruled with. Unset: dots on paper, squares with every fifth line stronger on a blackboard. */
 export type BoardGrid = 'none' | 'dots' | 'squares' | 'major'
 /** The colour of a blackboard */

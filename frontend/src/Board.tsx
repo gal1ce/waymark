@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { createPortal } from 'react-dom'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
-  BringToFront, Captions, ChevronsDownUp, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
+  BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
   ChartSpline, Copy, Expand, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
 import { strokePath } from './ink'
@@ -15,16 +15,17 @@ import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
 import { overlayRoot, zoomOf } from './page'
 import { MdEditor, NoteMd } from './NoteMd'
 import CtxMenu from './CtxMenu'
+import { InkStyle, INK_LOOK_KEYS, insideShape, strokeGeom, StrokeView, type InkLook, type ShapeKind } from './inkstyle'
 import ColorPick from './ColorPick'
 import { Slider } from './controls'
 import { DEFAULT_FONT, DEFAULT_SIZE, FONT_GROUPS, FONT_SCALE, FONT_STACK, looksTurkish, stepSize, type FontKey } from './fonts'
 
-export type Tool = 'select' | 'hand' | 'text' | 'graph' | 'image' | 'arrow' | 'pen' | 'eraser'
+export type Tool = 'select' | 'hand' | 'text' | 'graph' | 'image' | 'arrow' | 'pen' | 'shape' | 'eraser'
 type Pt = { x: number; y: number }
 
 export const INKS = ['ink', 'blue', 'red', 'green', 'amber', 'purple'] as const
 export const TONES = ['sheet', 'blue', 'amber', 'green', 'rose', 'clear'] as const
-const SIZES = [2, 4, 8]
+const SIZES = [2, 4, 8, 16]
 /** an ink by name (it follows the board's tone) or the person's own #rrggbb (drawn as picked) */
 const ink = (c?: string) => (isHex(c) ? c : `var(--c-${c && (INKS as readonly string[]).includes(c) ? c : 'ink'})`)
 /** the arrowhead marker of an ink: one per named ink, and one per own colour in use */
@@ -90,14 +91,17 @@ const segDist = (p: Pt, a: Pt, b: Pt) => {
 }
 /** whether point `p` is within `r` of a stroke's ink */
 function nearStroke(s: Stroke, p: Pt, r: number) {
-  for (let i = 0; i + 3 < s.pts.length; i += 2) if (segDist(p, { x: s.pts[i], y: s.pts[i + 1] }, { x: s.pts[i + 2], y: s.pts[i + 3] }) < r + s.size) return true
-  return s.pts.length === 2 && Math.hypot(p.x - s.pts[0], p.y - s.pts[1]) < r + s.size
+  const g = strokeGeom(s)   // a shape's outline, a line's own points
+  if (insideShape(s, p.x, p.y)) return true
+  for (let i = 0; i + 3 < g.length; i += 2) if (segDist(p, { x: g[i], y: g[i + 1] }, { x: g[i + 2], y: g[i + 3] }) < r + s.size) return true
+  return g.length === 2 && Math.hypot(p.x - g[0], p.y - g[1]) < r + s.size
 }
 type Box = { x: number; y: number; w: number; h: number }
 /** the box round a stroke's ink */
 function strokeBox(s: Stroke): Box {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-  for (let i = 0; i + 1 < s.pts.length; i += 2) { x0 = Math.min(x0, s.pts[i]); x1 = Math.max(x1, s.pts[i]); y0 = Math.min(y0, s.pts[i + 1]); y1 = Math.max(y1, s.pts[i + 1]) }
+  const g = strokeGeom(s)
+  for (let i = 0; i + 1 < g.length; i += 2) { x0 = Math.min(x0, g[i]); x1 = Math.max(x1, g[i]); y0 = Math.min(y0, g[i + 1]); y1 = Math.max(y1, g[i + 1]) }
   const r = s.size / 2 + 2
   return { x: x0 - r, y: y0 - r, w: x1 - x0 + 2 * r, h: y1 - y0 + 2 * r }
 }
@@ -174,6 +178,7 @@ type Drag =
   | { k: 'move'; sx: number; sy: number; start: Board; ids: string[]; moved: boolean }
   | { k: 'resize'; sx: number; sy: number; start: Board; id: string; w: number; h: number; dir: 'e' | 's' | 'se' }
   | { k: 'pen'; pts: number[] }
+  | { k: 'shape'; kind: ShapeKind; a: Pt; b: Pt }
   | { k: 'erase'; start: Board; hit: boolean }
   | { k: 'arrow'; from: End; to: Pt }
   | { k: 'bend'; start: Board; id: string }
@@ -203,6 +208,17 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [drag, setDrag] = useState<Drag | null>(null)
   const [penColor, setPenColor] = useState<string>('ink')
   const [penSize, setPenSize] = useState(4)
+  /** how the pen and the shapes draw (dashes, glow, chalk, see-through, filled), kept between visits */
+  const [penLook, setPenLookState] = useState<InkLook>(() => { try { return JSON.parse(localStorage.getItem('ctu.pen.look') ?? '{}') as InkLook } catch { return {} } })
+  const setPenLook = (p: InkLook) => setPenLookState((cur) => {
+    const next = { ...cur, ...p }
+    for (const k of INK_LOOK_KEYS) if (next[k] === undefined) delete next[k]
+    try { localStorage.setItem('ctu.pen.look', JSON.stringify(next)) } catch { /* only a preference */ }
+    return next
+  })
+  const [shapeKind, setShapeKind] = useState<ShapeKind>('rect')
+  /** the pen's style window above the board's tools */
+  const [inkOpen, setInkOpen] = useState(false)
   // tidy handwriting (tidy.ts): each digit or sign is redrawn neatly the moment the pen lifts; one undo brings the ink back
   const [tidy, setTidy] = useState(() => { try { return localStorage.getItem('ctu.ink.tidy') !== 'off' } catch { return true } })
   const toggleTidy = () => setTidy((on) => { try { localStorage.setItem('ctu.ink.tidy', on ? 'off' : 'on') } catch { /* only a preference */ } return !on })
@@ -231,7 +247,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   /** the picture being cropped: its card's edges are the crop, the rest of it shows faintly around */
   const [cropId, setCropId] = useState<string | null>(null)
   /** which small window under the selection toolbar is open */
-  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot' | 'img'>(null)
+  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot' | 'img' | 'stroke'>(null)
   /** what the font window sets: the text, the formulas or the code */
   const [fontFor, setFontFor] = useState<'text' | 'math' | 'code'>('text')
   /** full screen: 'api' when the browser shows the board alone, 'css' when it covers the window instead (the browser
@@ -511,6 +527,18 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const next = { ...b, items: b.items.map((i) => { if (!ids.has(i.id)) return i; const { rot: _, ...rest } = i; return (r ? { ...rest, rot: r } : rest) as CanvasItem }) }
     if (merge) commitMerged(next, merge); else commit(next)
   }
+  /** the style of the selected strokes; a slider's drag is one undo step */
+  const patchStrokes = (p: InkLook, merge?: string) => {
+    const ids = new Set(sel)
+    const next = { ...b, strokes: b.strokes.map((s) => {
+      if (!ids.has(s.id)) return s
+      const n: Stroke = { ...s, ...p }
+      if (n.shape === 'line' || !n.shape) delete n.fill
+      for (const k of INK_LOOK_KEYS) if (n[k] === undefined) delete n[k]
+      return n
+    }) }
+    if (merge) commitMerged(next, merge); else commit(next)
+  }
   const strokeAt = (p: Pt): string | null => {
     for (let k = b.strokes.length - 1; k >= 0; k--) if (nearStroke(b.strokes[k], p, 5 / cam.z)) return b.strokes[k].id
     return null
@@ -536,7 +564,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     // keys meant for a control (a slider, a box, a small window) are not board shortcuts: an arrow key there must not
     // also move the selection
     if (t.closest('input, textarea, select, .ctxmenu')) return
-    if (t.closest('[role=slider], .st-pop, .glook-pop, .board-look') && !(e.ctrlKey || e.metaKey)) return
+    // the keys a control uses itself (a slider's arrows, a button's Space and Enter) stay with it; letters and Esc still work
+    if (t.closest('[role=slider], .st-pop, .glook-pop, .board-look') && !(e.ctrlKey || e.metaKey)
+      && /^(Arrow|Home$|End$|Page| $|Enter$)/.test(e.key)) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
@@ -562,8 +592,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       return
     }
     const keys: Record<string, Tool> = mode === 'scratch'
-      ? { h: 'hand', p: 'pen', e: 'eraser' }
-      : { v: 'select', h: 'hand', t: 'text', g: 'graph', i: 'image', a: 'arrow', p: 'pen', e: 'eraser' }
+      ? { h: 'hand', p: 'pen', s: 'shape', e: 'eraser' }
+      : { v: 'select', h: 'hand', t: 'text', g: 'graph', i: 'image', a: 'arrow', p: 'pen', s: 'shape', e: 'eraser' }
     const k = keys[e.key.toLowerCase()]
     if (k) { e.preventDefault(); if (k === 'image') pickImage(); else setTool(k) }
   }
@@ -659,7 +689,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
-    setLookOpen(false)
+    setLookOpen(false); setInkOpen(false)
     setPop(null)
     box.current?.focus({ preventScroll: true })
     const p = toWorld(e.clientX, e.clientY)
@@ -668,6 +698,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (editing && !target.closest(`[data-item="${editing}"]`)) endEdit()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     if (pan) { setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam }); return }
+    if (tool === 'shape' || (tool === 'pen' && e.shiftKey)) { setDrag({ k: 'shape', kind: tool === 'shape' ? shapeKind : 'line', a: p, b: p }); return }
     if (tool === 'pen') { setDrag({ k: 'pen', pts: [Math.round(p.x * 2) / 2, Math.round(p.y * 2) / 2] }); return }
     if (tool === 'eraser') { erased.current = false; setDrag({ k: 'erase', start: b, hit: false }); erase(p); return }
     if (tool === 'arrow') {
@@ -760,6 +791,19 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           const n = d.pts.length
           return Math.hypot(x - d.pts[n - 2], y - d.pts[n - 1]) > 1.5 / cam.z ? { ...d, pts: [...d.pts, x, y] } : d
         })
+        break
+      }
+      case 'shape': {
+        let x = p.x, y = p.y
+        if (e.shiftKey) {
+          const dx = p.x - drag.a.x, dy = p.y - drag.a.y
+          if (drag.kind === 'line') {
+            // in steps of 15°: level, upright and the angles between
+            const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12), len = Math.hypot(dx, dy)
+            x = drag.a.x + Math.cos(ang) * len; y = drag.a.y + Math.sin(ang) * len
+          } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); x = drag.a.x + Math.sign(dx || 1) * m; y = drag.a.y + Math.sign(dy || 1) * m }
+        }
+        setDrag({ ...drag, b: { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 } })
         break
       }
       case 'erase': erase(p); break
@@ -860,10 +904,18 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     setDrag(null)
     switch (d.k) {
       case 'pen': {
-        const s: Stroke = { id: uid(), pts: d.pts, color: penColor, size: penSize }
+        const s: Stroke = { id: uid(), pts: d.pts, color: penColor, size: penSize, ...penLook }
         const drawn = { ...b, strokes: [...b.strokes, s] }
         commit(drawn)
-        if (tidy) tidyStroke(s)
+        // tidying redraws digits and signs: only for plain handwriting
+        if (tidy && !penLook.line && !penLook.alpha) tidyStroke(s)
+        break
+      }
+      case 'shape': {
+        if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) * cam.z < 4) break
+        const s: Stroke = { id: uid(), pts: [d.a.x, d.a.y, d.b.x, d.b.y], color: penColor, size: penSize, shape: d.kind, ...penLook }
+        if (d.kind === 'line') delete s.fill
+        commit({ ...b, strokes: [...b.strokes, s] })
         break
       }
       case 'erase': if (erased.current) commit(b, d.start); break
@@ -946,6 +998,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
 
   const tools: { t: Tool; icon: ReactNode; label: string; key: string }[] = mode === 'scratch'
     ? [{ t: 'pen', icon: <PenLine size={17} strokeWidth={1.7} />, label: tr('Pen'), key: 'P' },
+      { t: 'shape', icon: <Shapes size={17} strokeWidth={1.7} />, label: tr('Shapes: line, box, ellipse (Shift: level, square, round)'), key: 'S' },
       { t: 'eraser', icon: <Eraser size={17} strokeWidth={1.7} />, label: tr('Eraser'), key: 'E' },
       { t: 'hand', icon: <Hand size={17} strokeWidth={1.7} />, label: tr('Move the paper'), key: 'H' }]
     : [{ t: 'select', icon: <MousePointer2 size={17} strokeWidth={1.7} />, label: tr('Select and move'), key: 'V' },
@@ -954,10 +1007,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       { t: 'graph', icon: <ChartSpline size={17} strokeWidth={1.7} />, label: tr('Graph'), key: 'G' },
       { t: 'image', icon: <ImagePlus size={17} strokeWidth={1.7} />, label: tr('Image (or paste one)'), key: 'I' },
       { t: 'arrow', icon: <MoveUpRight size={17} strokeWidth={1.7} />, label: tr('Arrow: drag from one card to another'), key: 'A' },
-      { t: 'pen', icon: <PenLine size={17} strokeWidth={1.7} />, label: tr('Pen'), key: 'P' },
+      { t: 'pen', icon: <PenLine size={17} strokeWidth={1.7} />, label: tr('Pen (Shift: a straight line)'), key: 'P' },
+      { t: 'shape', icon: <Shapes size={17} strokeWidth={1.7} />, label: tr('Shapes: line, box, ellipse (Shift: level, square, round)'), key: 'S' },
       { t: 'eraser', icon: <Eraser size={17} strokeWidth={1.7} />, label: tr('Eraser (ink and arrows)'), key: 'E' }]
 
-  const cursor = drag?.k === 'pan' ? 'grabbing' : space || tool === 'hand' ? 'grab' : tool === 'pen' ? 'crosshair' : tool === 'eraser' ? 'cell'
+  const cursor = drag?.k === 'pan' ? 'grabbing' : space || tool === 'hand' ? 'grab' : tool === 'pen' || tool === 'shape' ? 'crosshair' : tool === 'eraser' ? 'cell'
     : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' ? 'crosshair' : 'default'
 
   return (
@@ -965,6 +1019,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       style={{ height: mode === 'block' && !full ? height ?? 420 : undefined, ...(full && fullZoom !== 1 ? { zoom: fullZoom } : {}), cursor, ...(isHex(b.bg) ? { '--board-bg': b.bg } : {}), ...rulingVars(b, tone) } as CSSProperties}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onKeyDown={onKey} onKeyUp={(e) => { if (e.key === ' ') setSpace(false) }} onPaste={onPaste}
+      // a button that turns itself off when pressed ("Plain ink", "As it was") drops the keyboard to the page: give it
+      // back to the board so its shortcuts keep working
+      onClick={() => window.setTimeout(() => { if (document.activeElement === document.body) box.current?.focus({ preventScroll: true }) }, 60)}
       onContextMenu={(e) => {
         // Shift + right click and the boxes one types in keep the browser's menu; scratch paper keeps the app's
         const t = e.target as HTMLElement
@@ -1018,9 +1075,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             ))}
           </defs>
           <g className="strokes">
-            {b.strokes.map((s) => <path key={s.id} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color), opacity: flow?.hide.has(s.id) ? 0 : undefined }} />)}
+            {b.strokes.map((s) => <StrokeView key={s.id} s={s} color={ink(s.color)} hidden={flow?.hide.has(s.id)} />)}
             {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
-            {drag?.k === 'pen' && <path d={strokePath(drag.pts, penSize)} style={{ fill: ink(penColor) }} />}
+            {drag?.k === 'pen' && <StrokeView s={{ id: '_', pts: drag.pts, color: penColor, size: penSize, ...penLook }} color={ink(penColor)} />}
+            {drag?.k === 'shape' && <StrokeView s={{ id: '_', pts: [drag.a.x, drag.a.y, drag.b.x, drag.b.y], color: penColor, size: penSize, shape: drag.kind, ...penLook, ...(drag.kind === 'line' ? { fill: undefined } : {}) }} color={ink(penColor)} />}
           </g>
           {selStrokes.map((s) => { const r = strokeBox(s); return <rect key={'sel' + s.id} className="stroke-sel" x={r.x} y={r.y} width={r.w} height={r.h} rx={4} /> })}
           {b.arrows.map((a) => {
@@ -1232,10 +1290,22 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
                 <ColorPick className="ink-sw" value={[selStrokes[0]?.color, selArrows[0]?.color].find(isHex)} label={tr('Ink: your own colour')} onPick={(c) => restyleInk({ color: c }, 'ink-color')} />
               </span>
             )}
+            {selStrokes.length > 0 && selStrokes.length === sel.length && <>
+              <span className="st-sep" />
+              <span className="st-group">
+                <span className="st-anchor st-beside">
+                  <button className={'icon-btn sm' + (pop === 'stroke' || INK_LOOK_KEYS.some((k) => selStrokes[0][k] !== undefined) ? ' on' : '')} title={tr('Line style')} aria-label={tr('Line style')}
+                    aria-expanded={pop === 'stroke'} onClick={() => setPop((p) => (p === 'stroke' ? null : 'stroke'))}><Paintbrush size={14} strokeWidth={1.7} /></button>
+                  {pop === 'stroke' && <span className="st-pop pop-img" role="dialog" aria-label={tr('Line style')}>
+                    <InkStyle look={selStrokes[0]} shapes={selStrokes.some((x) => x.shape === 'rect' || x.shape === 'ellipse')} onLook={patchStrokes} />
+                  </span>}
+                </span>
+              </span>
+            </>}
             {selStrokes.length > 0 && inkOnly && <>
               <span className="st-sep" />
               <span className="st-group" role="group" aria-label={tr('Pen size')}>
-                {[...SIZES, 12].map((z) => (
+                {SIZES.map((z) => (
                   <button key={z} className={'size-sw' + (selStrokes.every((s) => s.size === z) ? ' on' : '')} aria-label={tr('Pen size {s}', { s: z })} title={tr('Pen size {s}', { s: z })}
                     onClick={() => restyleInk({ size: z })}><i style={{ width: Math.min(14, z + 2), height: Math.min(14, z + 2) }} /></button>
                 ))}
@@ -1283,14 +1353,22 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             <button key={x.t} className={'tool' + (tool === x.t ? ' on' : '')} title={`${x.label}  ${x.key}`} aria-label={x.label} aria-pressed={tool === x.t}
               onClick={() => (x.t === 'image' ? pickImage() : setTool(x.t))}>{x.icon}</button>
           ))}
-          {tool === 'pen' && (
+          {(tool === 'pen' || tool === 'shape') && (
             <span className="pen-opts">
+              {tool === 'shape' && <>
+                {([['line', Slash, tr('Line')], ['rect', Square, tr('Box')], ['ellipse', Circle, tr('Ellipse')]] as const).map(([k, Icon, l]) => (
+                  <button key={k} className={'tool shape-k' + (shapeKind === k ? ' on' : '')} aria-pressed={shapeKind === k} title={l} aria-label={l} onClick={() => setShapeKind(k)}><Icon size={15} strokeWidth={1.8} /></button>
+                ))}
+                <span className="tool-sep" />
+              </>}
               {INKS.map((c) => <button key={c} className={'ink-sw' + (penColor === c ? ' on' : '')} style={{ background: ink(c) }} aria-label={tr('Ink {c}', { c })} onClick={() => setPenColor(c)} />)}
               <ColorPick className="ink-sw" value={isHex(penColor) ? penColor : undefined} label={tr('Ink: your own colour')} onPick={setPenColor} />
               {SIZES.map((s) => <button key={s} className={'size-sw' + (penSize === s ? ' on' : '')} aria-label={tr('Pen size {s}', { s })} onClick={() => setPenSize(s)}><i style={{ width: s + 2, height: s + 2 }} /></button>)}
-              <button className={'tool tidy' + (tidy ? ' on' : '')} onClick={toggleTidy} aria-pressed={tidy} aria-label={tr('Tidy handwriting')}
+              <button className={'tool' + (inkOpen || INK_LOOK_KEYS.some((k) => penLook[k] !== undefined) ? ' on' : '')} aria-expanded={inkOpen} aria-label={tr('Line style')}
+                title={tr('Line style: dashed, dotted, glow, chalk, highlighter')} onClick={() => { setLookOpen(false); setInkOpen((o) => !o) }}><Paintbrush size={16} strokeWidth={1.7} /></button>
+              {tool === 'pen' && <button className={'tool tidy' + (tidy ? ' on' : '')} onClick={toggleTidy} aria-pressed={tidy} aria-label={tr('Tidy handwriting')}
                 title={tr('Tidy handwriting: each digit and sign is redrawn neatly as you lift the pen. Ctrl Z brings back what you wrote.')}>
-                <WandSparkles size={16} strokeWidth={1.7} /></button>
+                <WandSparkles size={16} strokeWidth={1.7} /></button>}
             </span>
           )}
           <span className="tool-sep" />
@@ -1301,7 +1379,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           )}
           {mode !== 'scratch' && (
             <button className={'tool' + (lookOpen ? ' on' : '')} aria-expanded={lookOpen} aria-label={tr('Board look')} title={tr('Board look: paper or blackboard, its colour and lines')}
-              onClick={() => setLookOpen((o) => !o)}>
+              onClick={() => { setInkOpen(false); setLookOpen((o) => !o) }}>
               <Presentation size={17} strokeWidth={1.7} /></button>
           )}
           <button className="tool" onClick={undo} disabled={!past.current.length} title={tr('Undo  Ctrl Z')} aria-label={tr('Undo')}><Undo2 size={17} strokeWidth={1.7} /></button>
@@ -1310,6 +1388,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
             : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
+        </div>
+      )}
+      {toolbar && inkOpen && (tool === 'pen' || tool === 'shape') && (
+        <div className="board-look board-ink" role="dialog" aria-label={tr('Line style')} onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bl-h">{tr('Line style for what you draw next')}</div>
+          <InkStyle look={penLook} shapes={tool === 'shape'} onLook={(p) => setPenLook(p)} />
         </div>
       )}
       {toolbar && lookOpen && mode !== 'scratch' && (
@@ -1388,7 +1472,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               <button key={k} className={'chip' + (b[k] ? ' on' : '')} aria-pressed={!!b[k]} title={hint} onClick={() => setLook({ [k]: b[k] ? undefined : true })}>{label}</button>
             ))}
           </div>
-          <button className="btn ghost sm bl-reset" disabled={!LOOK_KEYS.some((k) => b[k] !== undefined)}
+          <button className="btn ghost sm bl-reset" aria-disabled={!LOOK_KEYS.some((k) => b[k] !== undefined)}
             onClick={() => setLook(Object.fromEntries(LOOK_KEYS.map((k) => [k, undefined])))}>{tr('Back to plain paper')}</button>
         </div>
       )}
@@ -1603,7 +1687,7 @@ function ImageLook({ it, onPatch }: { it: ImageItem; onPatch: (p: Partial<ImageI
           <ColorPick className="ink-sw" value={isHex(it.border) ? it.border : undefined} label={tr('Border: your own colour')} onPick={(c) => onPatch({ border: c }, 'img:border:')} />
         </span>
       </span>
-      <button className="btn ghost sm il-reset" disabled={!IMAGE_LOOK_KEYS.some((k) => it[k] !== undefined)} onClick={() => onPatch(clear)}>{tr('As it was')}</button>
+      <button className="btn ghost sm il-reset" aria-disabled={!IMAGE_LOOK_KEYS.some((k) => it[k] !== undefined)} onClick={() => onPatch(clear)}>{tr('As it was')}</button>
     </span>
   )
 }
