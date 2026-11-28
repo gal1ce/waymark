@@ -4708,7 +4708,7 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .il-reset { align-self: flex-start; }
 /* a window that changes how the selection looks opens beside the selection (on the side with room), top level with the toolbar */
 .sel-tools .st-anchor.st-beside { position: static; }
-.sel-tools .st-beside .st-pop, .sel-tools.pops-up .st-beside .st-pop { top: 0; bottom: auto; transform: none; }
+.sel-tools .st-beside .st-pop, .sel-tools.pops-up .st-beside .st-pop { top: calc(100% + 8px); bottom: auto; transform: none; }
 .sel-tools.side-right .st-beside .st-pop { left: calc(50% + var(--side)); right: auto; }
 .sel-tools.side-left .st-beside .st-pop { right: calc(50% + var(--side)); left: auto; }
 
@@ -4769,3 +4769,12 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .ink-style .glook-seg .btn.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
 /* "reset" buttons with nothing to reset look off but keep the keyboard where it is (a disabled button would drop it) */
 .btn[aria-disabled='true'] { opacity: 0.45; pointer-events: none; }
+
+/* ---------------------------------------------------------------- arrows with style (step 6) */
+.arrow-label.plain { background: none; border-color: transparent; padding: 0; line-height: 1.2; }
+.board.look-chalk .arrow-label.plain { background: none; }
+.arrow-label .katex { font-size: 1.05em; }
+.arrow-preview { opacity: 0.75; }
+.arrow.on > g { filter: drop-shadow(0 0 3px oklch(from var(--accent) l c h / 0.6)); }
+.ink-style .il-h { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font: 500 11.5px var(--sans); color: var(--t3); }
+.il-select { height: 26px; max-width: 170px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--field); color: var(--t1); font: 12px var(--sans); }
