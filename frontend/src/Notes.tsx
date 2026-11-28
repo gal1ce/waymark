@@ -165,7 +165,7 @@ function PageEditor({ id, ctx }: { id: number; ctx: Ctx }) {
           <span className={'save-state ' + save} role="status">{stateLabel}</span>
           <button className="icon-btn sm" onClick={del} aria-label={t('Delete canvas')} title={t('Delete canvas')}><Trash2 size={15} strokeWidth={1.7} /></button>
         </div>
-        <BoardView mode="page" board={page.body.canvas} onChange={(c) => setBody({ canvas: c })} />
+        <BoardView mode="page" name={title} board={page.body.canvas} onChange={(c) => setBody({ canvas: c })} />
       </div>
     )
   }

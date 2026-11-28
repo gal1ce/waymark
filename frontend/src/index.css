@@ -4778,3 +4778,8 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .arrow.on > g { filter: drop-shadow(0 0 3px oklch(from var(--accent) l c h / 0.6)); }
 .ink-style .il-h { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font: 500 11.5px var(--sans); color: var(--t3); }
 .il-select { height: 26px; max-width: 170px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--field); color: var(--t1); font: 12px var(--sans); }
+
+/* ---------------------------------------------------------------- export as a picture (step 7) */
+.board-look.board-export { width: 400px; }
+.bl-actions { display: flex; gap: 6px; margin-top: 4px; }
+.bl-actions .btn[aria-busy='true'] { opacity: 0.7; }

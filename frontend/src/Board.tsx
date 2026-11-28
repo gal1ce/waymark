@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
-  ChartSpline, Copy, Expand, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
+  ChartSpline, Copy, Expand, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
 import { strokePath } from './ink'
 import { api, type Arrow, type Board, type BoardGrid, type CanvasItem, type ChalkBg, type End, type Stroke } from './api'
@@ -15,6 +15,7 @@ import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
 import { overlayRoot, zoomOf } from './page'
 import { MdEditor, NoteMd } from './NoteMd'
 import CtxMenu from './CtxMenu'
+import { exportBoard, fileName, saveFile } from './boardexport'
 import { ArrowStyle, ArrowView, ARROW_LOOK_KEYS, arrowLabelHtml, labelSpot, type ArrowLook } from './arrowstyle'
 import { InkStyle, INK_LOOK_KEYS, insideShape, strokeGeom, StrokeView, type InkLook, type ShapeKind } from './inkstyle'
 import ColorPick from './ColorPick'
@@ -190,8 +191,10 @@ type Drag =
 /** An editable board: cards of text (Markdown + LaTeX), graphs and images, freehand ink, and arrows that stay
  *  attached to the cards they join. `page` fills its parent, `block` sits inside a document at a fixed height,
  *  `scratch` is ink only (practice scratch paper). */
-export default function BoardView({ board, onChange, mode, height, onHeight, toolbar = true }: {
+export default function BoardView({ board, onChange, mode, height, onHeight, toolbar = true, name }: {
   board: Board; onChange: (b: Board) => void; mode: 'page' | 'block' | 'scratch'; height?: number; onHeight?: (h: number) => void; toolbar?: boolean
+  /** what the board is called (its page's title): exported pictures are named after it */
+  name?: string
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [b, setB] = useState<Board>(board ?? EMPTY)
@@ -225,6 +228,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     try { localStorage.setItem('ctu.arrow.look', JSON.stringify(next)) } catch { /* only a preference */ }
     return next
   })
+  /** the export window: which part, which format, how large, with or without the board under it */
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exp, setExp] = useState<{ area: 'all' | 'view' | 'selection'; format: 'png' | 'svg'; scale: number; transparent: boolean }>({ area: 'all', format: 'png', scale: 2, transparent: false })
+  const [exporting, setExporting] = useState(false)
   /** the pen's style window above the board's tools */
   const [inkOpen, setInkOpen] = useState(false)
   // tidy handwriting (tidy.ts): each digit or sign is redrawn neatly the moment the pen lifts; one undo brings the ink back
@@ -592,6 +599,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate(sel); return }
     if (mod && e.shiftKey && (e.key === '>' || e.key === '.' || e.code === 'Period')) { e.preventDefault(); resizeText(true); return }
     if (mod && e.shiftKey && (e.key === '<' || e.key === ',' || e.code === 'Comma')) { e.preventDefault(); resizeText(false); return }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'e' && mode !== 'scratch') { e.preventDefault(); setLookOpen(false); setInkOpen(false); setExp((x) => ({ ...x, area: sel.length ? 'selection' : 'all' })); setExportOpen(true); return }
     if (mod && e.key.toLowerCase() === 'c' && sel.length) { e.preventDefault(); copy(sel); return }
     if (mod && e.key.toLowerCase() === 'x' && sel.length) { e.preventDefault(); copy(sel, true); return }
     if (mod && e.key.toLowerCase() === 'a' && mode !== 'scratch') { e.preventDefault(); setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)); return }
@@ -641,6 +649,33 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     else setFull(null)
   }
   const toggleFull = () => (full ? leaveFull() : enterFull())
+  /** a picture of the board (see boardexport.ts): saved as a file, or put on the clipboard */
+  const makePicture = async (to: 'file' | 'clipboard') => {
+    const root = box.current
+    if (!root || exporting) return
+    if (editing) endEdit()
+    const all = [...b.items.map((i) => i.id), ...b.strokes.map((x) => x.id), ...b.arrows.map((a) => a.id)]
+    const ids = exp.area === 'selection' ? sel : all
+    const area = exp.area === 'view'
+      ? { x: -cam.x / cam.z + 32, y: -cam.y / cam.z + 32, w: Math.max(1, view.w / cam.z - 64), h: Math.max(1, view.h / cam.z - 64) }
+      : union(ids.flatMap((id) => { const r = boundsOf(id); return r ? [r] : [] }))
+    if (!area) { say(exp.area === 'selection' ? tr('Select something to export first') : tr('The board is empty')); return }
+    setExporting(true)
+    try {
+      const format = to === 'clipboard' ? 'png' : exp.format
+      const blob = await exportBoard({ root, board: b, grid, area, keep: exp.area === 'selection' ? new Set(sel) : null, transparent: exp.transparent, scale: exp.scale, format })
+      if (to === 'clipboard') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        say(tr('The picture is on the clipboard'))
+      } else {
+        const title = name ?? (document.querySelector<HTMLInputElement>('.note-title')?.value || '')
+        saveFile(blob, fileName(title || tr('Board'), format))
+        say(tr('Picture saved'))
+      }
+    } catch (e) {
+      say(tr("The picture couldn't be made: {e}", { e: e instanceof Error ? e.message : String(e) }), 5000)
+    } finally { setExporting(false) }
+  }
   /** zooms so everything on the board is in view (at most 200 %) */
   const fitAll = () => {
     const el = box.current
@@ -708,7 +743,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
-    setLookOpen(false); setInkOpen(false)
+    setLookOpen(false); setInkOpen(false); setExportOpen(false)
     setPop(null)
     box.current?.focus({ preventScroll: true })
     const p = toWorld(e.clientX, e.clientY)
@@ -1414,8 +1449,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               {full ? <Minimize2 size={17} strokeWidth={1.7} /> : <Maximize2 size={17} strokeWidth={1.7} />}</button>
           )}
           {mode !== 'scratch' && (
+            <button className={'tool' + (exportOpen ? ' on' : '')} aria-expanded={exportOpen} aria-label={tr('Export as a picture')} title={tr('Export as a picture (PNG, SVG)  Ctrl Shift E')}
+              onClick={() => { setLookOpen(false); setInkOpen(false); setExp((x) => ({ ...x, area: sel.length && x.area === 'all' ? 'selection' : x.area })); setExportOpen((o) => !o) }}>
+              <ImageDown size={17} strokeWidth={1.7} /></button>
+          )}
+          {mode !== 'scratch' && (
             <button className={'tool' + (lookOpen ? ' on' : '')} aria-expanded={lookOpen} aria-label={tr('Board look')} title={tr('Board look: paper or blackboard, its colour and lines')}
-              onClick={() => { setInkOpen(false); setLookOpen((o) => !o) }}>
+              onClick={() => { setInkOpen(false); setExportOpen(false); setLookOpen((o) => !o) }}>
               <Presentation size={17} strokeWidth={1.7} /></button>
           )}
           <button className="tool" onClick={undo} disabled={!past.current.length} title={tr('Undo  Ctrl Z')} aria-label={tr('Undo')}><Undo2 size={17} strokeWidth={1.7} /></button>
@@ -1424,6 +1464,46 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
             : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
+        </div>
+      )}
+      {toolbar && exportOpen && mode !== 'scratch' && (
+        <div className="board-look board-export" role="dialog" aria-label={tr('Export as a picture')} onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bl-h">{tr('Export as a picture')}</div>
+          <span className="ink-style">
+            <span className="il-line">
+              <span>{tr('What')}</span>
+              <span className="glook-seg">
+                {([['all', tr('Everything')], ['view', tr('What is in view')], ['selection', tr('The selection')]] as const).map(([v, l]) => (
+                  <button key={v} className={'btn ghost sm' + (exp.area === v ? ' on' : '')} aria-pressed={exp.area === v} aria-disabled={v === 'selection' && !sel.length}
+                    onClick={() => setExp((x) => ({ ...x, area: v }))}>{l}</button>
+                ))}
+              </span>
+            </span>
+            <span className="il-line">
+              <span>{tr('Format')}</span>
+              <span className="glook-seg">
+                {(['png', 'svg'] as const).map((v) => <button key={v} className={'btn ghost sm' + (exp.format === v ? ' on' : '')} aria-pressed={exp.format === v} onClick={() => setExp((x) => ({ ...x, format: v }))}>{v.toUpperCase()}</button>)}
+              </span>
+            </span>
+            {exp.format === 'png' && <span className="il-line">
+              <span>{tr('Size')}</span>
+              <span className="glook-seg">
+                {[1, 2, 3].map((v) => <button key={v} className={'btn ghost sm' + (exp.scale === v ? ' on' : '')} aria-pressed={exp.scale === v} onClick={() => setExp((x) => ({ ...x, scale: v }))}>{v}×</button>)}
+              </span>
+            </span>}
+            <span className="il-line">
+              <span>{tr('Background')}</span>
+              <span className="glook-seg">
+                <button className={'btn ghost sm' + (!exp.transparent ? ' on' : '')} aria-pressed={!exp.transparent} onClick={() => setExp((x) => ({ ...x, transparent: false }))}>{tr('The board')}</button>
+                <button className={'btn ghost sm' + (exp.transparent ? ' on' : '')} aria-pressed={exp.transparent} onClick={() => setExp((x) => ({ ...x, transparent: true }))}>{tr('See-through')}</button>
+              </span>
+            </span>
+            {exp.format === 'svg' && <span className="tpos-hint">{tr('The SVG holds the board as a web page: it opens in browsers, not every drawing program reads it')}</span>}
+            <span className="bl-actions">
+              <button className="btn primary sm" aria-busy={exporting} onClick={() => makePicture('file')}>{exporting ? tr('Making…') : tr('Save')}</button>
+              <button className="btn ghost sm" onClick={() => makePicture('clipboard')}>{tr('Copy as a picture')}</button>
+            </span>
+          </span>
         </div>
       )}
       {toolbar && inkOpen && tool === 'arrow' && (
@@ -1536,6 +1616,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               item(<SquareDashedMousePointer {...I} />, tr('Select all'), () => setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)), 'Ctrl A'),
               item(<Presentation {...I} />, tr('Board look…'), () => setLookOpen(true)),
               (b.items.length > 0 || b.strokes.length > 0) && item(<Expand {...I} />, tr('Fit everything in view'), fitAll, 'Shift 1'),
+              (b.items.length > 0 || b.strokes.length > 0) && item(<ImageDown {...I} />, tr('Export as a picture…'), () => { setExp((x) => ({ ...x, area: 'all' })); setExportOpen(true) }, 'Ctrl Shift E'),
               item(full ? <Minimize2 {...I} /> : <Maximize2 {...I} />, full ? tr('Leave full screen') : tr('Full screen'), toggleFull, 'F'),
             ]
             const text = selItem?.type === 'text' ? selItem : null
@@ -1565,6 +1646,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               placeable.length > 1 && item(<AlignStartVertical {...I} />, tr('Align left edges'), () => align(placeable, 'left')),
               placeable.length > 1 && item(<ArrowDownToLine {...I} />, tr('Align top edges'), () => align(placeable, 'top')),
               sep('s2'),
+              item(<ImageDown {...I} />, tr('Export the selection as a picture…'), () => { setExp((x) => ({ ...x, area: 'selection' })); setExportOpen(true) }, 'Ctrl Shift E'),
               text && item(<MessageSquareText {...I} />, tr('Ask the coach about this'), () => askCoach(text.md.slice(0, 600), menu.x, menu.y)),
               item(<Trash2 {...I} />, tr('Delete'), () => remove(sel), 'Del', true),
             ]
