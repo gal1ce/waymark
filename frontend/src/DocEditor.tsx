@@ -71,9 +71,9 @@ function tidy(blocks: DocBlock[]): DocBlock[] {
   return blocks.map((b) => (b.free && (b.row || b.span) ? omit(b, 'row', 'span') : solo.has(b.id) && (b.row || b.span) ? omit(b, 'row', 'span') : b))
 }
 
-const styleOf = (b: DocBlock): TextStyle => (b.type === 'text' ? { font: b.font, size: b.size, talign: b.talign, tone: b.tone } : {})
+const styleOf = (b: DocBlock): TextStyle => (b.type === 'text' ? { font: b.font, size: b.size, talign: b.talign, tone: b.tone, math: b.math, code: b.code } : {})
 /** a text's own look, read by the page's styles */
-const styleAttrs = (b: DocBlock) => (b.type === 'text' ? { 'data-font': b.font, 'data-tsize': b.size, 'data-talign': b.talign, 'data-tone': b.tone } : {})
+const styleAttrs = (b: DocBlock) => (b.type === 'text' ? { 'data-font': b.font, 'data-tsize': b.size, 'data-talign': b.talign, 'data-tone': b.tone, 'data-math': b.math, 'data-code': b.code } : {})
 
 /** room left around a free block, in page pixels */
 const WRAP_M = 14

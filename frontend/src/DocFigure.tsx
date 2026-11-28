@@ -305,9 +305,12 @@ function WrapToggle({ on, flip }: { on: boolean; flip: () => void }) {
   )
 }
 
-const T_FONTS: { f: PageFont; label: 'Serif' | 'Sans' | 'Handwriting' | 'Neat handwriting' | 'Chalk' | 'Chalk titles' }[] = [
+const T_FONTS: { f: PageFont; label: Key }[] = [
   { f: 'serif', label: 'Serif' }, { f: 'sans', label: 'Sans' }, { f: 'hand', label: 'Handwriting' }, { f: 'print', label: 'Neat handwriting' },
   { f: 'chalk', label: 'Chalk' }, { f: 'chalkhead', label: 'Chalk titles' },
+  { f: 'notebook', label: 'Notebook' }, { f: 'fineline', label: 'Fine pen' }, { f: 'marker', label: 'Felt pen' },
+  { f: 'quill', label: 'Quill (1800s)' }, { f: 'copperplate', label: 'Copperplate' }, { f: 'formal', label: 'Formal script' }, { f: 'letter', label: 'Old letter' }, { f: 'scrawl', label: 'Quick notes' },
+  { f: 'oldprint', label: '19th-century print' }, { f: 'caslon', label: '18th-century print' },
 ]
 const T_SIZES: { s: TextSize | undefined; label: 'Small' | 'Normal' | 'Large' | 'Very large' }[] = [
   { s: 's', label: 'Small' }, { s: undefined, label: 'Normal' }, { s: 'l', label: 'Large' }, { s: 'xl', label: 'Very large' },
@@ -339,7 +342,7 @@ export function TextStyleMenu({ style, onStyle }: { style: TextStyle; onStyle: (
     return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true) }
   }, [open])
   const set = (p: TextStyle) => onStyle({ ...style, ...p })
-  const styled = !!(style.font || style.size || style.talign || style.tone)
+  const styled = !!(style.font || style.size || style.talign || style.tone || style.math || style.code)
   return (
     <span className="tstyle-menu" ref={box}>
       <button className={'icon-btn sm' + (open || styled ? ' on' : '')} aria-expanded={!!open} aria-haspopup="dialog" title={t('Text style')} aria-label={t('Text style')}
@@ -355,6 +358,13 @@ export function TextStyleMenu({ style, onStyle }: { style: TextStyle; onStyle: (
               <button key={x.f} role="radio" aria-checked={style.font === x.f} className={'look-font' + (style.font === x.f ? ' on' : '')} data-sample={x.f} onClick={() => set({ font: x.f })}>
                 <span className="look-sample">Ag</span><span>{t(x.label)}</span></button>
             ))}
+          </div>
+          <div className="look-h">{t('Formulas and code')}</div>
+          <div className="seg sm" role="group" aria-label={t('Formulas and code')}>
+            <button aria-pressed={!!style.math} className={style.math ? 'on' : ''} title={t('Formulas in the text\'s font instead of the classic LaTeX one')}
+              onClick={() => set({ math: style.math ? undefined : 'text' })}>{t('Formulas in this font')}</button>
+            <button aria-pressed={!!style.code} className={style.code ? 'on' : ''} title={t('Code in the text\'s font instead of the typewriter one')}
+              onClick={() => set({ code: style.code ? undefined : 'text' })}>{t('Code in this font')}</button>
           </div>
           <div className="look-h">{t('Size')}</div>
           <div className="seg sm" role="radiogroup" aria-label={t('Size')}>

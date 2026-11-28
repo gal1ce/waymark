@@ -243,7 +243,7 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
   const hoverY = hover != null && first >= 0 ? (ownReads[first] as Extract<Plot, { kind: 'fn' }>).f(hover) : NaN
 
   return (
-    <div className={'gplot' + (still ? ' still' : '') + (panKey ? ' pan-key' : '') + (frame ? '' : ' bare') + (hand ? ' hand' : '')} ref={box} tabIndex={still ? undefined : 0} style={{ height: h, ...own }} aria-label={'Graph of ' + fns.map((f) => f.expr).filter(Boolean).join(', ')}
+    <div className={'gplot' + (still ? ' still' : '') + (panKey ? ' pan-key' : '') + (frame ? '' : ' bare') + (hand ? ' hand' : '') + (look?.font && look.font !== 'figs' ? ' own-math' : '')} ref={box} tabIndex={still ? undefined : 0} style={{ height: h, ...own }} aria-label={'Graph of ' + fns.map((f) => f.expr).filter(Boolean).join(', ')}
       onPointerDown={(e) => {
         if (still || e.button !== 0 || (panKey && !e.altKey)) return
         e.currentTarget.focus({ preventScroll: true })
@@ -526,7 +526,7 @@ function frameStyle(look?: GraphLook): CSSProperties {
   if (look?.border) st.borderColor = look.border === 'none' ? 'transparent' : look.border
   if (look?.radius !== undefined) st.borderRadius = look.radius + 'px'
   const f = FONTS.find((x) => x.k === look?.font)
-  if (f) st['--g-font'] = f.css
+  if (f) { st['--g-font'] = f.css; st['--math-font'] = f.css; st['--math-scale'] = '1' }
   if (look?.fontSize) st['--g-fs'] = look.fontSize + 'px'
   if (look?.curve) st['--g-curve'] = String(look.curve)
   return st as CSSProperties

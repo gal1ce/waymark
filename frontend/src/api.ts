@@ -271,9 +271,24 @@ export type CanvasItem = { id: string; x: number; y: number; w: number; h: numbe
       /** where the text sits down a card taller than it (unset: top) */
       valign?: 'middle' | 'bottom'
       /** its own type: font, size in px, ink (a name from INKS or #rrggbb), all capitals, a chalky grain; unset, the board's */
-      font?: FontKey; size?: number; ink?: string; caps?: boolean; chalky?: boolean }
+      font?: FontKey; size?: number; ink?: string; caps?: boolean; chalky?: boolean
+      /** the font of its formulas: 'tex' the classic LaTeX one, 'same' the card's, or any font; unset, as the board says.
+       *  The font of its code: 'same' the card's, or any font; unset, the typewriter one */
+      math?: FontKey | 'tex' | 'same'; code?: FontKey | 'same' }
   | { type: 'graph'; fns: GraphFn[]; view?: GraphView; look?: GraphLook }
-  | { type: 'image'; src: string; caption?: string })
+  | { type: 'image'; src: string; caption?: string
+      /** the part of the picture shown, as fractions of it (x, y from its top-left corner; w, h of its size) */
+      crop?: { x: number; y: number; w: number; h: number }
+      /** how it mixes with what is under it: 'screen' drops its black (a photo on a blackboard), 'multiply' its white */
+      blend?: 'screen' | 'multiply'
+      /** its colours turned over (a drawing on white paper becomes chalk on a blackboard), and its adjustments in % (100 as is) */
+      invert?: boolean; bright?: number; contrast?: number; sat?: number
+      /** 0.1–1 */
+      opacity?: number
+      /** light spilling from its bright parts, in board px */
+      glow?: number
+      /** corner radius (board px; unset 12) and an outline of the person's #rrggbb */
+      radius?: number; border?: string })
 export type End = { item: string } | { x: number; y: number }
 export type Arrow = { id: string; from: End; to: End; label?: string; color?: string; bend?: number }
 export type Stroke = { id: string; pts: number[]; color: string; size: number }
@@ -292,6 +307,8 @@ export type BoardLook = {
   patches?: boolean; dust?: boolean; vignette?: boolean
   /** what a text card is written in when it doesn't say */
   textFont?: FontKey; textSize?: number
+  /** formulas on this board are written in each card's font rather than the classic LaTeX one */
+  mathFollows?: boolean
 }
 export type Board = { items: CanvasItem[]; arrows: Arrow[]; strokes: Stroke[] } & BoardLook
 /** How a block is laid out on a page. In the flow (the default) blocks follow each other down the sheet; blocks next to each
@@ -315,14 +332,16 @@ export type Align = 'left' | 'center' | 'right'
 /** How a picture fills a frame whose proportions differ from its own. */
 export type Fit = 'cover' | 'contain' | 'fill'
 export type PageSize = 'A5' | 'A4' | 'A3' | 'A2' | 'A1' | 'Letter' | 'Legal'
-export type PageFont = 'serif' | 'sans' | 'hand' | 'print' | 'chalk' | 'chalkhead'
+export type PageFont = Exclude<FontKey, 'mono'>
 export type PaperKind = 'plain' | 'grid' | 'dots'
 /** `cols`: the page as a grid of that many columns (the blocks fill it left to right, line by line) */
 export type PageSetup = { size: PageSize; landscape?: boolean; font?: PageFont; paper?: PaperKind; cols?: number
   /** a thin line under every heading */
   rules?: boolean }
 /** a text's own look; what isn't set comes from the page */
-export type TextStyle = { font?: PageFont; size?: TextSize; talign?: TextAlign; tone?: TextTone }
+export type TextStyle = { font?: PageFont; size?: TextSize; talign?: TextAlign; tone?: TextTone
+  /** formulas and code written in the text's own font instead of the classic LaTeX one and the typewriter one */
+  math?: 'text'; code?: 'text' }
 /** the ink a text is written in: the page's, a quieter grey (notes, captions) or the accent */
 export type TextTone = 'muted' | 'accent'
 export type TextSize = 's' | 'l' | 'xl'

@@ -27,7 +27,7 @@ export function boardTone(b: Board): 'theme' | 'dark' | 'light' {
 }
 
 /** The look fields of a board, the ones a canvas block in a document passes through with its content */
-export const LOOK_KEYS = ['look', 'bg', 'grid', 'gridColor', 'gridAlpha', 'gridSize', 'patches', 'dust', 'vignette', 'textFont', 'textSize'] as const
+export const LOOK_KEYS = ['look', 'bg', 'grid', 'gridColor', 'gridAlpha', 'gridSize', 'patches', 'dust', 'vignette', 'textFont', 'textSize', 'mathFollows'] as const
 export type LookKey = (typeof LOOK_KEYS)[number]
 export const pickLook = (b: Partial<Board>): Partial<Board> =>
   Object.fromEntries(LOOK_KEYS.filter((k) => b[k] !== undefined).map((k) => [k, b[k]])) as Partial<Board>
@@ -38,13 +38,14 @@ export const defaultAlpha = (tone: 'theme' | 'dark' | 'light') => (tone === 'dar
 
 /** The ruling as CSS backgrounds. Colours come from --grid-dot, --grid-line and --grid-major; a board with its own
  *  line colour or strength sets those itself (`rulingVars`). */
-export function ruling(grid: BoardGrid, cam: Cam, size = GRID_SIZE): CSSProperties {
+export function ruling(grid: BoardGrid, cam: Cam, size = GRID_SIZE, px = 1): CSSProperties {
   const sz = (g: number) => `${g * cam.z}px ${g * cam.z}px`
   const pos = `${cam.x}px ${cam.y}px`
-  const line = (c: string) => [`linear-gradient(to right, ${c} 1px, transparent 1px)`, `linear-gradient(to bottom, ${c} 1px, transparent 1px)`]
+  // `px`: how thick one screen pixel is where the ruling is drawn (1 / zoom inside the zoomed board)
+  const line = (c: string) => [`linear-gradient(to right, ${c} ${px}px, transparent ${px}px)`, `linear-gradient(to bottom, ${c} ${px}px, transparent ${px}px)`]
   switch (grid) {
     case 'none': return { backgroundImage: 'none' }
-    case 'dots': return { backgroundImage: 'radial-gradient(circle, var(--grid-dot) 1px, transparent 1.2px)', backgroundSize: sz(size), backgroundPosition: pos }
+    case 'dots': return { backgroundImage: `radial-gradient(circle, var(--grid-dot) ${px}px, transparent ${1.2 * px}px)`, backgroundSize: sz(size), backgroundPosition: pos }
     case 'squares': return { backgroundImage: line('var(--grid-line)').join(', '), backgroundSize: sz(size), backgroundPosition: pos }
     case 'major': return { backgroundImage: [...line('var(--grid-line)'), ...line('var(--grid-major)')].join(', '), backgroundSize: [size, size, size * 5, size * 5].map(sz).join(', '), backgroundPosition: pos }
   }
@@ -125,14 +126,20 @@ export const dustTexture = (light: boolean) => draw(light ? 'dust-l' : 'dust-d',
   (v) => (light ? [40, 45, 60, Math.round(255 * 0.05 * smooth(0.5, 0.85, v))] : [255, 255, 255, Math.round(255 * 0.07 * smooth(0.48, 0.85, v))]),
   noise(192, [4, 8, 16, 32], [0.45, 0.28, 0.17, 0.1], 23))
 
-/** The layers behind the cards: the ruling (masked into patches when asked) and the dust */
-export function layers(b: Board, cam: Cam, grid: BoardGrid): { grid: CSSProperties; dust?: CSSProperties } {
-  const tile = `${TILE * cam.z}px ${TILE * cam.z}px`, pos = `${cam.x}px ${cam.y}px`
-  const g: CSSProperties = { ...ruling(grid, cam, b.gridSize ?? GRID_SIZE) }
+/** The layers behind the cards: the board's colour, the ruling (masked into patches when asked), the dust and the
+ *  dark edges. They are drawn inside the zoomed board (so a picture's blend mode reaches them), each covering exactly
+ *  the part of the board in view: `view` is the board's size on screen. Lines and dots stay one screen pixel thick. */
+export function layers(b: Board, cam: Cam, grid: BoardGrid, view: { w: number; h: number }) {
+  const z = cam.z, pad = 2 / z
+  const place: CSSProperties = { left: -cam.x / z - pad, top: -cam.y / z - pad, width: view.w / z + 2 * pad, height: view.h / z + 2 * pad }
+  // inside each layer, its own corner is at the board point (left, top): offset the patterns so they keep to the board
+  const local: Cam = { x: cam.x / z + pad, y: cam.y / z + pad, z: 1 }
+  const tile = `${TILE}px ${TILE}px`, pos = `${local.x}px ${local.y}px`
+  const g: CSSProperties = { ...place, ...ruling(grid, local, b.gridSize ?? GRID_SIZE, 1 / z) }
   if (b.patches && grid !== 'none') {
     const m = patchMask()
     Object.assign(g, { maskImage: m, WebkitMaskImage: m, maskSize: tile, WebkitMaskSize: tile, maskPosition: pos, WebkitMaskPosition: pos, maskRepeat: 'repeat', WebkitMaskRepeat: 'repeat' })
   }
-  const dust = b.dust ? { backgroundImage: dustTexture(boardTone(b) === 'light' || (boardTone(b) === 'theme' && document.documentElement.dataset.theme !== 'dark')), backgroundSize: tile, backgroundPosition: pos } : undefined
-  return { grid: g, dust }
+  const dust = b.dust ? { ...place, backgroundImage: dustTexture(boardTone(b) === 'light' || (boardTone(b) === 'theme' && document.documentElement.dataset.theme !== 'dark')), backgroundSize: tile, backgroundPosition: pos } : undefined
+  return { paper: place, grid: g, dust, vignette: b.vignette ? place : undefined }
 }
