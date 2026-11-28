@@ -89,6 +89,7 @@ export function DocPage({ title, setTitle, blank, created, words, setup, onSetup
 
 const FONTS: { f: PageFont; label: Key }[] = [
   { f: 'serif', label: 'Serif' }, { f: 'sans', label: 'Sans' }, { f: 'hand', label: 'Handwriting' }, { f: 'print', label: 'Neat handwriting' },
+  { f: 'chalk', label: 'Chalk' }, { f: 'chalkhead', label: 'Chalk titles' },
 ]
 const PAPERS: { p: PaperKind; label: Key }[] = [{ p: 'plain', label: 'Plain' }, { p: 'grid', label: 'Squared' }, { p: 'dots', label: 'Dotted' }]
 

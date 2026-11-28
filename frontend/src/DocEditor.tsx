@@ -13,6 +13,7 @@ import { DIAGRAM_STARTER } from './diagramcore'
 import { MdEditor, NoteMd } from './NoteMd'
 import { scrollerOf, zoomOf } from './page'
 import { t, type Key } from './i18n'
+import { LOOK_KEYS, pickLook } from './boardlook'
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -589,9 +590,9 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
     )
   }
   const board = (b: Extract<DocBlock, { type: 'canvas' }>) => (
-    <BoardView mode="block" board={{ items: b.items, arrows: b.arrows, strokes: b.strokes }} height={b.height ?? 420}
+    <BoardView mode="block" board={{ items: b.items, arrows: b.arrows, strokes: b.strokes, ...pickLook(b) }} height={b.height ?? 420}
       onHeight={(height) => patch(b.id, { height })}
-      onChange={(c: Board) => patch(b.id, { items: c.items, arrows: c.arrows, strokes: c.strokes })} />
+      onChange={(c: Board) => patch(b.id, { items: c.items, arrows: c.arrows, strokes: c.strokes, ...Object.fromEntries(LOOK_KEYS.map((k) => [k, c[k]])) })} />
   )
 
   const tools = inkTool && onInk ? (

@@ -305,8 +305,9 @@ function WrapToggle({ on, flip }: { on: boolean; flip: () => void }) {
   )
 }
 
-const T_FONTS: { f: PageFont; label: 'Serif' | 'Sans' | 'Handwriting' | 'Neat handwriting' }[] = [
+const T_FONTS: { f: PageFont; label: 'Serif' | 'Sans' | 'Handwriting' | 'Neat handwriting' | 'Chalk' | 'Chalk titles' }[] = [
   { f: 'serif', label: 'Serif' }, { f: 'sans', label: 'Sans' }, { f: 'hand', label: 'Handwriting' }, { f: 'print', label: 'Neat handwriting' },
+  { f: 'chalk', label: 'Chalk' }, { f: 'chalkhead', label: 'Chalk titles' },
 ]
 const T_SIZES: { s: TextSize | undefined; label: 'Small' | 'Normal' | 'Large' | 'Very large' }[] = [
   { s: 's', label: 'Small' }, { s: undefined, label: 'Normal' }, { s: 'l', label: 'Large' }, { s: 'xl', label: 'Very large' },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ChevronRight, CircleAlert, Copy, Flame, House,
   MessageSquareText, Monitor, Moon, Settings as SettingsIcon, Sun, UserRound, Zap,
@@ -28,6 +28,7 @@ import { Scrollbar } from './Scrollbar'
 import { useLayout, useTheme, type Layout, type ThemePref } from './prefs'
 import { t, t as tApp, tx, useLang, type Lang } from './i18n'
 import { ConfirmDialog, NoticeBell, Toasts, type ConfirmOpts, type Toast } from './Notices'
+import CtxMenu from './CtxMenu'
 
 export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
@@ -297,6 +298,12 @@ export default function App() {
     const x = at?.x ?? window.innerWidth / 2 - 200, y = at?.y ?? 120
     setMenu(null); setAskAt({ x, y, context })
   }, [])
+  // a part of the page with its own right-click menu (a board) still offers "Ask the coach": it sends this event
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<{ context: string; x?: number; y?: number }>).detail; if (d) ask(d.context, d.x !== undefined && d.y !== undefined ? { x: d.x, y: d.y } : undefined) }
+    window.addEventListener('ctu:ask', on)
+    return () => window.removeEventListener('ctu:ask', on)
+  }, [ask])
 
   // right click anywhere in the content: "Ask the coach". Shift + right click keeps the browser menu.
   const onContext = (e: React.MouseEvent) => {
@@ -639,35 +646,6 @@ export function BrandMark({ className = 'brand-mark' }: { className?: string }) 
       <polygon points="6,307 140,219 140,493 219,539 219,373 334,311 334,626 216,698 6,575" />
       <polygon points="754,307 620,219 620,493 541,539 541,373 426,311 426,626 544,698 754,575" />
     </svg>
-  )
-}
-
-/** Context menu kept inside the viewport; it scales in from the point that was clicked. */
-function CtxMenu({ x, y, children }: { x: number; y: number; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ left: x, top: y })
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const w = el.offsetWidth, h = el.offsetHeight
-    setPos({
-      left: x + w + 8 > window.innerWidth ? Math.max(8, x - w) : x,
-      top: y + h + 8 > window.innerHeight ? Math.max(8, y - h) : y,
-    })
-  }, [x, y])
-  useEffect(() => { ref.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true }) }, [])
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    e.preventDefault()
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])]
-    const i = items.indexOf(document.activeElement as HTMLElement)
-    items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
-  }
-  return (
-    <div ref={ref} className="ctxmenu" role="menu" onKeyDown={onKey}
-      style={{ left: pos.left, top: pos.top, transformOrigin: `${x - pos.left}px ${y - pos.top}px` }}>
-      {children}
-    </div>
   )
 }
 

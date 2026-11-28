@@ -2,8 +2,10 @@ import katex from 'katex'
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleAlert, Crosshair, Minus, Palette, Pencil, Plus, X } from 'lucide-react'
-import type { GraphFn, GraphLook, GraphView } from './api'
-import { t } from './i18n'
+import type { GraphFn, GraphFont, GraphLook, GraphView } from './api'
+import ColorPick from './ColorPick'
+import { overlayRoot } from './page'
+import { t, type Key } from './i18n'
 import { fmtTick, fmtVal, labelHtml, lineTex, niceStep, PLOT_COLORS, readAll, splitLine, type Anchor, type Plot, type Read } from './graphcore'
 import { Slider } from './controls'
 
@@ -183,6 +185,7 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
   const box = useRef<HTMLDivElement>(null)
   const grid = look?.grid !== false, axes = look?.axes !== false, numbers = look?.numbers !== false, frame = look?.frame !== false, hand = !!look?.hand
   const arrows = !!look?.arrows, xName = look?.xName?.trim(), yName = look?.yName?.trim()
+  const own = frameStyle(look)
   const fid = 'hand' + useId().replace(/:/g, '')
   const [w, setW] = useState(480)
   const [v, setV] = useState<GraphView>(view ?? DEFAULT_VIEW)
@@ -240,7 +243,7 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
   const hoverY = hover != null && first >= 0 ? (ownReads[first] as Extract<Plot, { kind: 'fn' }>).f(hover) : NaN
 
   return (
-    <div className={'gplot' + (still ? ' still' : '') + (panKey ? ' pan-key' : '') + (frame ? '' : ' bare') + (hand ? ' hand' : '')} ref={box} tabIndex={still ? undefined : 0} style={{ height: h }} aria-label={'Graph of ' + fns.map((f) => f.expr).filter(Boolean).join(', ')}
+    <div className={'gplot' + (still ? ' still' : '') + (panKey ? ' pan-key' : '') + (frame ? '' : ' bare') + (hand ? ' hand' : '')} ref={box} tabIndex={still ? undefined : 0} style={{ height: h, ...own }} aria-label={'Graph of ' + fns.map((f) => f.expr).filter(Boolean).join(', ')}
       onPointerDown={(e) => {
         if (still || e.button !== 0 || (panKey && !e.altKey)) return
         e.currentTarget.focus({ preventScroll: true })
@@ -474,7 +477,7 @@ export function GraphEditor({ fns, view, onFns, onView, onClose }: {
         <GraphCard fns={fns} view={view} onFns={onFns} onView={onView} height={narrow ? 300 : 460} stack={narrow} autoFocus />
       </div>
     </div>,
-    document.body,
+    overlayRoot(),
   )
 }
 
@@ -512,6 +515,23 @@ const LOOKS: { k: Flag; label: 'Grid' | 'Axes' | 'Numbers' | 'Frame' | 'Hand-dra
 ]
 /** off unless turned on */
 const OPT_IN = new Set<Flag>(['hand', 'arrows'])
+const FONTS: { k: GraphFont; label: Key; css: string }[] = [
+  { k: 'figs', label: 'Figures', css: 'var(--figs)' }, { k: 'sans', label: 'Sans', css: 'var(--sans)' },
+  { k: 'serif', label: 'Serif', css: 'var(--serif)' }, { k: 'script', label: 'Handwriting', css: "'Caveat', 'Patrick Hand', cursive" },
+]
+/** The plot's own frame and type as inline style: what the person set wins over the page's and the board's CSS */
+function frameStyle(look?: GraphLook): CSSProperties {
+  const st: Record<string, string> = {}
+  if (look?.bg) { st.background = look.bg === 'none' ? 'transparent' : look.bg; st['--g-halo'] = look.bg === 'none' ? 'transparent' : look.bg; if (look.bg === 'none') st.boxShadow = 'none' }
+  if (look?.border) st.borderColor = look.border === 'none' ? 'transparent' : look.border
+  if (look?.radius !== undefined) st.borderRadius = look.radius + 'px'
+  const f = FONTS.find((x) => x.k === look?.font)
+  if (f) st['--g-font'] = f.css
+  if (look?.fontSize) st['--g-fs'] = look.fontSize + 'px'
+  if (look?.curve) st['--g-curve'] = String(look.curve)
+  return st as CSSProperties
+}
+
 /** What a graph shows besides its curves (grid, axes, numbers, the frame), and whether it looks drawn by hand. */
 export function GraphLookMenu({ look, onLook }: { look?: GraphLook; onLook: (l: GraphLook | undefined) => void }) {
   const [open, setOpen] = useState(false)
@@ -532,6 +552,7 @@ export function GraphLookMenu({ look, onLook }: { look?: GraphLook; onLook: (l: 
     tidy(next)
   }
   const name = (k: 'xName' | 'yName', v: string) => { const next: GraphLook = { ...look }; if (v) next[k] = v; else delete next[k]; tidy(next) }
+  const set = <K extends keyof GraphLook>(k: K, v: GraphLook[K] | undefined) => { const next: GraphLook = { ...look }; if (v === undefined) delete next[k]; else next[k] = v; tidy(next) }
   const plain = () => onLook({ grid: false, axes: false, numbers: false, frame: false, ...(look?.xName ? { xName: look.xName } : {}), ...(look?.yName ? { yName: look.yName } : {}) })
   return (
     <span className="glook" ref={box}>
@@ -547,6 +568,39 @@ export function GraphLookMenu({ look, onLook }: { look?: GraphLook; onLook: (l: 
           <div className="glook-names" onKeyDown={(e) => e.stopPropagation()}>
             <label><span>{t('x axis name')}</span><input value={look?.xName ?? ''} placeholder="$\sigma$" spellCheck={false} onChange={(e) => name('xName', e.target.value)} /></label>
             <label><span>{t('y axis name')}</span><input value={look?.yName ?? ''} placeholder="$\tau$" spellCheck={false} onChange={(e) => name('yName', e.target.value)} /></label>
+          </div>
+          <div className="glook-frame" onKeyDown={(e) => e.stopPropagation()}>
+            <div className="glook-h">{t('Frame and type')}</div>
+            {(['bg', 'border'] as const).map((k) => (
+              <div key={k} className="glook-line">
+                <span>{k === 'bg' ? t('Background') : t('Border')}</span>
+                <span className="glook-seg">
+                  <button className={'btn ghost sm' + (!look?.[k] ? ' on' : '')} aria-pressed={!look?.[k]} onClick={() => set(k, undefined)}>{t('Automatic')}</button>
+                  <button className={'btn ghost sm' + (look?.[k] === 'none' ? ' on' : '')} aria-pressed={look?.[k] === 'none'} onClick={() => set(k, 'none')}>{t('None')}</button>
+                  <ColorPick className="ink-sw" value={look?.[k] && look[k] !== 'none' ? look[k] : undefined} label={k === 'bg' ? t('Background: your own colour') : t('Border: your own colour')} onPick={(c) => set(k, c)} />
+                </span>
+              </div>
+            ))}
+            <div className="glook-line">
+              <span>{t('Font')}</span>
+              <span className="glook-seg">
+                {FONTS.map((f) => (
+                  <button key={f.k} className={'btn ghost sm' + ((look?.font ?? 'figs') === f.k ? ' on' : '')} aria-pressed={(look?.font ?? 'figs') === f.k} style={{ fontFamily: f.css }}
+                    onClick={() => set('font', f.k === 'figs' ? undefined : f.k)}>{t(f.label)}</button>
+                ))}
+              </span>
+            </div>
+            {([
+              ['fontSize', t('Text size'), 8, 28, 1, look?.fontSize ?? (look?.hand ? 15 : 10), (v: number) => v + ' px'],
+              ['radius', t('Corner radius'), 0, 32, 1, look?.radius ?? 10, (v: number) => v + ' px'],
+              ['curve', t('Curve width'), 1, 8, 0.2, look?.curve ?? 2.4, (v: number) => v.toFixed(1)],
+            ] as const).map(([k, label, min, max, step, value, show]) => (
+              <div key={k} className="glook-line glook-sl">
+                <span>{label}</span>
+                <Slider className="glook-slider" label={label} min={min} max={max} step={step} value={value} valueText={show(value)} onChange={(v) => set(k, v)} />
+                <span className="glook-v">{show(value)}</span>
+              </div>
+            ))}
           </div>
           <div className="glook-acts">
             <button className="btn ghost sm" onClick={plain}>{t('Only the curves')}</button>

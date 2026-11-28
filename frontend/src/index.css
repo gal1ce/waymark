@@ -1772,9 +1772,9 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .gplot .g-minor { stroke: oklch(from var(--accent) l c h / 0.07); }
 .gplot .g-major { stroke: oklch(from var(--accent) l c h / 0.16); }
 .g-axis { stroke: var(--t2); stroke-width: 1.2; }
-.g-tick { font: 10px var(--figs); fill: var(--t3); paint-order: stroke; stroke: var(--s-card); stroke-width: 3px; }
+.g-tick { font: var(--g-fs, 10px) var(--g-font, var(--figs)); fill: var(--t3); paint-order: stroke; stroke: var(--g-halo, var(--s-card)); stroke-width: 3px; }
 .g-tick.strong { fill: var(--t1); font-weight: 500; }
-.g-curve { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.g-curve { fill: none; stroke-width: var(--g-curve, 2.4); stroke-linejoin: round; stroke-linecap: round; }
 .g-point { stroke: var(--s-card); stroke-width: 2; }
 .graph-zoom { position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: oklch(from var(--s-card) l c h / 0.9); border: 1px solid var(--line); opacity: 0; transition: opacity var(--d-hover) var(--ease-out); }
 .gplot:hover .graph-zoom, .gplot:focus-within .graph-zoom { opacity: 1; }
@@ -1792,8 +1792,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 /* the board: dotted paper that moves with you */
 .board {
   position: relative; overflow: hidden; border-radius: var(--r-card); outline: none; touch-action: none; user-select: none;
-  background-color: var(--s-card); border: 1px solid var(--line-strong); box-shadow: var(--shadow-card);
-  background-image: radial-gradient(circle, oklch(from var(--accent) l c h / 0.28) 1px, transparent 1.2px);
+  background-color: var(--board-bg, var(--s-card)); border: 1px solid var(--line-strong); box-shadow: var(--shadow-card);
+  --grid-dot: oklch(from var(--accent) l c h / 0.28); --grid-line: oklch(from var(--accent) l c h / 0.1); --grid-major: oklch(from var(--accent) l c h / 0.2);
 }
 .board:focus-visible { border-color: var(--accent-line); }
 .board.b-block { margin: 4px 0; }
@@ -1810,7 +1810,7 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .arrow-label-ed { position: absolute; transform: translate(-50%, -50%); width: 160px; height: 28px; border-radius: 999px; border: 1px solid var(--accent-line); background: var(--field); text-align: center; font: italic 14px var(--serif); color: var(--t1); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 .item { position: absolute; border-radius: 12px; }
 .item.text { padding: 12px 14px; border: 1px solid var(--line-strong); box-shadow: var(--shadow-card); cursor: grab; }
-.item.text .note-md { font-size: 16px; line-height: 25px; }
+.item.text .note-md { font-family: var(--card-font, var(--serif)); font-size: var(--card-fs, 16px); line-height: 1.56; }
 .item.text.editing { padding: 0; border-color: transparent; box-shadow: none; cursor: auto; }
 .item.tone-sheet { background: var(--tone-sheet); }
 .item.tone-blue { background: var(--tone-blue); border-color: oklch(from var(--c-blue) l c h / 0.3); }
@@ -1833,9 +1833,9 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .sel-tools { position: absolute; display: flex; align-items: center; gap: 4px; padding: 4px 6px; margin-top: -10px; border-radius: 999px; background: var(--s-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); white-space: nowrap; z-index: 5; }
 .sel-tools .icon-btn.sm { margin-left: 0; }
 .tone-sw { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-mark); cursor: pointer; padding: 0; }
-.tone-sw.sheet { background: var(--tone-sheet); } .tone-sw.blue { background: var(--tone-blue); } .tone-sw.amber { background: var(--tone-amber); }
-.tone-sw.green { background: var(--tone-green); } .tone-sw.rose { background: var(--tone-rose); }
-.tone-sw.clear { background: repeating-linear-gradient(45deg, transparent 0 3px, var(--line-strong) 3px 4px); }
+.tone-sw.t-sheet { background: var(--tone-sheet); } .tone-sw.t-blue { background: var(--tone-blue); } .tone-sw.t-amber { background: var(--tone-amber); }
+.tone-sw.t-green { background: var(--tone-green); } .tone-sw.t-rose { background: var(--tone-rose); }
+.tone-sw.t-clear { background: repeating-linear-gradient(45deg, transparent 0 3px, var(--line-strong) 3px 4px); }
 .tone-sw.on, .ink-sw.on { box-shadow: 0 0 0 2px var(--s-raised), 0 0 0 4px var(--accent); }
 .ink-sw { width: 16px; height: 16px; border-radius: 50%; border: 0; cursor: pointer; padding: 0; flex: none; }
 .size-sw { width: 24px; height: 24px; border-radius: 50%; border: 0; background: none; display: grid; place-items: center; cursor: pointer; padding: 0; }
@@ -2629,6 +2629,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .paper[data-font='hand'], .paper [data-font='hand'] { --doc-font: 'Caveat', 'Patrick Hand', cursive; --doc-size: 25px; --doc-lh: 32px; --title-size: 54px; --head-w: 700; }
 .paper[data-font='print'], .paper [data-font='print'] { --doc-font: 'Patrick Hand', 'Caveat', cursive; --doc-size: 20px; --doc-lh: 31px; --title-size: 44px; --head-w: 400; }
 .paper [data-font='serif'] { --doc-font: var(--serif); --doc-size: 18px; --doc-lh: 30px; --head-w: 600; }
+.paper[data-font='chalk'], .paper [data-font='chalk'] { --doc-font: 'Architects Daughter', 'Patrick Hand', cursive; --doc-size: 18px; --doc-lh: 30px; --title-size: 40px; --head-w: 400; }
+.paper[data-font='chalkhead'], .paper [data-font='chalkhead'] { --doc-font: 'Fredericka the Great', 'Architects Daughter', serif; --doc-size: 19px; --doc-lh: 31px; --title-size: 44px; --head-w: 400; }
 .paper .note-md, .paper .md-ed.bare .md-ta { font-family: var(--doc-font); font-size: calc(var(--doc-size) * var(--tscale, 1)); line-height: calc(var(--doc-lh) * var(--tscale, 1)); }
 .paper .note-md :is(h1, h2, h3) { font-family: var(--doc-font); font-weight: var(--head-w); }
 .paper .note-md h1 { font-size: 1.6em; } .paper .note-md h2 { font-size: 1.32em; } .paper .note-md h3 { font-size: 1.1em; }
@@ -2663,6 +2665,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .look-font[data-font='sans'] .look-sample { font-family: var(--sans); }
 .look-font[data-font='hand'] .look-sample { font-family: 'Caveat', cursive; font-size: 30px; }
 .look-font[data-font='print'] .look-sample { font-family: 'Patrick Hand', cursive; font-size: 26px; }
+.look-font[data-font='chalk'] .look-sample { font-family: 'Architects Daughter', cursive; font-size: 22px; }
+.look-font[data-font='chalkhead'] .look-sample { font-family: 'Fredericka the Great', serif; font-size: 22px; }
 .look-paper { align-items: center; padding: 8px; }
 .look-swatch { width: 100%; height: 34px; border-radius: 6px; border: 1px solid var(--line); background-color: var(--s-card); --paper-line: oklch(0.55 0.06 250 / 0.28); --paper-dot: oklch(0.5 0.05 250 / 0.5); }
 :root[data-theme='dark'] .look-swatch { --paper-line: oklch(0.85 0.03 250 / 0.16); --paper-dot: oklch(0.85 0.03 250 / 0.36); }
@@ -2743,12 +2747,12 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .gfig .gplot.bare { border-color: transparent; box-shadow: none; }
 .gplot.bare .g-tick { stroke: none; }
 .gplot.bare:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-line); }
-.gplot.hand .g-curve { stroke-width: 2.6; }
+.gplot.hand .g-curve { stroke-width: var(--g-curve, 2.6); }
 .gplot.hand .g-pencil { opacity: 0.38; }
 .gplot.hand .g-pencil .g-curve { stroke-width: 1.3; }
 .gplot.hand .g-axis { stroke-width: 1.6; stroke: var(--t1); }
 .gplot.hand .g-major { stroke: oklch(from var(--accent) l c h / 0.2); }
-.gplot.hand .g-tick { font: 15px 'Caveat', 'Patrick Hand', cursive; }
+.gplot.hand .g-tick { font: var(--g-fs, 15px) var(--g-font, 'Caveat', 'Patrick Hand', cursive); }
 .glook { position: relative; display: inline-flex; }
 .glook-pop {
   position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 9; width: 220px; padding: 6px;
@@ -2771,12 +2775,12 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 
 /* labels on a plot: plain text with $maths$, set over the paper; the outline keeps them readable over lines */
 .g-label-fo { overflow: visible; pointer-events: none; }
-.g-label { display: flex; width: 100%; height: 100%; font: 13px var(--serif, Georgia, serif); color: var(--t1); line-height: 1.2; white-space: nowrap; }
-.g-label > span { padding: 0 2px; text-shadow: 0 0 3px var(--s-card), 0 0 3px var(--s-card), 0 0 2px var(--s-card); }
+.g-label { display: flex; width: 100%; height: 100%; font: calc(var(--g-fs, 10px) + 3px) var(--g-font, var(--serif, Georgia, serif)); color: var(--t1); line-height: 1.2; white-space: nowrap; }
+.g-label > span { padding: 0 2px; text-shadow: 0 0 3px var(--g-halo, var(--s-card)), 0 0 3px var(--g-halo, var(--s-card)), 0 0 2px var(--g-halo, var(--s-card)); }
 .g-label .katex { font-size: 1.05em; }
 .g-label.axis { color: var(--t2); }
 .gplot.bare .g-label > span { text-shadow: none; }
-.gplot.hand .g-label { font: 17px 'Caveat', 'Patrick Hand', cursive; }
+.gplot.hand .g-label { font: calc(var(--g-fs, 15px) + 2px) var(--g-font, 'Caveat', 'Patrick Hand', cursive); }
 .g-arrow { fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .gx-label { margin-left: 10px; color: var(--t2); font-size: 13px; white-space: nowrap; }
 .gx-label::before { content: '“'; } .gx-label::after { content: '”'; }
@@ -2838,6 +2842,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .tstyle-fonts [data-sample='sans'] .look-sample { font-family: var(--sans); }
 .tstyle-fonts [data-sample='hand'] .look-sample { font-family: 'Caveat', cursive; font-size: 24px; }
 .tstyle-fonts [data-sample='print'] .look-sample { font-family: 'Patrick Hand', cursive; }
+.tstyle-fonts [data-sample='chalk'] .look-sample { font-family: 'Architects Daughter', cursive; font-size: 18px; }
+.tstyle-fonts [data-sample='chalkhead'] .look-sample { font-family: 'Fredericka the Great', serif; font-size: 18px; }
 .tstyle-pop .seg { margin-bottom: 4px; }
 .tstyle-pop .seg button { padding: 0 4px; white-space: nowrap; font-size: 12px; }
 
@@ -4418,3 +4424,259 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .coach-dock-hint.left { left: 8px; }
 .coach-float.snapping { opacity: 0.85; }
 @media (max-width: 860px) { .coach-dock-hint { display: none; } }
+
+/* ---------------------------------------------------------------- the blackboard look of a board (Board.look = 'chalk')
+   Black in either app theme, a fine square grid with a stronger line every fifth, chalk-white ink with a faint glow.
+   The board's whole subtree takes the dark surfaces so its cards, menus and tools stay legible on black. */
+.board.look-chalk {
+  --s-card: oklch(0.2 0.004 260); --s-raised: oklch(0.238 0.005 260); --s-raised-2: oklch(0.28 0.008 260); --s-hover: oklch(1 0 0 / 0.07);
+  --field: oklch(0.165 0.003 260); --line: oklch(1 0 0 / 0.1); --line-strong: oklch(1 0 0 / 0.16); --line-hover: oklch(1 0 0 / 0.24); --line-mark: oklch(1 0 0 / 0.34);
+  --t1: oklch(0.95 0.004 90); --t2: oklch(0.8 0.006 90); --t3: oklch(0.62 0.006 260); --white: oklch(0.98 0.004 90);
+  /* black: measured from a reference blackboard photo (#050505, no tint) */
+  --board-bg: oklch(0.115 0 0);
+  --c-ink: oklch(0.96 0.006 90); --c-blue: oklch(0.8 0.1 235); --c-red: oklch(0.76 0.13 20); --c-green: oklch(0.83 0.12 150);
+  --c-amber: oklch(0.88 0.12 90); --c-purple: oklch(0.78 0.11 305); --c-orange: oklch(0.8 0.12 55);
+  --tone-sheet: oklch(1 0 0 / 0.05); --tone-blue: oklch(0.8 0.1 235 / 0.1); --tone-amber: oklch(0.88 0.12 90 / 0.1);
+  --tone-green: oklch(0.83 0.12 150 / 0.1); --tone-rose: oklch(0.76 0.13 20 / 0.1);
+  --shadow-card: none; --shadow-pop: 0 18px 44px -12px oklch(0 0 0 / 0.7), 0 2px 6px oklch(0 0 0 / 0.4);
+  --chalk-glow: oklch(1 0 0 / 0.28);
+  color: var(--t1); color-scheme: dark;
+  --grid-dot: oklch(1 0 0 / 0.2); --grid-line: oklch(1 0 0 / 0.05); --grid-major: oklch(1 0 0 / 0.08);
+  border-color: oklch(1 0 0 / 0.1);
+  /* the accent lifted as on graphite, so selected tools and chips read on the board whatever the app theme */
+  --acc-L: clamp(0.72, var(--acc-l), 0.86); --acc-C: min(0.15, calc(var(--acc-c) * 1.5));
+  --accent: oklch(var(--acc-L) var(--acc-C) var(--acc-h)); --accent-hi: oklch(calc(var(--acc-L) + 0.05) var(--acc-C) var(--acc-h));
+  --accent-ink: oklch(0.16 0.01 260); --accent-text: oklch(calc(var(--acc-L) + 0.06) var(--acc-C) var(--acc-h));
+  --accent-soft: oklch(var(--acc-L) var(--acc-C) var(--acc-h) / 0.14); --accent-line: oklch(var(--acc-L) var(--acc-C) var(--acc-h) / 0.4);
+  --accent-edge: oklch(var(--acc-L) var(--acc-C) var(--acc-h) / 0.55); --lip: oklch(0 0 0 / 0.3);
+}
+.board.chalk-slate { --board-bg: oklch(0.27 0.012 250); }
+.board.chalk-green { --board-bg: oklch(0.29 0.045 165); }
+.board.chalk-navy { --board-bg: oklch(0.23 0.06 262); --grid-line: oklch(0.85 0.06 240 / 0.08); --grid-major: oklch(0.85 0.06 240 / 0.14); }
+
+/* the look menu: above the toolbar (in a page block, under it) */
+.board-look {
+  position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 7; padding: 12px; border-radius: 14px; width: max-content; max-width: calc(100% - 16px);
+  background: var(--s-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); animation: fade var(--d-menu) var(--ease-out);
+}
+.board.b-block .board-look { left: auto; right: 10px; bottom: auto; top: 54px; transform: none; }
+.bl-h { font-size: 11.5px; font-weight: 500; color: var(--t3); margin: 0 0 6px; }
+.bl-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.bl-row + .bl-h { margin-top: 12px; }
+.bl-bg { display: grid; place-items: end center; width: 76px; height: 44px; padding: 0 0 4px; border-radius: 9px; cursor: pointer; border: 1px solid var(--line-strong); font-size: 10.5px; }
+.bl-bg span { color: oklch(0.95 0.004 90); }
+.bl-bg.bg-paper { background: oklch(0.99 0 0); } .bl-bg.bg-paper span { color: oklch(0.35 0.01 260); }
+.bl-bg.bg-black { background: oklch(0.13 0.002 260); } .bl-bg.bg-slate { background: oklch(0.27 0.012 250); }
+.bl-bg.bg-green { background: oklch(0.29 0.045 165); } .bl-bg.bg-navy { background: oklch(0.23 0.06 262); }
+.bl-grid { width: 44px; height: 44px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--s-card); cursor: pointer; padding: 5px; }
+.bl-grid i { display: block; width: 100%; height: 100%; border-radius: 4px; --c: var(--t3); }
+.bl-grid.g-dots i { background: radial-gradient(circle, var(--c) 1px, transparent 1.4px) 0 0 / 8px 8px; }
+.bl-grid.g-squares i { background: linear-gradient(to right, var(--c) 1px, transparent 1px) 0 0 / 8px 8px, linear-gradient(to bottom, var(--c) 1px, transparent 1px) 0 0 / 8px 8px; opacity: 0.6; }
+.bl-grid.g-major i { background: linear-gradient(to right, var(--t1) 1px, transparent 1px) 0 0 / 16px 16px, linear-gradient(to bottom, var(--t1) 1px, transparent 1px) 0 0 / 16px 16px,
+  linear-gradient(to right, var(--c) 1px, transparent 1px) 0 0 / 4px 4px, linear-gradient(to bottom, var(--c) 1px, transparent 1px) 0 0 / 4px 4px; opacity: 0.6; }
+.bl-bg.on, .bl-grid.on { box-shadow: 0 0 0 2px var(--s-raised), 0 0 0 4px var(--t1); }
+.board.look-chalk .strokes { filter: drop-shadow(0 0 1.5px var(--chalk-glow)); }
+.board.look-chalk .item.text { border-color: oklch(1 0 0 / 0.12); }
+.board.look-chalk .item.tone-clear { border-color: transparent; }
+.board.look-chalk .item .note-md { color: var(--t1); }
+.board.look-chalk .arrow-line { stroke-width: 1.6; filter: drop-shadow(0 0 1.5px var(--chalk-glow)); }
+.board.look-chalk .arrow-label { background: var(--board-bg); border-color: transparent; }
+.board.look-chalk .board-empty { color: oklch(1 0 0 / 0.4); }
+
+/* a board of one's own light colour: paper colours in either app theme, on that colour (--board-bg, set on the board) */
+.board.look-light {
+  --s-card: oklch(0.997 0.002 250); --s-raised: oklch(1 0 0); --s-raised-2: oklch(0.935 0.03 250); --s-hover: oklch(0.45 0.08 255 / 0.06);
+  --field: oklch(1 0 0); --line: oklch(0.3 0.04 252 / 0.16); --line-strong: oklch(0.3 0.04 252 / 0.26); --line-hover: oklch(0.3 0.04 252 / 0.38); --line-mark: oklch(0.3 0.04 252 / 0.45);
+  --t1: oklch(0.25 0.03 258); --t2: oklch(0.43 0.03 258); --t3: oklch(0.53 0.025 258); --white: oklch(0.17 0.03 258);
+  --c-ink: oklch(0.27 0.03 258); --c-blue: oklch(0.5 0.16 252); --c-red: oklch(0.53 0.19 27); --c-green: oklch(0.5 0.14 150);
+  --c-amber: oklch(0.58 0.15 65); --c-purple: oklch(0.48 0.17 300); --c-orange: oklch(0.58 0.17 50);
+  --tone-sheet: oklch(1 0 0 / 0.7); --tone-blue: oklch(0.6 0.12 245 / 0.14); --tone-amber: oklch(0.75 0.14 85 / 0.2);
+  --tone-green: oklch(0.65 0.12 155 / 0.15); --tone-rose: oklch(0.65 0.13 15 / 0.14);
+  --acc-L: clamp(0.3, var(--acc-l), 0.6); --accent: oklch(var(--acc-L) var(--acc-c) var(--acc-h)); --accent-hi: oklch(calc(var(--acc-L) + 0.08) var(--acc-c) var(--acc-h));
+  --accent-ink: oklch(0.995 0 0); --accent-text: oklch(min(var(--acc-L), 0.5) min(0.16, calc(var(--acc-c) * 1.05)) var(--acc-h));
+  --accent-soft: oklch(var(--acc-L) var(--acc-c) var(--acc-h) / 0.1); --accent-line: oklch(var(--acc-L) var(--acc-c) var(--acc-h) / 0.42);
+  --accent-edge: oklch(var(--acc-L) var(--acc-c) var(--acc-h) / 0.6);
+  --grid-dot: oklch(0.3 0.05 252 / 0.3); --grid-line: oklch(0.3 0.05 252 / 0.1); --grid-major: oklch(0.3 0.05 252 / 0.18);
+  color: var(--t1); color-scheme: light; border-color: oklch(0.3 0.04 252 / 0.2);
+}
+
+/* what lies behind the cards: the ruling (masked into patches when asked), chalk dust, dark edges */
+.board-grid, .board-dust, .board-vignette { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }
+.board-vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, oklch(0 0 0 / 0.42) 100%); }
+.board.look-light .board-vignette, .board:not(.look-chalk):not(.look-light) .board-vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 60%, oklch(0.25 0.03 258 / 0.12) 100%); }
+:root[data-theme='dark'] .board:not(.look-chalk):not(.look-light) .board-vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, oklch(0 0 0 / 0.35) 100%); }
+
+/* a card of one's own colour: the colour itself, its text set on the card (Item) */
+.item.tone-own { background: var(--tone-own); border-color: color-mix(in oklab, var(--tone-own) 75%, oklch(0.5 0 0)); color: var(--t1); }
+
+/* a colour of one's own: a rainbow swatch with the system picker under it, then the colour picked */
+.cpick { position: relative; display: inline-grid; place-items: center; cursor: pointer; overflow: hidden; flex: none;
+  background: conic-gradient(from 0deg, oklch(0.7 0.17 25), oklch(0.8 0.15 90), oklch(0.75 0.16 150), oklch(0.72 0.13 230), oklch(0.65 0.18 300), oklch(0.7 0.17 25)); }
+.cpick.on { background: var(--cp); }
+.cpick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.cpick:focus-within { box-shadow: 0 0 0 2px var(--s-raised), 0 0 0 4px var(--accent); }
+.cpick.ink-sw, .cpick.tone-sw { border-radius: 50%; }
+.cpick.bl-bg { place-items: end center; }
+.cpick.bl-bg span { position: relative; padding: 1px 6px; border-radius: 6px; background: oklch(0 0 0 / 0.45); color: oklch(0.97 0 0); }
+.cpick.bl-bg.light span { background: oklch(1 0 0 / 0.6); color: oklch(0.25 0.03 258); }
+
+.board-look { width: 528px; }
+@media (prefers-reduced-motion: reduce) { .board-look { animation: none; } }
+.bl-fine { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 12.5px; }
+.bl-l { color: var(--t2); }
+.bl-ctl { display: flex; align-items: center; gap: 8px; }
+.bl-ctl input[type='range'] { flex: 1; accent-color: var(--accent); }
+.bl-v { width: 44px; text-align: right; color: var(--t3); font-size: 11.5px; }
+.bl-ctl .btn.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+.bl-reset { margin-top: 12px; }
+.bl-fine + .bl-h { margin-top: 14px; }
+.board-look { max-height: calc(100% - 90px); overflow-y: auto; }
+.board.b-block .board-look { max-height: calc(100% - 64px); }
+
+/* ---------------------------------------------------------------- selecting on a board (step 1b) */
+/* resize handles: the corner (both ways), the right edge (width) and the bottom edge (height) */
+.rs-handle.rs-e { right: -6px; bottom: auto; top: 50%; width: 9px; height: 24px; margin-top: -12px; cursor: ew-resize; }
+.rs-handle.rs-s { bottom: -6px; right: auto; left: 50%; width: 24px; height: 9px; margin-left: -12px; cursor: ns-resize; }
+/* selected ink: a dashed box round it */
+.stroke-sel { fill: oklch(from var(--accent) l c h / 0.06); stroke: var(--accent-edge); stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.sel-tools .st-sep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 3px; flex: none; }
+.sel-tools .st-l { font-size: 11px; color: var(--t3); margin: 0 2px 0 4px; }
+.sel-tools .btn.sm { white-space: nowrap; }
+/* a picture's caption being written */
+.cap-ed { position: absolute; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--accent-line); background: var(--field); color: var(--t1);
+  font: italic 14px var(--serif); text-align: center; outline: none; box-shadow: 0 0 0 3px var(--accent-soft); z-index: 5; }
+
+/* the board's menu: a third column for the shortcut, separators, a red delete */
+.bm-root .ctxmenu { width: 248px; }
+.bm-root .ctxmenu button { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.bm-root .ctxmenu .bm-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-root .ctxmenu .bm-k { font: 11px var(--figs); color: var(--t3); background: none; border: 0; padding: 0; }
+.bm-root .ctxmenu button.danger, .bm-root .ctxmenu button.danger svg { color: var(--neg); }
+.bm-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+/* on a blackboard the card tones are faint washes: their swatches show them stronger so they can be told apart */
+.board.look-chalk .tone-sw.t-sheet { background: oklch(1 0 0 / 0.32); }
+.board.look-chalk .tone-sw.t-blue { background: oklch(0.8 0.1 235 / 0.55); }
+.board.look-chalk .tone-sw.t-amber { background: oklch(0.88 0.12 90 / 0.55); }
+.board.look-chalk .tone-sw.t-green { background: oklch(0.83 0.12 150 / 0.55); }
+.board.look-chalk .tone-sw.t-rose { background: oklch(0.76 0.13 20 / 0.55); }
+.board.look-chalk .tone-sw { border-color: oklch(1 0 0 / 0.3); }
+
+/* the selection toolbar: groups of related controls with room between them */
+.board .sel-tools { gap: 0; padding: 5px 8px; }
+.sel-tools .st-group { display: inline-flex; align-items: center; gap: 6px; }
+.board .sel-tools .st-sep { margin: 0 9px; height: 20px; }
+.board .sel-tools .st-l { margin: 0 2px 0 0; }
+.board .sel-tools .icon-btn.sm { width: 28px; height: 28px; }
+.board .sel-tools .icon-btn.sm.on { background: var(--accent-soft); color: var(--accent-text); }
+.board .sel-tools .tone-sw, .board .sel-tools .ink-sw { width: 18px; height: 18px; }
+
+/* where the text sits in its card: a 3 × 3 grid of positions, and justify */
+.sel-tools .st-anchor { position: relative; display: inline-flex; }
+.sel-tools .st-pop { position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); z-index: 6; width: 156px; display: flex; flex-direction: column; gap: 8px;
+  padding: 8px; border-radius: 12px; background: var(--s-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); white-space: normal; cursor: default; }
+.tpos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 4px; border-radius: 9px; background: var(--s-card); border: 1px solid var(--line); }
+.tpos { display: grid; height: 36px; padding: 6px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.tpos:hover { background: var(--s-hover); }
+.tpos.on { background: var(--accent-soft); }
+.tpos i { width: 11px; height: 10px; background: repeating-linear-gradient(to bottom, var(--t3) 0 2px, transparent 2px 4px); }
+.tpos.on i { background: repeating-linear-gradient(to bottom, var(--accent) 0 2px, transparent 2px 4px); }
+.tpos i.tp-left { justify-self: start; } .tpos i.tp-center { justify-self: center; } .tpos i.tp-right { justify-self: end; }
+.tpos i.tp-top { align-self: start; } .tpos i.tp-middle { align-self: center; } .tpos i.tp-bottom { align-self: end; }
+.tpos-just { justify-content: center; width: 100%; }
+.tpos-just.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+.tpos-hint { font-size: 11px; line-height: 15px; color: var(--t3); text-align: center; }
+
+/* the text in its card: across (left / centre / right / justified) and down (top / middle / bottom) */
+.item.text { display: flex; flex-direction: column; }
+.item.text.va-middle:not(.editing) { justify-content: center; }
+.item.text.va-bottom:not(.editing) { justify-content: flex-end; }
+.item.text.ta-left .note-md, .item.text.ta-left .note-md .katex-display > .katex { text-align: left; }
+.item.text.ta-center .note-md, .item.text.ta-center .note-md .katex-display > .katex { text-align: center; }
+.item.text.ta-right .note-md, .item.text.ta-right .note-md .katex-display > .katex { text-align: right; }
+.item.text.ta-justify .note-md { text-align: justify; }
+.item.text.ta-justify .note-md .katex-display > .katex { text-align: left; }
+
+/* a graph's own frame and type (GraphLook.bg / border / radius / font / fontSize / curve) */
+.glook-pop { width: 300px; }
+.glook-frame { display: grid; gap: 8px; padding: 8px 8px 4px; margin-top: 4px; border-top: 1px solid var(--line); white-space: normal; }
+.glook-h { font: 500 11.5px var(--sans); color: var(--t3); }
+.glook-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 12px var(--sans); color: var(--t2); }
+.glook-seg { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.glook-seg .btn.sm { padding: 0 7px; height: 24px; font-size: 11.5px; }
+.glook-seg .btn.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+.glook-slider { font-size: 12px; }
+.glook-pop { max-height: min(70vh, 520px); overflow-y: auto; }
+.glook-sl { display: grid; grid-template-columns: 92px minmax(0, 1fr) 44px; }
+.glook-sl .glook-slider { min-width: 0; }
+.glook-v { font: 11.5px var(--figs); color: var(--t3); text-align: right; }
+
+/* ---------------------------------------------------------------- a board full screen (step 1c) */
+.board.b-full { border-radius: 0; border: 0; box-shadow: none; }
+.board::backdrop { background: oklch(0.115 0 0); }
+/* the browser said no to full screen: the board covers the window instead */
+.board.b-full-css { position: fixed !important; inset: 0; z-index: 40; height: auto !important; margin: 0 !important; }
+/* a document's board block, full screen, has a page's tools: along the bottom, always shown, full size */
+.board.b-block.b-full .board-tools { left: 50%; right: auto; top: auto; bottom: 14px; transform: translateX(-50%); opacity: 1; margin-left: 0; max-width: calc(100% - 16px); }
+.board.b-block.b-full .tool { width: 38px; height: 38px; border-radius: 11px; }
+.board.b-block.b-full .board-look { left: 50%; right: auto; top: auto; bottom: 72px; transform: translateX(-50%); max-height: calc(100% - 90px); }
+.board.b-block.b-full .board-empty { font-size: 17px; }
+/* a line over the board: how to leave full screen, or a message from the app */
+.board-note { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 8; max-width: calc(100% - 32px); padding: 7px 14px; border-radius: 999px;
+  background: var(--s-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); color: var(--t1); font: 13px var(--sans); pointer-events: none;
+  animation: fade var(--d-menu) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .board-note { animation: none; } }
+
+/* ---------------------------------------------------------------- a text card's own type (step 2+3) */
+/* headings grow with the card's size and keep its font */
+.item.text .note-md :is(h1, h2, h3) { font-family: var(--card-font, var(--serif)); line-height: 1.2; margin: 0.6em 0 0.3em; }
+.item.text .note-md h1 { font-size: 1.75em; } .item.text .note-md h2 { font-size: 1.45em; } .item.text .note-md h3 { font-size: 1.2em; }
+.item.text .note-md > :first-child { margin-top: 0; } .item.text .note-md > :last-child { margin-bottom: 0; }
+.item.text .note-md .katex-display { margin: 0.5em 0; }
+/* its ink, headings and bold included */
+.item.text.has-ink .note-md, .item.text.has-ink .note-md :is(h1, h2, h3, h4, strong, em, a) { color: var(--card-ink); }
+/* all capitals for the words, never for the maths */
+.item.text.caps .note-md { text-transform: uppercase; letter-spacing: 0.03em; }
+.item.text.caps .note-md :is(.katex, code) { text-transform: none; letter-spacing: normal; }
+/* chalk grain: specks of the letters missing, their edges a little rough */
+.item.text.chalky .note-md { filter: url(#chalk-grain); }
+.board-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+/* the source being written grows with the card's size so the text doesn't jump */
+.item.text .md-ed.compact .md-ta { font-size: max(13px, calc(var(--card-fs, 16px) * 0.8)); line-height: 1.5; }
+
+/* turning: a round handle above the middle of the card, on a short stem */
+.rs-rot { position: absolute; left: 50%; top: -34px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--s-raised); border: 2px solid var(--accent-edge); cursor: grab; }
+.rs-rot::after { content: ''; position: absolute; left: 50%; top: 12px; width: 1.5px; height: 20px; margin-left: -0.75px; background: var(--accent-edge); pointer-events: none; }
+
+/* the text toolbar's controls */
+.sel-tools .st-font { min-width: 96px; max-width: 150px; height: 28px; padding: 0 8px; justify-content: space-between; gap: 6px; }
+.sel-tools .st-font-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.sel-tools .st-caret { font-size: 9px; color: var(--t3); }
+.sel-tools .st-size { display: inline-flex; align-items: center; gap: 2px; }
+.sel-tools .st-size .icon-btn.sm { width: 24px; height: 28px; }
+.sel-tools .st-num { width: 44px; height: 26px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--field); color: var(--t1); text-align: center; font-size: 12.5px; -moz-appearance: textfield; }
+.sel-tools .st-num::-webkit-inner-spin-button, .sel-tools .st-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.sel-tools .st-num:focus { outline: none; border-color: var(--accent-line); }
+.sel-tools .st-ink { font: 600 15px/1 var(--sans); color: var(--t1); padding-bottom: 2px; border-bottom: 3px solid var(--ink); }
+.sel-tools .st-pop.pop-font { width: 270px; left: 0; transform: none; }
+.font-list { display: flex; flex-direction: column; gap: 2px; }
+.font-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--t1); cursor: pointer; text-align: left; }
+.font-row:hover { background: var(--s-hover); }
+.font-row.on { background: var(--accent-soft); color: var(--accent-text); }
+.fr-sample { font-size: 19px; line-height: 1.25; white-space: nowrap; }
+.fr-name { font: 11.5px var(--sans); color: var(--t3); white-space: nowrap; }
+.font-opts { display: flex; gap: 6px; flex-wrap: wrap; }
+.font-default { justify-content: center; }
+.sel-tools .st-pop.pop-ink, .sel-tools .st-pop.pop-card { width: auto; }
+.ink-grid { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.ink-row { display: flex; align-items: center; gap: 7px; padding: 2px; }
+.sel-tools .st-pop.pop-rot { width: 260px; }
+.rot-panel { display: flex; flex-direction: column; gap: 10px; }
+.rot-row { display: flex; align-items: center; gap: 4px; }
+.rot-row .btn.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+.rot-v { margin-left: auto; font-size: 12px; color: var(--t3); }
+.bl-fonts .chip { font-size: 14px; }
+/* the toolbar's small windows open upward (they would cover the card and fall under the board's tools), downward near the top */
+.sel-tools.pops-up .st-pop { top: auto; bottom: calc(100% + 12px); }
+.sel-tools .st-pop { max-height: min(60vh, 440px); overflow-y: auto; }
+.sel-tools.pops-up .glook-pop { top: auto; bottom: calc(100% + 8px); }
