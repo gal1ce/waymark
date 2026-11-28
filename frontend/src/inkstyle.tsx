@@ -50,11 +50,11 @@ export function StrokeView({ s, color, hidden }: { s: Stroke; color: string; hid
   const filter = [s.chalk ? 'url(#chalk-grain)' : '', s.glow ? `drop-shadow(0 0 ${s.glow / 2}px ${color}) drop-shadow(0 0 ${s.glow * 1.6}px ${color})` : ''].filter(Boolean).join(' ')
   const style: CSSProperties = { opacity: hidden ? 0 : s.alpha, filter: filter || undefined }
   // a free, whole line keeps its pen-like swell and taper; dashes, dots and shapes are drawn along their middle
-  if (!s.shape && !s.line) return <path d={strokePath(s.pts, s.size)} style={{ ...style, fill: color }} />
+  if (!s.shape && !s.line) return <path data-stroke={s.id} d={strokePath(s.pts, s.size)} style={{ ...style, fill: color }} />
   const w = s.size * 1.25
   const dash = s.line === 'dashed' ? `${w * 2.6} ${w * 2}` : s.line === 'dotted' ? `0 ${w * 2.1}` : undefined
   return (
-    <path d={centreLine(strokeGeom(s), !!s.shape)} style={{ ...style, stroke: color, fill: s.fill ? color : 'none', fillOpacity: s.fill ? 0.16 : undefined }}
+    <path data-stroke={s.id} d={centreLine(strokeGeom(s), !!s.shape)} style={{ ...style, stroke: color, fill: s.fill ? color : 'none', fillOpacity: s.fill ? 0.16 : undefined }}
       strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dash} />
   )
 }
