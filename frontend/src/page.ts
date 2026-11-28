@@ -19,6 +19,10 @@ export function sheetOf(p?: PageSetup): { w: number; h: number; pad: number; siz
 }
 
 /** How much a node is scaled by CSS `zoom` on it or its ancestors (the page is zoomed to fit the column). */
+/** Where a floating layer (a menu, a dialog) goes: into the element shown full screen when there is one (nothing
+ *  outside it is drawn then), else into <body>. */
+export const overlayRoot = (): HTMLElement => (document.fullscreenElement as HTMLElement | null) ?? document.body
+
 export function zoomOf(el: Element | null): number {
   if (!el) return 1
   const z = (el as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom

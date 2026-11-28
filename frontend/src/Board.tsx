@@ -1,32 +1,112 @@
 import { t as tr } from './i18n'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
-  ChartSpline, Copy, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
+  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
+  BringToFront, Captions, ChevronsDownUp, ClipboardCopy, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
+  ChartSpline, Copy, Expand, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
 import { strokePath } from './ink'
-import { api, type Arrow, type Board, type CanvasItem, type End, type Stroke } from './api'
+import { api, type Arrow, type Board, type BoardGrid, type CanvasItem, type ChalkBg, type End, type Stroke } from './api'
+import { boardTone, defaultAlpha, GRID_SIZE, isDark, isHex, layers, LOOK_KEYS, rulingVars, type Cam } from './boardlook'
 import { joins, morph, morphAt, read, redraw, type Morph } from './tidy'
 import { classify, warm } from './inkmodel'
-import { GraphFigure, STARTER } from './Graph'
-import { zoomOf } from './page'
+import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
+import { overlayRoot, zoomOf } from './page'
 import { MdEditor, NoteMd } from './NoteMd'
+import CtxMenu from './CtxMenu'
+import ColorPick from './ColorPick'
+import { Slider } from './controls'
+import { DEFAULT_FONT, DEFAULT_SIZE, FONT_STACK, looksTurkish, stepSize, type FontKey } from './fonts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'graph' | 'image' | 'arrow' | 'pen' | 'eraser'
-type Cam = { x: number; y: number; z: number }
 type Pt = { x: number; y: number }
 
 export const INKS = ['ink', 'blue', 'red', 'green', 'amber', 'purple'] as const
 export const TONES = ['sheet', 'blue', 'amber', 'green', 'rose', 'clear'] as const
 const SIZES = [2, 4, 8]
-const ink = (c?: string) => `var(--c-${c && (INKS as readonly string[]).includes(c) ? c : 'ink'})`
+/** an ink by name (it follows the board's tone) or the person's own #rrggbb (drawn as picked) */
+const ink = (c?: string) => (isHex(c) ? c : `var(--c-${c && (INKS as readonly string[]).includes(c) ? c : 'ink'})`)
+/** the arrowhead marker of an ink: one per named ink, and one per own colour in use */
+const headId = (c?: string) => (isHex(c) ? 'ah-h' + c.slice(1).toLowerCase() : `ah-${c ?? 'ink'}`)
 const uid = () => Math.random().toString(36).slice(2, 10)
 const EMPTY: Board = { items: [], arrows: [], strokes: [] }
+export const CHALK_BGS: ChalkBg[] = ['black', 'slate', 'green', 'navy']
+export const GRIDS: BoardGrid[] = ['none', 'dots', 'squares', 'major']
+const gridName = (g: BoardGrid) => ({ none: tr('No lines'), dots: tr('Dots'), squares: tr('Squares'), major: tr('Squares, every fifth bolder') })[g]
+const bgName = (c: ChalkBg | 'paper') => ({ paper: tr('Paper'), black: tr('Black'), slate: tr('Slate'), green: tr('Green board'), navy: tr('Navy') })[c]
+
+const FONT_KEYS: FontKey[] = ['serif', 'sans', 'mono', 'hand', 'print', 'chalk', 'chalkhead']
+const fontName = (k: FontKey) => ({ serif: tr('Serif'), sans: tr('Sans'), mono: tr('Typewriter'), hand: tr('Handwriting'), print: tr('Neat handwriting'), chalk: tr('Chalk'), chalkhead: tr('Chalk titles') })[k]
+
+/** turning: a slider, and the angles one wants most */
+function RotPanel({ rot, onRot }: { rot: number; onRot: (deg: number, merge?: string) => void }) {
+  return (
+    <span className="rot-panel">
+      <Slider label={tr('Turn')} min={-180} max={180} value={rot} valueText={rot + '°'} onChange={(v) => onRot(v, 'rot')} />
+      <span className="rot-row">
+        {[-15, 0, 15, 90].map((d) => (
+          <button key={d} className={'btn ghost sm' + ((d === 0 ? rot === 0 : false) ? ' on' : '')} onClick={() => onRot(d === 0 ? 0 : d === 90 ? rot + 90 : rot + d)}>
+            {d === 0 ? tr('Straight') : d === 90 ? '+90°' : (d > 0 ? '+' : '') + d + '°'}</button>
+        ))}
+        <span className="mono rot-v">{rot}°</span>
+      </span>
+    </span>
+  )
+}
 
 const segDist = (p: Pt, a: Pt, b: Pt) => {
   const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy
   const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
 }
+/** whether point `p` is within `r` of a stroke's ink */
+function nearStroke(s: Stroke, p: Pt, r: number) {
+  for (let i = 0; i + 3 < s.pts.length; i += 2) if (segDist(p, { x: s.pts[i], y: s.pts[i + 1] }, { x: s.pts[i + 2], y: s.pts[i + 3] }) < r + s.size) return true
+  return s.pts.length === 2 && Math.hypot(p.x - s.pts[0], p.y - s.pts[1]) < r + s.size
+}
+type Box = { x: number; y: number; w: number; h: number }
+/** the box round a stroke's ink */
+function strokeBox(s: Stroke): Box {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (let i = 0; i + 1 < s.pts.length; i += 2) { x0 = Math.min(x0, s.pts[i]); x1 = Math.max(x1, s.pts[i]); y0 = Math.min(y0, s.pts[i + 1]); y1 = Math.max(y1, s.pts[i + 1]) }
+  const r = s.size / 2 + 2
+  return { x: x0 - r, y: y0 - r, w: x1 - x0 + 2 * r, h: y1 - y0 + 2 * r }
+}
+const union = (bs: Box[]): Box | null => {
+  if (!bs.length) return null
+  const x0 = Math.min(...bs.map((r) => r.x)), y0 = Math.min(...bs.map((r) => r.y))
+  return { x: x0, y: y0, w: Math.max(...bs.map((r) => r.x + r.w)) - x0, h: Math.max(...bs.map((r) => r.y + r.h)) - y0 }
+}
+type Parts = { items: CanvasItem[]; strokes: Stroke[]; arrows: Arrow[] }
+/** Copies of some parts of a board with new ids, moved by (dx, dy). An arrow comes along when both its ends do. */
+function instantiate(src: Parts, dx: number, dy: number): Parts & { ids: string[] } {
+  const map = new Map<string, string>()
+  const items = src.items.map((i) => { const id = uid(); map.set(i.id, id); return { ...i, id, x: Math.round(i.x + dx), y: Math.round(i.y + dy) } as CanvasItem })
+  const strokes = src.strokes.map((s) => { const id = uid(); map.set(s.id, id); return { ...s, id, pts: s.pts.map((v, k) => v + (k % 2 ? dy : dx)) } })
+  const end = (e: End): End | null => ('item' in e ? (map.has(e.item) ? { item: map.get(e.item)! } : null) : { x: e.x + dx, y: e.y + dy })
+  const arrows = src.arrows.flatMap((a) => {
+    const from = end(a.from), to = end(a.to)
+    if (!from || !to) return []
+    const id = uid(); map.set(a.id, id)
+    return [{ ...a, id, from, to }]
+  })
+  return { items, strokes, arrows, ids: [...map.values()] }
+}
+/** Moves some parts of a board by (dx, dy); arrows tied to cards follow them by themselves */
+function shiftParts(src: Board, ids: Set<string>, dx: number, dy: number): Board {
+  if (!dx && !dy) return src
+  const end = (e: End): End => ('item' in e ? e : { x: e.x + dx, y: e.y + dy })
+  return {
+    ...src,
+    items: src.items.map((i) => (ids.has(i.id) ? { ...i, x: Math.round(i.x + dx), y: Math.round(i.y + dy) } : i)),
+    strokes: src.strokes.map((s) => (ids.has(s.id) ? { ...s, pts: s.pts.map((v, k) => Math.round((v + (k % 2 ? dy : dx)) * 2) / 2) } : s)),
+    arrows: src.arrows.map((a) => (ids.has(a.id) ? { ...a, from: end(a.from), to: end(a.to) } : a)),
+  }
+}
+/** The board clipboard: what was copied last, from any board on any page. The system clipboard gets the copied text
+ *  (so it pastes into other programs); a paste whose text is that text pastes these parts instead. */
+let boardClip: (Parts & { text: string; n: number }) | null = null
 
 /** Where a line from `from` towards the centre of rect `r` crosses the rect's edge (plus a small gap). */
 function clip(r: { x: number; y: number; w: number; h: number }, from: Pt, gap = 8): Pt {
@@ -64,11 +144,12 @@ export function arrowGeo(ar: Arrow, rect: (id: string) => { x: number; y: number
 type Drag =
   | { k: 'pan'; sx: number; sy: number; cam: Cam }
   | { k: 'move'; sx: number; sy: number; start: Board; ids: string[]; moved: boolean }
-  | { k: 'resize'; sx: number; sy: number; start: Board; id: string; w: number; h: number }
+  | { k: 'resize'; sx: number; sy: number; start: Board; id: string; w: number; h: number; dir: 'e' | 's' | 'se' }
   | { k: 'pen'; pts: number[] }
   | { k: 'erase'; start: Board; hit: boolean }
   | { k: 'arrow'; from: End; to: Pt }
   | { k: 'bend'; start: Board; id: string }
+  | { k: 'rotate'; start: Board; id: string; cx: number; cy: number }
   | { k: 'marquee'; a: Pt; b: Pt }
 
 /** An editable board: cards of text (Markdown + LaTeX), graphs and images, freehand ink, and arrows that stay
@@ -81,6 +162,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [b, setB] = useState<Board>(board ?? EMPTY)
   const latest = useRef(b)   // the board as it is now, for work that finishes later (tidying)
   latest.current = b
+  /** a new text card: a sheet on paper, bare chalk on a blackboard */
+  const cardTone = boardTone(b) === 'dark' ? 'clear' : 'sheet'
   const [cam, setCam] = useState<Cam>({ x: 0, y: 0, z: 1 })
   const [tool, setTool] = useState<Tool>(mode === 'scratch' ? 'pen' : 'select')
   const [sel, setSel] = useState<string[]>([])
@@ -111,6 +194,32 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     requestAnimationFrame(step)
   }
   const [space, setSpace] = useState(false)
+  const [lookOpen, setLookOpen] = useState(false)
+  /** the board's own right-click menu: where it opened (screen) and the board point under it */
+  const [menu, setMenu] = useState<{ x: number; y: number; at: Pt } | null>(null)
+  const [capEdit, setCapEdit] = useState<string | null>(null)
+  /** which small window under the selection toolbar is open */
+  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot'>(null)
+  /** full screen: 'api' when the browser shows the board alone, 'css' when it covers the window instead (the browser
+   *  said no); `fullZoom` undoes the zoom of the page the board sits in, so it is drawn at 100 % */
+  const [full, setFull] = useState<null | 'api' | 'css'>(null)
+  const [fullZoom, setFullZoom] = useState(1)
+  const [note, setNote] = useState<string | null>(null)   // a line over the board: how to leave, or a message the app sent
+  /** the board's size as last seen, and until when a change of size should keep the middle in the middle */
+  const lastSize = useRef<{ w: number; h: number } | null>(null)
+  const keepMiddle = useRef(0)
+  /** how the board behaves: a block shown full screen pans and selects like a page */
+  const live = full ? 'page' : mode
+  useEffect(() => setPop(null), [sel])
+  // the handwriting fonts load when first used: fetch them as the font list opens, so its samples show the real letters
+  useEffect(() => {
+    if (pop !== 'font' && !lookOpen) return
+    for (const k of FONT_KEYS) {
+      const name = FONT_STACK[k].split(',')[0].trim()
+      if (name.startsWith("'")) document.fonts?.load(`20px ${name}`, 'AaĞğŞşİı').catch(() => { /* the fallback shows meanwhile */ })
+    }
+  }, [pop, lookOpen])
+  const uidRef = useRef(uid())
   const [, bump] = useState(0)
   const past = useRef<Board[]>([]), future = useRef<Board[]>([])
   const sizes = useRef(new Map<string, { w: number; h: number }>())
@@ -154,7 +263,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       else commit(b, st.before)
     }
   }
+  /** a control that sends many values (a slider, a colour being picked) makes one undo step: changes with the same
+   *  key within a second of each other replace the last one */
+  const merging = useRef<{ key: string; at: number } | null>(null)
   const commit = useCallback((next: Board, before: Board = b) => {
+    merging.current = null
     past.current.push(before)
     if (past.current.length > 120) past.current.shift()
     future.current = []
@@ -162,6 +275,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     setB(next)
     onChange(next)
   }, [b, onChange])
+  const commitMerged = (next: Board, key: string) => {
+    const m = merging.current, now = performance.now()
+    if (m && m.key === key && now - m.at < 1000) { m.at = now; latest.current = next; setB(next); onChange(next); return }
+    commit(next)
+    merging.current = { key, at: now }
+  }
   const undo = () => { const p = past.current.pop(); if (!p) return; future.current.push(b); setB(p); onChange(p); setSel([]) }
   const redo = () => { const n = future.current.pop(); if (!n) return; past.current.push(b); setB(n); onChange(n) }
 
@@ -207,42 +326,153 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (!ids.length) return
     const set = new Set(ids)
     commit({
+      ...b,   // the board's look stays
       items: b.items.filter((i) => !set.has(i.id)),
       arrows: b.arrows.filter((a) => !set.has(a.id) && !('item' in a.from && set.has(a.from.item)) && !('item' in a.to && set.has(a.to.item))),
-      strokes: b.strokes,
+      strokes: b.strokes.filter((s) => !set.has(s.id)),
     })
     setSel([])
   }
-  const duplicate = (ids: string[]) => {
-    const copies = b.items.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, id: uid(), x: i.x + 24, y: i.y + 24 }) as CanvasItem)
-    if (!copies.length) return
-    commit({ ...b, items: [...b.items, ...copies] })
-    setSel(copies.map((c) => c.id))
+  /** the parts named by `ids`, with the arrows whose two ends are among them */
+  const partsOf = (ids: string[]): Parts => {
+    const set = new Set(ids)
+    const items = b.items.filter((i) => set.has(i.id))
+    const inside = (e: End) => 'item' in e && set.has(e.item)
+    return { items, strokes: b.strokes.filter((s) => set.has(s.id)), arrows: b.arrows.filter((a) => set.has(a.id) || (inside(a.from) && inside(a.to))) }
   }
-  const patchItem = (id: string, p: Partial<CanvasItem>, record = true) => {
+  const place = (src: Parts, dx: number, dy: number) => {
+    const c = instantiate(src, dx, dy)
+    if (!c.ids.length) return
+    commit({ ...b, items: [...b.items, ...c.items], strokes: [...b.strokes, ...c.strokes], arrows: [...b.arrows, ...c.arrows] })
+    setSel(c.ids)
+  }
+  const duplicate = (ids: string[]) => place(partsOf(ids), 24, 24)
+  const textOf = (ids: string[]) => b.items.filter((i) => ids.includes(i.id) && i.type === 'text').map((i) => (i.type === 'text' ? i.md : '')).join('\n\n')
+  const copy = (ids: string[], cut = false) => {
+    if (!ids.length) return
+    const parts = partsOf(ids), text = textOf(ids)
+    boardClip = { ...structuredClone(parts), text, n: 0 }
+    navigator.clipboard?.writeText(text).catch(() => { /* the board clipboard still has it */ })
+    if (cut) remove(ids)
+  }
+  /** pastes the board clipboard: next to where it came from, or with its top-left corner at `at` */
+  const paste = (at?: Pt) => {
+    const clip = boardClip
+    if (!clip) return false
+    clip.n += 1
+    const box = union([...clip.items.map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h })), ...clip.strokes.map(strokeBox)])
+    if (at && box) place(clip, at.x - box.x, at.y - box.y)
+    else place(clip, 24 * clip.n, 24 * clip.n)
+    return true
+  }
+  const copyText = (ids: string[]) => { const t = textOf(ids); if (t) navigator.clipboard?.writeText(t).catch(() => {}) }
+  /** to the front (drawn last) or the back; ink stays under the cards, so strokes move among strokes */
+  const restack = (ids: string[], front: boolean) => {
+    const set = new Set(ids)
+    const order = <T extends { id: string }>(xs: T[]) => { const a = xs.filter((x) => set.has(x.id)), r = xs.filter((x) => !set.has(x.id)); return front ? [...r, ...a] : [...a, ...r] }
+    commit({ ...b, items: order(b.items), strokes: order(b.strokes) })
+  }
+  const boundsOf = (id: string): Box | null => {
+    const r = rect(id)
+    if (r) return r
+    const s = b.strokes.find((x) => x.id === id)
+    if (s) return strokeBox(s)
+    const a = b.arrows.find((x) => x.id === id), g = a && arrowGeo(a, rect)
+    return g ? union([{ x: g.a.x, y: g.a.y, w: 0, h: 0 }, { x: g.b.x, y: g.b.y, w: 0, h: 0 }, { x: g.mid.x, y: g.mid.y, w: 0, h: 0 }]) : null
+  }
+  type AlignHow = 'left' | 'hcenter' | 'right' | 'top' | 'vmiddle' | 'bottom'
+  const align = (ids: string[], how: AlignHow) => {
+    const boxes = ids.flatMap((id) => { const r = boundsOf(id); return r ? [[id, r] as const] : [] })
+    const all = union(boxes.map(([, r]) => r))
+    if (!all || boxes.length < 2) return
+    let next = b
+    for (const [id, r] of boxes) {
+      const dx = how === 'left' ? all.x - r.x : how === 'right' ? all.x + all.w - (r.x + r.w) : how === 'hcenter' ? all.x + all.w / 2 - (r.x + r.w / 2) : 0
+      const dy = how === 'top' ? all.y - r.y : how === 'bottom' ? all.y + all.h - (r.y + r.h) : how === 'vmiddle' ? all.y + all.h / 2 - (r.y + r.h / 2) : 0
+      next = shiftParts(next, new Set([id]), dx, dy)
+    }
+    commit(next)
+  }
+  /** colour or width of the selected ink (strokes and arrows) */
+  const restyleInk = (p: { color?: string; size?: number }, merge?: string) => {
+    const set = new Set(sel)
+    const next = {
+      ...b,
+      strokes: b.strokes.map((s) => (set.has(s.id) ? { ...s, ...(p.color ? { color: p.color } : {}), ...(p.size ? { size: p.size } : {}) } : s)),
+      arrows: b.arrows.map((a) => (set.has(a.id) && p.color ? { ...a, color: p.color } : a)),
+    }
+    if (merge) commitMerged(next, merge); else commit(next)
+  }
+  type TextItem = Extract<CanvasItem, { type: 'text' }>
+  const selTexts = b.items.filter((i): i is TextItem => i.type === 'text' && sel.includes(i.id))
+  /** only text cards are selected: the toolbar offers their type (font, size, ink, card, place, turn) */
+  const textsOnly = selTexts.length > 0 && selTexts.length === sel.length
+  const fontOf = (t: TextItem): FontKey => t.font ?? b.textFont ?? DEFAULT_FONT
+  const sizeOf = (t: TextItem) => t.size ?? b.textSize ?? DEFAULT_SIZE
+  /** changes every selected text card; `merge` makes a control that sends many values one undo step */
+  const patchTexts = (p: Partial<TextItem>, merge?: string) => {
+    const ids = new Set(selTexts.map((t) => t.id))
+    const next = { ...b, items: b.items.map((i) => (ids.has(i.id) && i.type === 'text' ? ({ ...i, ...p } as CanvasItem) : i)) }
+    for (const i of next.items) for (const k of Object.keys(p) as (keyof TextItem)[]) if (ids.has(i.id) && (i as TextItem)[k] === undefined) delete (i as Partial<TextItem>)[k]
+    if (merge) commitMerged(next, merge); else commit(next)
+  }
+  const resizeText = (up: boolean) => {
+    const ids = new Set(selTexts.map((t) => t.id))
+    if (!ids.size) return
+    commit({ ...b, items: b.items.map((i) => (ids.has(i.id) && i.type === 'text' ? { ...i, size: stepSize(sizeOf(i), up) } : i)) })
+  }
+  /** turning applies to the selected text cards and pictures */
+  const turnable = b.items.filter((i) => sel.includes(i.id) && (i.type === 'text' || i.type === 'image'))
+  const setRot = (deg: number, merge?: string) => {
+    const ids = new Set(turnable.map((t) => t.id))
+    const r = ((Math.round(deg) % 360) + 540) % 360 - 180
+    const next = { ...b, items: b.items.map((i) => { if (!ids.has(i.id)) return i; const { rot: _, ...rest } = i; return (r ? { ...rest, rot: r } : rest) as CanvasItem }) }
+    if (merge) commitMerged(next, merge); else commit(next)
+  }
+  const strokeAt = (p: Pt): string | null => {
+    for (let k = b.strokes.length - 1; k >= 0; k--) if (nearStroke(b.strokes[k], p, 5 / cam.z)) return b.strokes[k].id
+    return null
+  }
+  /** the coach's window lives outside the board: leave full screen first so it can be seen */
+  const askCoach = async (context: string, x: number, y: number) => {
+    if (full) { await leaveFull(); x = window.innerWidth / 2 - 200; y = 120 }
+    window.dispatchEvent(new CustomEvent('ctu:ask', { detail: { context, x, y } }))
+  }
+  const patchItem = (id: string, p: Partial<CanvasItem>, record: boolean | string = true) => {
     const next = { ...b, items: b.items.map((i) => (i.id === id ? ({ ...i, ...p } as CanvasItem) : i)) }
-    if (record) commit(next); else setB(next)
+    if (typeof record === 'string') commitMerged(next, record + id); else if (record) commit(next); else setB(next)
   }
-  const patchArrow = (id: string, p: Partial<Arrow>) => commit({ ...b, arrows: b.arrows.map((a) => (a.id === id ? { ...a, ...p } : a)) })
+  const patchArrow = (id: string, p: Partial<Arrow>, merge?: string) => {
+    const next = { ...b, arrows: b.arrows.map((a) => (a.id === id ? { ...a, ...p } : a)) }
+    if (merge) commitMerged(next, merge + id); else commit(next)
+  }
 
   // keyboard: tools, delete, undo / redo, duplicate, nudge, space to pan
   const onKey = (e: React.KeyboardEvent) => {
     if (editing || labelEdit) return
     const t = e.target as HTMLElement
-    if (t.closest('input, textarea')) return
+    if (t.closest('input, textarea, .ctxmenu')) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
     if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate(sel); return }
+    if (mod && e.shiftKey && (e.key === '>' || e.key === '.' || e.code === 'Period')) { e.preventDefault(); resizeText(true); return }
+    if (mod && e.shiftKey && (e.key === '<' || e.key === ',' || e.code === 'Comma')) { e.preventDefault(); resizeText(false); return }
+    if (mod && e.key.toLowerCase() === 'c' && sel.length) { e.preventDefault(); copy(sel); return }
+    if (mod && e.key.toLowerCase() === 'x' && sel.length) { e.preventDefault(); copy(sel, true); return }
+    if (mod && e.key.toLowerCase() === 'a' && mode !== 'scratch') { e.preventDefault(); setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)); return }
     if (mod || e.altKey) return
     if (e.key === ' ') { e.preventDefault(); setSpace(true); return }
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); remove(sel); return }
-    if (e.key === 'Escape') { setSel([]); setTool(mode === 'scratch' ? 'pen' : 'select'); return }
+    if (e.key === 'Escape' && full === 'css' && !sel.length && !lookOpen) { e.preventDefault(); leaveFull(); return }
+    if (e.key.toLowerCase() === 'f' && mode !== 'scratch') { e.preventDefault(); toggleFull(); return }
+    if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) { e.preventDefault(); fitAll(); return }
+    if (e.key === 'Escape') { setLookOpen(false); setMenu(null); setSel([]); setTool(mode === 'scratch' ? 'pen' : 'select'); return }
     if (e.key === 'Enter' && sel.length === 1 && b.items.find((i) => i.id === sel[0])?.type === 'text') { e.preventDefault(); startEdit(sel[0]); return }
     if (e.key.startsWith('Arrow') && sel.length) {
       e.preventDefault()
       const d = e.shiftKey ? 16 : 2, dx = e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0, dy = e.key === 'ArrowUp' ? -d : e.key === 'ArrowDown' ? d : 0
-      commit({ ...b, items: b.items.map((i) => (sel.includes(i.id) ? { ...i, x: i.x + dx, y: i.y + dy } : i)) })
+      commit(shiftParts(b, new Set(sel), dx, dy))
       return
     }
     const keys: Record<string, Tool> = mode === 'scratch'
@@ -251,6 +481,70 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const k = keys[e.key.toLowerCase()]
     if (k) { e.preventDefault(); if (k === 'image') pickImage(); else setTool(k) }
   }
+
+  const say = (text: string, ms = 2600) => { setNote(text); window.setTimeout(() => setNote((n) => (n === text ? null : n)), ms) }
+  const enterFull = async () => {
+    const el = box.current
+    if (!el || full) return
+    keepMiddle.current = performance.now() + 1500
+    setFullZoom(1 / zoomOf(el))
+    setMenu(null); setLookOpen(false)
+    try {
+      await el.requestFullscreen()
+      // where the browser lets the page keep Esc (Chromium), Esc closes menus and dialogs and holding it leaves;
+      // elsewhere (Firefox) Esc always leaves full screen
+      const kb = (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard
+      const locked = await kb?.lock?.(['Escape']).then(() => true, () => false) ?? false
+      say(locked ? tr('Full screen. F or holding Esc leaves it.') : tr('Full screen. Esc or F leaves it.'), 3200)
+    } catch { setFull('css'); say(tr('Full screen. Esc or F leaves it.'), 3200) }
+  }
+  const leaveFull = async () => {
+    const el = box.current
+    if (!el || !full) return
+    keepMiddle.current = performance.now() + 1500
+    if (document.fullscreenElement === el) await document.exitFullscreen().catch(() => {})
+    else setFull(null)
+  }
+  const toggleFull = () => (full ? leaveFull() : enterFull())
+  /** zooms so everything on the board is in view (at most 200 %) */
+  const fitAll = () => {
+    const el = box.current
+    const all = union([...b.items.flatMap((i) => { const r = rect(i.id); return r ? [r] : [] }), ...b.strokes.map(strokeBox)])
+    if (!el || !all) return
+    const W = el.clientWidth, H = el.clientHeight
+    const z = Math.max(0.2, Math.min(2, (W - 96) / Math.max(1, all.w), (H - 150) / Math.max(1, all.h)))
+    setCam({ z, x: W / 2 - (all.x + all.w / 2) * z, y: (H - 60) / 2 - (all.y + all.h / 2) * z })
+  }
+  useEffect(() => {
+    const on = () => {
+      const now = document.fullscreenElement === box.current
+      keepMiddle.current = performance.now() + 1500   // the browser may leave by itself (Esc)
+      setFull((f) => (now ? 'api' : f === 'api' ? null : f))
+      if (!now) setFullZoom(1)
+    }
+    document.addEventListener('fullscreenchange', on)
+    return () => document.removeEventListener('fullscreenchange', on)
+  }, [])
+  useEffect(() => { if (!full) setFullZoom(1) }, [full])
+  // entering or leaving full screen keeps what was in the middle of the board in the middle, however it was left
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth, h = el.clientHeight, p = lastSize.current
+      if (p && (w !== p.w || h !== p.h) && performance.now() < keepMiddle.current) setCam((c) => ({ ...c, x: c.x + (w - p.w) / 2, y: c.y + (h - p.h) / 2 }))
+      lastSize.current = { w, h }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  // the app's messages (a picture that failed to upload…) can't be seen outside a full-screen board: show them on it
+  useEffect(() => {
+    if (full !== 'api') return
+    const on = (e: Event) => { const d = (e as CustomEvent<{ text: string }>).detail; if (d?.text) say(d.text, 4000) }
+    window.addEventListener('ctu:notify', on)
+    return () => window.removeEventListener('ctu:notify', on)
+  }, [full]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // wheel: a page or scratch board pans and Ctrl-zooms; a block inside a document only zooms with Ctrl
   useEffect(() => {
@@ -265,19 +559,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           const z = Math.min(3, Math.max(0.2, c.z * Math.exp(-e.deltaY * 0.0018)))
           return { z, x: px - ((px - c.x) / c.z) * z, y: py - ((py - c.y) / c.z) * z }
         })
-      } else if (mode !== 'block') {
+      } else if (live !== 'block') {
         e.preventDefault()
         setCam((c) => ({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY }))
       }
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [mode])
+  }, [live])
 
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
-    if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn')) return
+    if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
+    setLookOpen(false)
+    setPop(null)
     box.current?.focus({ preventScroll: true })
     const p = toWorld(e.clientX, e.clientY)
     const pan = e.button === 1 || space || tool === 'hand'
@@ -293,17 +589,25 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       return
     }
     if (tool === 'text') {
-      const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x), y: Math.round(p.y - 20), w: 260, h: 60, tone: 'sheet' }
+      const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
       commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true); setTool('select')
       return
     }
     if (tool === 'graph') { add({ id: uid(), type: 'graph', fns: STARTER, x: Math.round(p.x - 320), y: Math.round(p.y - 170), w: 640, h: 320 }); return }
     if (tool === 'image') { pickImage(p); setTool('select'); return }
     // select tool
-    if (target.closest('.rs-handle')) {
+    const turn = target.closest<HTMLElement>('.rs-rot')
+    if (turn) {
       const id = target.closest('[data-item]')!.getAttribute('data-item')!
       const r = rect(id)!
-      setDrag({ k: 'resize', sx: e.clientX, sy: e.clientY, start: b, id, w: r.w, h: r.h })
+      setDrag({ k: 'rotate', start: b, id, cx: r.x + r.w / 2, cy: r.y + r.h / 2 })
+      return
+    }
+    const handle = target.closest<HTMLElement>('.rs-handle')
+    if (handle) {
+      const id = target.closest('[data-item]')!.getAttribute('data-item')!
+      const r = rect(id)!
+      setDrag({ k: 'resize', sx: e.clientX, sy: e.clientY, start: b, id, w: r.w, h: r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
       return
     }
     if (target.closest('.bend-handle')) { setDrag({ k: 'bend', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')! }); return }
@@ -318,18 +622,23 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       setDrag({ k: 'move', sx: e.clientX, sy: e.clientY, start: b, ids, moved: false })
       return
     }
+    // ink is picked up like a card: click to select it, drag to move it
+    const sid = mode === 'scratch' ? null : strokeAt(p)
+    if (sid) {
+      const ids = sel.includes(sid) ? sel : e.shiftKey ? [...sel, sid] : [sid]
+      setSel(ids)
+      setDrag({ k: 'move', sx: e.clientX, sy: e.clientY, start: b, ids, moved: false })
+      return
+    }
     setSel([])
-    if (mode === 'block') setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam })
+    if (live === 'block') setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam })
     else setDrag({ k: 'marquee', a: p, b: p })
   }
 
   const erase = (p: Pt) => {
     const r = 10 / cam.z
     setB((cur) => {
-      const strokes = cur.strokes.filter((s) => {
-        for (let i = 0; i + 3 < s.pts.length; i += 2) if (segDist(p, { x: s.pts[i], y: s.pts[i + 1] }, { x: s.pts[i + 2], y: s.pts[i + 3] }) < r + s.size) return false
-        return !(s.pts.length === 2 && Math.hypot(p.x - s.pts[0], p.y - s.pts[1]) < r + s.size)
-      })
+      const strokes = cur.strokes.filter((s) => !nearStroke(s, p, r))
       const arrows = cur.arrows.filter((a) => {
         const g = arrowGeo(a, rect)
         if (!g) return true
@@ -365,16 +674,34 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       case 'move': {
         const k = zoomOf(box.current), dx = (e.clientX - drag.sx) / k / cam.z, dy = (e.clientY - drag.sy) / k / cam.z
         if (!drag.moved && Math.hypot(dx, dy) * cam.z < 3) return
-        setB({ ...drag.start, items: drag.start.items.map((i) => (drag.ids.includes(i.id) ? { ...i, x: Math.round(i.x + dx), y: Math.round(i.y + dy) } : i)) })
+        setB(shiftParts(drag.start, new Set(drag.ids), dx, dy))
         if (!drag.moved) setDrag({ ...drag, moved: true })
         break
       }
       case 'resize': {
         const it = drag.start.items.find((i) => i.id === drag.id)!
         const k = zoomOf(box.current)
-        let w = Math.max(120, drag.w + (e.clientX - drag.sx) / k / cam.z), h = Math.max(48, drag.h + (e.clientY - drag.sy) / k / cam.z)
-        if (it.type === 'image' && !e.shiftKey) h = (w * it.h) / it.w
-        setB({ ...drag.start, items: drag.start.items.map((i) => (i.id === drag.id ? { ...i, w: Math.round(w), h: it.type === 'text' ? i.h : Math.round(h) } : i)) })
+        const ew = drag.dir !== 's', sh = drag.dir !== 'e'
+        // a turned card grows along its own sides
+        const a = ((it.rot ?? 0) * Math.PI) / 180, mx = (e.clientX - drag.sx) / k / cam.z, my = (e.clientY - drag.sy) / k / cam.z
+        const ddx = mx * Math.cos(a) + my * Math.sin(a), ddy = -mx * Math.sin(a) + my * Math.cos(a)
+        const w = ew ? Math.max(it.type === 'text' ? 60 : 120, drag.w + ddx) : drag.w
+        let h = sh ? Math.max(it.type === 'text' ? 32 : 48, drag.h + ddy) : drag.h
+        if (it.type === 'image' && !e.shiftKey && drag.dir === 'se') h = (w * it.h) / it.w
+        // a text card given a height keeps it as its least height; it still grows with its text
+        setB({ ...drag.start, items: drag.start.items.map((i) => (i.id !== drag.id ? i : i.type === 'text'
+          ? { ...i, w: Math.round(w), ...(sh ? { h: Math.round(h), sized: true } : {}) }
+          : { ...i, w: Math.round(w), h: Math.round(h) })) })
+        break
+      }
+      case 'rotate': {
+        // the handle points away from the middle; Shift turns in steps of 15°, and it settles on square angles nearby
+        let deg = (Math.atan2(p.y - drag.cy, p.x - drag.cx) * 180) / Math.PI + 90
+        deg = ((deg % 360) + 540) % 360 - 180
+        if (e.shiftKey) deg = Math.round(deg / 15) * 15
+        else for (const sq of [-180, -90, 0, 90, 180]) if (Math.abs(deg - sq) < 4) deg = sq
+        deg = Math.round(deg)
+        setB({ ...drag.start, items: drag.start.items.map((i) => { if (i.id !== drag.id) return i; const { rot: _, ...rest } = i; return (deg && deg !== -180 ? { ...rest, rot: deg } : deg === -180 ? { ...rest, rot: 180 } : rest) as CanvasItem }) })
         break
       }
       case 'bend': {
@@ -428,7 +755,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
       case 'erase': if (erased.current) commit(b, d.start); break
       case 'move': if (d.moved) commit(b, d.start); break
-      case 'resize': case 'bend': commit(b, d.start); break
+      case 'resize': case 'bend': case 'rotate': commit(b, d.start); break
       case 'arrow': {
         const id = itemAt(e.clientX, e.clientY)
         const to: End = id ? { item: id } : { x: d.to.x, y: d.to.y }
@@ -444,7 +771,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
       case 'marquee': {
         const x0 = Math.min(d.a.x, d.b.x), x1 = Math.max(d.a.x, d.b.x), y0 = Math.min(d.a.y, d.b.y), y1 = Math.max(d.a.y, d.b.y)
-        if (x1 - x0 > 4 || y1 - y0 > 4) setSel(b.items.filter((i) => { const r = rect(i.id)!; return r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0 }).map((i) => i.id))
+        const hits = (r: Box) => r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0
+        if (x1 - x0 > 4 || y1 - y0 > 4) setSel([...b.items.filter((i) => hits(rect(i.id)!)).map((i) => i.id), ...b.strokes.filter((s) => hits(strokeBox(s))).map((s) => s.id)])
         break
       }
     }
@@ -452,20 +780,53 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
 
   const onPaste = (e: React.ClipboardEvent) => {
     if (editing || (e.target as HTMLElement).closest('input, textarea')) return
+    if (boardClip && mode !== 'scratch' && e.clipboardData.getData('text/plain') === boardClip.text && !e.clipboardData.files.length) { e.preventDefault(); paste(); return }
     const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/'))
     if (f && mode !== 'scratch') { e.preventDefault(); addImage(f); return }
     const t = e.clipboardData.getData('text/plain')
     if (t && mode !== 'scratch') {
       e.preventDefault()
       const p = viewCentre()
-      add({ id: uid(), type: 'text', md: t, x: Math.round(p.x - 140), y: Math.round(p.y - 30), w: 280, h: 60, tone: 'sheet' })
+      add({ id: uid(), type: 'text', md: t, x: Math.round(p.x - 140), y: Math.round(p.y - 30), w: 280, h: 60, tone: cardTone })
     }
   }
 
+  const tone = boardTone(b)
+  const chalk = tone === 'dark'
+  const grid: BoardGrid = b.grid ?? (chalk ? 'major' : 'dots')
+  /** change the look; `merge` names a control that sends many values, so dragging it is one undo step */
+  const setLook = (p: Partial<Board>, merge?: string) => {
+    const next = { ...b, ...p }
+    for (const k of LOOK_KEYS) if (next[k] === undefined) delete next[k]
+    if (merge) commitMerged(next, merge); else commit(next)
+  }
+  const lay = layers(b, cam, grid)
+  const customArrowInks = [...new Set(b.arrows.map((a) => a.color).filter(isHex).map((c) => c.toLowerCase()))]
   const geos = new Map(b.arrows.map((a) => [a.id, arrowGeo(a, rect)]))
   const one = sel.length === 1 ? sel[0] : null
   const selItem = one ? b.items.find((i) => i.id === one) : undefined
   const selArrow = one ? b.arrows.find((a) => a.id === one) : undefined
+  const selSet = new Set(sel)
+  const selStrokes = b.strokes.filter((s) => selSet.has(s.id))
+  const selArrows = b.arrows.filter((a) => selSet.has(a.id))
+  /** only ink is selected (strokes and arrows): the toolbar offers its colour */
+  const inkOnly = sel.length > 0 && selStrokes.length + selArrows.length === sel.length
+  const placeable = sel.filter((id) => !selArrows.some((a) => a.id === id))   // what can be aligned
+  const selBox = union(sel.flatMap((id) => { const r = boundsOf(id); return r ? [r] : [] }))
+  /** where the selection toolbar sits: above the selection, clear of the turning handle; below it when there is no room
+   *  above; pinned near the top of the board when the selection is taller than the view. Its small windows open
+   *  upward unless the toolbar is near the top. (Board px; the toolbar itself is drawn at screen size.) */
+  const bar = (() => {
+    if (!selBox) return { y: 0, below: false, popsUp: false }
+    const H = box.current?.clientHeight ?? 600, z = cam.z
+    const turnable1 = sel.length === 1 && b.items.some((i) => i.id === sel[0] && (i.type === 'text' || i.type === 'image'))
+    const gap = (turnable1 ? 46 : 10) / z
+    const topScreen = cam.y + (selBox.y - gap) * z, bottomScreen = cam.y + (selBox.y + selBox.h + 10 / z) * z
+    if (topScreen > 52) return { y: selBox.y - gap, below: false, popsUp: topScreen > 330 }
+    if (bottomScreen < H - 120) return { y: selBox.y + selBox.h + 10 / z, below: true, popsUp: bottomScreen > 330 }
+    const pinned = (56 - cam.y) / z
+    return { y: pinned, below: true, popsUp: false }
+  })()
   const preview = drag?.k === 'arrow' ? arrowGeo({ id: '_', from: drag.from, to: { x: drag.to.x, y: drag.to.y }, bend: 0.12 }, rect) : null
 
   const tools: { t: Tool; icon: ReactNode; label: string; key: string }[] = mode === 'scratch'
@@ -485,10 +846,22 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' ? 'crosshair' : 'default'
 
   return (
-    <div className={`board b-${mode}`} ref={box} tabIndex={0} style={{ height: mode === 'block' ? height ?? 420 : undefined, cursor,
-      backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${24 * cam.z}px ${24 * cam.z}px` }}
+    <div className={`board b-${mode}` + (full ? ' b-full' + (full === 'css' ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
+      style={{ height: mode === 'block' && !full ? height ?? 420 : undefined, ...(full && fullZoom !== 1 ? { zoom: fullZoom } : {}), cursor, ...(isHex(b.bg) ? { '--board-bg': b.bg } : {}), ...rulingVars(b, tone) } as CSSProperties}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onKeyDown={onKey} onKeyUp={(e) => { if (e.key === ' ') setSpace(false) }} onPaste={onPaste}
+      onContextMenu={(e) => {
+        // Shift + right click and the boxes one types in keep the browser's menu; scratch paper keeps the app's
+        const t = e.target as HTMLElement
+        if (e.shiftKey || mode === 'scratch' || t.closest('input, textarea, .md-ed, .board-tools, .board-look, .sel-tools')) return
+        e.preventDefault(); e.stopPropagation()
+        if (editing) endEdit()
+        const p = toWorld(e.clientX, e.clientY)
+        const hit = t.closest('[data-arrow]')?.getAttribute('data-arrow') ?? t.closest('[data-item]')?.getAttribute('data-item') ?? strokeAt(p)
+        if (!hit) setSel([]); else if (!sel.includes(hit)) setSel([hit])
+        setTool('select'); setLookOpen(false)
+        setMenu({ x: e.clientX, y: e.clientY, at: p })
+      }}
       onDoubleClick={(e) => {
         if (mode === 'scratch' || tool !== 'select') return
         const t = e.target as HTMLElement
@@ -497,7 +870,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         const id = t.closest('[data-item]')?.getAttribute('data-item')
         if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph') setGraphEdit(id); return }
         const p = toWorld(e.clientX, e.clientY)
-        const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: 'sheet' }
+        const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
         commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true)
       }}
       onDragOver={(e) => { if (mode !== 'scratch') e.preventDefault() }}
@@ -506,18 +879,33 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         if (!f || mode === 'scratch') return
         e.preventDefault(); addImage(f, toWorld(e.clientX, e.clientY))
       }}>
+      <svg className="board-defs" aria-hidden width="0" height="0">
+        {/* chalk grain for text: the letters lose specks of their ink and their edges go a little rough */}
+        <filter id="chalk-grain" x="-4%" y="-4%" width="108%" height="108%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n" />
+          <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -3.4 0 0 0 2.75" result="mask" />
+          <feComposite in="SourceGraphic" in2="mask" operator="in" result="grain" />
+          <feDisplacementMap in="grain" in2="n" scale="1.1" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </svg>
+      <div className="board-grid" aria-hidden style={lay.grid} />
+      {lay.dust && <div className="board-dust" aria-hidden style={lay.dust} />}
+      {b.vignette && <div className="board-vignette" aria-hidden />}
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` }}>
         <svg className="ink-layer" aria-hidden>
           <defs>
-            {INKS.map((c) => (
-              <marker key={c} id={`ah-${c}`} viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+            {[...INKS, ...customArrowInks].map((c) => (
+              <marker key={c} id={headId(c)} viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
                 <path d="M1.5 1.5 L10.5 6 L1.5 10.5 Q4 6 1.5 1.5 Z" style={{ fill: ink(c) }} />
               </marker>
             ))}
           </defs>
-          {b.strokes.map((s) => <path key={s.id} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color), opacity: flow?.hide.has(s.id) ? 0 : undefined }} />)}
-          {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
-          {drag?.k === 'pen' && <path d={strokePath(drag.pts, penSize)} style={{ fill: ink(penColor) }} />}
+          <g className="strokes">
+            {b.strokes.map((s) => <path key={s.id} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color), opacity: flow?.hide.has(s.id) ? 0 : undefined }} />)}
+            {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
+            {drag?.k === 'pen' && <path d={strokePath(drag.pts, penSize)} style={{ fill: ink(penColor) }} />}
+          </g>
+          {selStrokes.map((s) => { const r = strokeBox(s); return <rect key={'sel' + s.id} className="stroke-sel" x={r.x} y={r.y} width={r.w} height={r.h} rx={4} /> })}
           {b.arrows.map((a) => {
             const g = geos.get(a.id)
             if (!g) return null
@@ -525,7 +913,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             return (
               <g key={a.id} data-arrow={a.id} className={'arrow' + (on ? ' on' : '')}>
                 <path d={g.d} className="arrow-hit" />
-                <path d={g.d} className="arrow-line" style={{ stroke: ink(a.color) }} markerEnd={`url(#ah-${a.color ?? 'ink'})`} />
+                <path d={g.d} className="arrow-line" style={{ stroke: ink(a.color) }} markerEnd={`url(#${headId(a.color)})`} />
                 {on && one === a.id && tool === 'select' && <circle className="bend-handle" cx={g.mid.x} cy={g.mid.y} r={6 / cam.z} />}
               </g>
             )
@@ -547,7 +935,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         })}
 
         {b.items.map((it) => (
-          <Item key={it.id} it={it} graphEdit={graphEdit === it.id} setGraphEdit={(on) => setGraphEdit(on ? it.id : null)} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id} z={cam.z} tool={tool}
+          <Item key={it.id} it={it} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? ['se'] : ['e', 's', 'se']} graphEdit={graphEdit === it.id} setGraphEdit={(on) => setGraphEdit(on ? it.id : null)} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id} z={cam.z} tool={tool}
             onSize={(w, h) => { const s = sizes.current.get(it.id); if (!s || s.w !== w || s.h !== h) { sizes.current.set(it.id, { w, h }); bump((x) => x + 1) } }}
             onText={(md) => patchItem(it.id, { md } as Partial<CanvasItem>, false)}
             onEndEdit={endEdit}
@@ -555,33 +943,172 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             onView={(view) => patchItem(it.id, { view } as Partial<CanvasItem>)} />
         ))}
 
-        {one && selItem && !editing && tool === 'select' && !drag && (
-          <div className="sel-tools" style={{ left: selItem.x, top: selItem.y, transform: `translateY(-100%) scale(${1 / cam.z})`, transformOrigin: '0 100%' }}>
-            {selItem.type === 'text' && TONES.map((t) => (
-              <button key={t} className={'tone-sw ' + t + ((selItem.tone ?? 'sheet') === t ? ' on' : '')} aria-label={tr('Card colour {c}', { c: t })} title={t}
-                onClick={() => patchItem(selItem.id, { tone: t } as Partial<CanvasItem>)} />
-            ))}
-            {selItem.type === 'graph' && <button className="btn ghost sm" onClick={() => setGraphEdit(selItem.id)}><Pencil size={13} strokeWidth={1.8} />{tr('Edit graph')}</button>}
-            <button className="icon-btn sm" title={tr('Duplicate  Ctrl D')} aria-label={tr('Duplicate')} onClick={() => duplicate([selItem.id])}><Copy size={14} strokeWidth={1.7} /></button>
-            <button className="icon-btn sm" title={tr('Delete')} aria-label={tr('Delete')} onClick={() => remove([selItem.id])}><Trash2 size={14} strokeWidth={1.7} /></button>
-          </div>
-        )}
-        {one && selArrow && tool === 'select' && !drag && geos.get(selArrow.id) && (
-          <div className="sel-tools" style={{ left: geos.get(selArrow.id)!.mid.x, top: geos.get(selArrow.id)!.mid.y - 18 / cam.z, transform: `translate(-50%, -100%) scale(${1 / cam.z})`, transformOrigin: '50% 100%' }}>
-            {INKS.map((c) => (
-              <button key={c} className={'ink-sw' + ((selArrow.color ?? 'ink') === c ? ' on' : '')} style={{ background: ink(c) }} aria-label={tr('Arrow colour {c}', { c })}
-                onClick={() => patchArrow(selArrow.id, { color: c })} />
-            ))}
-            <button className="btn ghost sm" onClick={() => setLabelEdit(selArrow.id)}>{tr('Label')}</button>
-            <button className="btn ghost sm" onClick={() => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })}>{(selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved')}</button>
-            <button className="icon-btn sm" title={tr('Delete')} aria-label={tr('Delete arrow')} onClick={() => remove([selArrow.id])}><Trash2 size={14} strokeWidth={1.7} /></button>
+        {capEdit && (() => {
+          const it = b.items.find((x) => x.id === capEdit), r = rect(capEdit)
+          if (!it || it.type !== 'image' || !r) return null
+          return (
+            <input className="cap-ed" autoFocus defaultValue={it.caption ?? ''} placeholder={tr('Caption')} style={{ left: r.x, top: r.y + r.h + 8, width: Math.max(160, r.w) }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== (it.caption ?? '')) patchItem(it.id, { caption: v || undefined } as Partial<CanvasItem>); setCapEdit(null) }} />
+          )
+        })()}
+
+        {sel.length > 0 && selBox && !editing && tool === 'select' && !drag && !menu && !capEdit && mode !== 'scratch' && (
+          <div className={'sel-tools' + (bar.popsUp ? ' pops-up' : '')} role="toolbar" aria-label={tr('Selection')}
+            style={{ left: selBox.x + selBox.w / 2, top: bar.y, transform: `translate(-50%, ${bar.below ? '0' : '-100%'}) scale(${1 / cam.z})`, transformOrigin: bar.below ? '50% 0' : '50% 100%' }}>
+            {textsOnly && (() => {
+              const first = selTexts[0], f = fontOf(first), size = sizeOf(first)
+              const same = <K extends keyof TextItem>(k: K) => selTexts.every((t) => t[k] === first[k])
+              const anchor = (key: NonNullable<typeof pop>, label: string, face: ReactNode, body: () => ReactNode, cls = 'icon-btn sm') => (
+                <span className="st-anchor">
+                  <button className={cls + (pop === key ? ' on' : '')} title={label} aria-label={label} aria-expanded={pop === key} aria-haspopup="dialog"
+                    onClick={() => setPop((p) => (p === key ? null : key))}>{face}</button>
+                  {pop === key && <span className={'st-pop pop-' + key} role="dialog" aria-label={label}>{body()}</span>}
+                </span>
+              )
+              return <>
+                {selItem?.type === 'text' && <>
+                  <span className="st-group">
+                    <button className="icon-btn sm" title={tr('Edit text  Enter')} aria-label={tr('Edit text')} onClick={() => startEdit(selItem.id)}><Pencil size={14} strokeWidth={1.7} /></button>
+                    <button className="icon-btn sm" title={tr('Copy the text')} aria-label={tr('Copy the text')} onClick={() => copyText([selItem.id])}><ClipboardCopy size={14} strokeWidth={1.7} /></button>
+                  </span>
+                  <span className="st-sep" />
+                </>}
+                <span className="st-group" role="group" aria-label={tr('Type')}>
+                  {anchor('font', tr('Font'), <><span className="st-font-name" style={{ fontFamily: FONT_STACK[f] }}>{same('font') ? fontName(f) : tr('Mixed')}</span><span className="st-caret" aria-hidden>▾</span></>, () => <>
+                    <span className="font-list" role="radiogroup" aria-label={tr('Font')}>
+                      {FONT_KEYS.map((k) => (
+                        <button key={k} role="radio" aria-checked={same('font') && f === k} className={'font-row' + (same('font') && f === k ? ' on' : '')}
+                          onClick={() => patchTexts({ font: k === (b.textFont ?? DEFAULT_FONT) ? undefined : k })}>
+                          <span className="fr-sample" style={{ fontFamily: FONT_STACK[k] }}>Aa Ğğ Şş İı</span><span className="fr-name">{fontName(k)}</span>
+                        </button>
+                      ))}
+                    </span>
+                    <span className="font-opts">
+                      <button className={'chip' + (first.caps ? ' on' : '')} aria-pressed={!!first.caps} onClick={() => patchTexts({ caps: first.caps ? undefined : true })}>{tr('ALL CAPITALS')}</button>
+                      <button className={'chip' + (first.chalky ? ' on' : '')} aria-pressed={!!first.chalky} title={tr('A grain like chalk on a board')} onClick={() => patchTexts({ chalky: first.chalky ? undefined : true })}>{tr('Chalk grain')}</button>
+                    </span>
+                    <button className="btn ghost sm font-default" title={tr('New and unstyled cards on this board use this font and size')}
+                      onClick={() => setLook({ textFont: f === DEFAULT_FONT ? undefined : f, textSize: size === DEFAULT_SIZE ? undefined : size })}>{tr('Use for the whole board')}</button>
+                  </>, 'btn ghost sm st-font')}
+                  <span className="st-size" role="group" aria-label={tr('Text size')}>
+                    <button className="icon-btn sm" title={tr('Smaller text  Ctrl Shift ,')} aria-label={tr('Smaller text')} onClick={() => resizeText(false)}><Minus size={13} strokeWidth={1.8} /></button>
+                    <SizeBox value={same('size') || selTexts.length === 1 ? size : null} onSet={(v) => patchTexts({ size: v })} />
+                    <button className="icon-btn sm" title={tr('Bigger text  Ctrl Shift .')} aria-label={tr('Bigger text')} onClick={() => resizeText(true)}><Plus size={13} strokeWidth={1.8} /></button>
+                  </span>
+                  {anchor('ink', tr('Text colour'), <span className="st-ink" style={{ '--ink': first.ink ? ink(first.ink) : 'var(--t1)' } as CSSProperties}>A</span>, () => <span className="ink-grid">
+                    <button className={'btn ghost sm' + (!first.ink ? ' on' : '')} aria-pressed={!first.ink} onClick={() => patchTexts({ ink: undefined })}>{tr('Automatic')}</button>
+                    <span className="ink-row">
+                      {INKS.map((c) => <button key={c} className={'ink-sw' + (first.ink === c ? ' on' : '')} style={{ background: ink(c) }} aria-label={tr('Ink {c}', { c })} onClick={() => patchTexts({ ink: c })} />)}
+                      <ColorPick className="ink-sw" value={isHex(first.ink) ? first.ink : undefined} label={tr('Ink: your own colour')} onPick={(c) => patchTexts({ ink: c }, 'tink')} />
+                    </span>
+                  </span>)}
+                </span>
+                <span className="st-sep" />
+                <span className="st-group">
+                  {anchor('card', tr('Card colour'), <span className={'tone-sw ' + (isHex(first.tone) ? 'cpick on' : 't-' + (first.tone ?? 'sheet'))} style={isHex(first.tone) ? ({ '--cp': first.tone } as CSSProperties) : undefined} />, () => <span className="ink-row">
+                    {TONES.map((t) => (
+                      <button key={t} className={'tone-sw t-' + t + ((first.tone ?? 'sheet') === t ? ' on' : '')} aria-label={tr('Card colour {c}', { c: t })} title={t}
+                        onClick={() => patchTexts({ tone: t })} />
+                    ))}
+                    <ColorPick className="tone-sw" value={isHex(first.tone) ? first.tone : undefined} label={tr('Card colour: your own')} onPick={(c) => patchTexts({ tone: c }, 'tone')} />
+                  </span>)}
+                  {anchor('pos', tr('Text position in the card'), first.align === 'center' ? <TextAlignCenter size={14} strokeWidth={1.7} /> : first.align === 'right' ? <TextAlignEnd size={14} strokeWidth={1.7} />
+                    : first.align === 'justify' ? <TextAlignJustify size={14} strokeWidth={1.7} /> : <TextAlignStart size={14} strokeWidth={1.7} />, () => <>
+                    <span className="tpos-grid">
+                      {(['top', 'middle', 'bottom'] as const).flatMap((v) => (['left', 'center', 'right'] as const).map((h) => {
+                        const on = (first.valign ?? 'top') === v && (first.align === 'justify' ? 'left' : first.align ?? 'left') === h
+                        const label = ({ topleft: tr('Top left'), topcenter: tr('Top centre'), topright: tr('Top right'), middleleft: tr('Middle left'), middlecenter: tr('Centre'),
+                          middleright: tr('Middle right'), bottomleft: tr('Bottom left'), bottomcenter: tr('Bottom centre'), bottomright: tr('Bottom right') })[v + h]
+                        return (
+                          <button key={v + h} className={'tpos' + (on ? ' on' : '')} title={label} aria-label={label} aria-pressed={on}
+                            onClick={() => patchTexts({ align: first.align === 'justify' && h === 'left' ? 'justify' : h, valign: v === 'top' ? undefined : v })}>
+                            <i className={`tp-${v} tp-${h}`} /></button>
+                        )
+                      }))}
+                    </span>
+                    <button className={'btn ghost sm tpos-just' + (first.align === 'justify' ? ' on' : '')} aria-pressed={first.align === 'justify'}
+                      onClick={() => patchTexts({ align: first.align === 'justify' ? 'left' : 'justify' })}>
+                      <TextAlignJustify size={13} strokeWidth={1.7} />{tr('Justify')}</button>
+                    {(first.valign && !first.sized) && <span className="tpos-hint">{tr('Make the card taller to see it move down')}</span>}
+                  </>)}
+                  {anchor('rot', tr('Turn'), <RotateCw size={14} strokeWidth={1.7} />, () => <RotPanel rot={first.rot ?? 0} onRot={setRot} />)}
+                  {selTexts.some((t) => t.sized) && <button className="icon-btn sm" title={tr('Fit to the text')} aria-label={tr('Fit to the text')} onClick={() => patchTexts({ sized: undefined })}><ChevronsDownUp size={14} strokeWidth={1.7} /></button>}
+                </span>
+              </>
+            })()}
+            {selItem?.type === 'image' && (
+              <span className="st-group">
+                <button className="btn ghost sm" onClick={() => setCapEdit(selItem.id)}><Captions size={14} strokeWidth={1.7} />{selItem.caption ? tr('Edit caption') : tr('Add caption')}</button>
+                <span className="st-anchor">
+                  <button className={'icon-btn sm' + (pop === 'rot' ? ' on' : '')} title={tr('Turn')} aria-label={tr('Turn')} aria-expanded={pop === 'rot'} onClick={() => setPop((p) => (p === 'rot' ? null : 'rot'))}><RotateCw size={14} strokeWidth={1.7} /></button>
+                  {pop === 'rot' && <span className="st-pop pop-rot" role="dialog" aria-label={tr('Turn')}><RotPanel rot={selItem.rot ?? 0} onRot={setRot} /></span>}
+                </span>
+              </span>
+            )}
+            {selItem?.type === 'graph' && (
+              <span className="st-group">
+                <button className="btn ghost sm" onClick={() => setGraphEdit(selItem.id)}><Pencil size={13} strokeWidth={1.8} />{tr('Edit graph')}</button>
+                <GraphLookMenu look={selItem.look} onLook={(look) => {
+                  // dragging one slider is one undo step; another setting starts a new one
+                  const before = selItem.look ?? {}, after = look ?? {}
+                  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => before[k as keyof typeof before] !== after[k as keyof typeof after]).sort().join(',')
+                  patchItem(selItem.id, { look } as Partial<CanvasItem>, 'glook:' + changed + ':')
+                }} />
+              </span>
+            )}
+            {inkOnly && (
+              <span className="st-group" role="group" aria-label={tr('Ink')}>
+                {INKS.map((c) => {
+                  const on = [...selStrokes, ...selArrows].every((x) => (x.color ?? 'ink') === c)
+                  return <button key={c} className={'ink-sw' + (on ? ' on' : '')} style={{ background: ink(c) }} aria-label={tr('Ink {c}', { c })} onClick={() => restyleInk({ color: c })} />
+                })}
+                <ColorPick className="ink-sw" value={[selStrokes[0]?.color, selArrows[0]?.color].find(isHex)} label={tr('Ink: your own colour')} onPick={(c) => restyleInk({ color: c }, 'ink-color')} />
+              </span>
+            )}
+            {selStrokes.length > 0 && inkOnly && <>
+              <span className="st-sep" />
+              <span className="st-group" role="group" aria-label={tr('Pen size')}>
+                {[...SIZES, 12].map((z) => (
+                  <button key={z} className={'size-sw' + (selStrokes.every((s) => s.size === z) ? ' on' : '')} aria-label={tr('Pen size {s}', { s: z })} title={tr('Pen size {s}', { s: z })}
+                    onClick={() => restyleInk({ size: z })}><i style={{ width: Math.min(14, z + 2), height: Math.min(14, z + 2) }} /></button>
+                ))}
+              </span>
+            </>}
+            {selArrow && <>
+              <span className="st-sep" />
+              <span className="st-group">
+                <button className="btn ghost sm" onClick={() => setLabelEdit(selArrow.id)}>{tr('Label')}</button>
+                <button className="btn ghost sm" onClick={() => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })}>{(selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved')}</button>
+              </span>
+            </>}
+            {placeable.length > 1 && <>
+              {!inkOnly && <span className="st-sep st-lead" />}
+              <span className="st-group" role="group" aria-label={tr('Align')}>
+                {([['left', AlignStartVertical, tr('Align left edges')], ['hcenter', AlignCenterVertical, tr('Align centres across')], ['right', AlignEndVertical, tr('Align right edges')],
+                  ['top', AlignStartHorizontal, tr('Align top edges')], ['vmiddle', AlignCenterHorizontal, tr('Align middles down')], ['bottom', AlignEndHorizontal, tr('Align bottom edges')]] as const).map(([how, Icon, label]) => (
+                  <button key={how} className="icon-btn sm" title={label} aria-label={label} onClick={() => align(placeable, how)}><Icon size={14} strokeWidth={1.7} /></button>
+                ))}
+              </span>
+            </>}
+            <span className="st-sep" />
+            <span className="st-group">
+              {!(selArrows.length === sel.length) && (
+                <button className="icon-btn sm" title={tr('Duplicate  Ctrl D')} aria-label={tr('Duplicate')} onClick={() => duplicate(sel)}><Copy size={14} strokeWidth={1.7} /></button>
+              )}
+              <button className="icon-btn sm" title={tr('Delete')} aria-label={tr('Delete')} onClick={() => remove(sel)}><Trash2 size={14} strokeWidth={1.7} /></button>
+              <button className="icon-btn sm" title={tr('More')} aria-label={tr('More')} aria-haspopup="menu"
+                onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 4, at: { x: selBox.x, y: selBox.y + selBox.h + 24 } }) }}>
+                <Ellipsis size={14} strokeWidth={1.7} /></button>
+            </span>
           </div>
         )}
       </div>
 
       {b.items.length === 0 && b.strokes.length === 0 && mode !== 'scratch' && (
         <div className="board-empty">
-          {mode === 'block' ? tr('Double-click for a text card · T text · G graph · A arrow · P pen') : <>{tr('Double-click anywhere to write.')}<br />{tr('T text · G graph · I image · A arrow · P pen. Maths goes in $…$.')}</>}
+          {live === 'block' ? tr('Double-click for a text card · T text · G graph · A arrow · P pen') : <>{tr('Double-click anywhere to write.')}<br />{tr('T text · G graph · I image · A arrow · P pen. Maths goes in $…$.')}</>}
         </div>
       )}
 
@@ -594,6 +1121,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           {tool === 'pen' && (
             <span className="pen-opts">
               {INKS.map((c) => <button key={c} className={'ink-sw' + (penColor === c ? ' on' : '')} style={{ background: ink(c) }} aria-label={tr('Ink {c}', { c })} onClick={() => setPenColor(c)} />)}
+              <ColorPick className="ink-sw" value={isHex(penColor) ? penColor : undefined} label={tr('Ink: your own colour')} onPick={setPenColor} />
               {SIZES.map((s) => <button key={s} className={'size-sw' + (penSize === s ? ' on' : '')} aria-label={tr('Pen size {s}', { s })} onClick={() => setPenSize(s)}><i style={{ width: s + 2, height: s + 2 }} /></button>)}
               <button className={'tool tidy' + (tidy ? ' on' : '')} onClick={toggleTidy} aria-pressed={tidy} aria-label={tr('Tidy handwriting')}
                 title={tr('Tidy handwriting: each digit and sign is redrawn neatly as you lift the pen. Ctrl Z brings back what you wrote.')}>
@@ -601,6 +1129,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             </span>
           )}
           <span className="tool-sep" />
+          {mode !== 'scratch' && (
+            <button className={'tool' + (full ? ' on' : '')} aria-pressed={!!full} aria-label={full ? tr('Leave full screen') : tr('Full screen')}
+              title={full ? tr('Leave full screen  Esc') : tr('Full screen  F')} onClick={toggleFull}>
+              {full ? <Minimize2 size={17} strokeWidth={1.7} /> : <Maximize2 size={17} strokeWidth={1.7} />}</button>
+          )}
+          {mode !== 'scratch' && (
+            <button className={'tool' + (lookOpen ? ' on' : '')} aria-expanded={lookOpen} aria-label={tr('Board look')} title={tr('Board look: paper or blackboard, its colour and lines')}
+              onClick={() => setLookOpen((o) => !o)}>
+              <Presentation size={17} strokeWidth={1.7} /></button>
+          )}
           <button className="tool" onClick={undo} disabled={!past.current.length} title={tr('Undo  Ctrl Z')} aria-label={tr('Undo')}><Undo2 size={17} strokeWidth={1.7} /></button>
           <button className="tool" onClick={redo} disabled={!future.current.length} title={tr('Redo  Ctrl Shift Z')} aria-label={tr('Redo')}><Redo2 size={17} strokeWidth={1.7} /></button>
           {mode === 'scratch'
@@ -609,7 +1147,129 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
         </div>
       )}
-      {mode === 'block' && onHeight && (
+      {toolbar && lookOpen && mode !== 'scratch' && (
+        <div className="board-look" role="dialog" aria-label={tr('Board look')} onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bl-h">{tr('Background')}</div>
+          <div className="bl-row">
+            {(['paper', ...CHALK_BGS] as const).map((c) => {
+              const on = c === 'paper' ? tone === 'theme' : chalk && !isHex(b.bg) && (b.bg ?? 'black') === c
+              return (
+                <button key={c} className={'bl-bg bg-' + c + (on ? ' on' : '')} aria-pressed={on} title={bgName(c)} aria-label={bgName(c)}
+                  onClick={() => setLook(c === 'paper' ? { look: undefined, bg: undefined } : { look: 'chalk', bg: c === 'black' ? undefined : c })}>
+                  <span>{bgName(c)}</span></button>
+              )
+            })}
+            <ColorPick className={'bl-bg bg-own' + (isHex(b.bg) && !isDark(b.bg) ? ' light' : '')} value={isHex(b.bg) ? b.bg : undefined} label={tr('Background: your own colour')}
+              onPick={(c) => setLook({ bg: c, look: isDark(c) ? 'chalk' : undefined }, 'bg')}><span>{tr('Your own')}</span></ColorPick>
+          </div>
+
+          <div className="bl-h">{tr('Lines')}</div>
+          <div className="bl-row">
+            {GRIDS.map((g) => (
+              <button key={g} className={'bl-grid g-' + g + (grid === g ? ' on' : '')} aria-pressed={grid === g} title={gridName(g)} aria-label={gridName(g)}
+                onClick={() => setLook({ grid: g === (chalk ? 'major' : 'dots') ? undefined : g })}><i /></button>
+            ))}
+          </div>
+          {grid !== 'none' && (
+            <div className="bl-fine">
+              <span className="bl-l">{tr('Line colour')}</span>
+              <span className="bl-ctl">
+                <button className={'btn ghost sm' + (!isHex(b.gridColor) ? ' on' : '')} aria-pressed={!isHex(b.gridColor)} onClick={() => setLook({ gridColor: undefined })}>{tr('Automatic')}</button>
+                <ColorPick className="ink-sw" value={isHex(b.gridColor) ? b.gridColor : undefined} label={tr('Line colour: your own')} onPick={(c) => setLook({ gridColor: c }, 'grid-color')} />
+              </span>
+              <label className="bl-l" htmlFor={'bl-a-' + uidRef.current}>{tr('Line strength')}</label>
+              <span className="bl-ctl">
+                <input id={'bl-a-' + uidRef.current} type="range" min={1} max={40} step={1} value={Math.round((b.gridAlpha ?? defaultAlpha(tone)) * 100)}
+                  onChange={(e) => setLook({ gridAlpha: Number(e.target.value) / 100 }, 'grid-alpha')} />
+                <span className="mono bl-v">{Math.round((b.gridAlpha ?? defaultAlpha(tone)) * 100)}%</span>
+              </span>
+              <label className="bl-l" htmlFor={'bl-s-' + uidRef.current}>{tr('Square size')}</label>
+              <span className="bl-ctl">
+                <input id={'bl-s-' + uidRef.current} type="range" min={8} max={96} step={2} value={b.gridSize ?? GRID_SIZE}
+                  onChange={(e) => setLook({ gridSize: Number(e.target.value) === GRID_SIZE ? undefined : Number(e.target.value) }, 'grid-size')} />
+                <span className="mono bl-v">{b.gridSize ?? GRID_SIZE}px</span>
+              </span>
+            </div>
+          )}
+
+          <div className="bl-h">{tr('Text on this board')}</div>
+          <div className="bl-row bl-fonts">
+            {FONT_KEYS.map((k) => (
+              <button key={k} className={'chip' + ((b.textFont ?? DEFAULT_FONT) === k ? ' on' : '')} aria-pressed={(b.textFont ?? DEFAULT_FONT) === k} style={{ fontFamily: FONT_STACK[k] }}
+                onClick={() => setLook({ textFont: k === DEFAULT_FONT ? undefined : k })}>{fontName(k)}</button>
+            ))}
+          </div>
+          <div className="bl-fine">
+            <label className="bl-l" htmlFor={'bl-t-' + uidRef.current}>{tr('Text size')}</label>
+            <span className="bl-ctl">
+              <input id={'bl-t-' + uidRef.current} type="range" min={10} max={64} step={1} value={b.textSize ?? DEFAULT_SIZE}
+                onChange={(e) => setLook({ textSize: Number(e.target.value) === DEFAULT_SIZE ? undefined : Number(e.target.value) }, 'text-size')} />
+              <span className="mono bl-v">{b.textSize ?? DEFAULT_SIZE}px</span>
+            </span>
+          </div>
+
+          <div className="bl-h">{tr('Decoration')}</div>
+          <div className="bl-row">
+            {([['patches', tr('Lines in patches'), tr('The ruling shows in cloudy patches and fades out between them, like a grid half wiped off')],
+              ['dust', tr('Chalk dust'), tr('Faint smudges of wiped-off chalk')],
+              ['vignette', tr('Dark edges'), tr('The edges of the board darken a little')]] as const).map(([k, label, hint]) => (
+              <button key={k} className={'chip' + (b[k] ? ' on' : '')} aria-pressed={!!b[k]} title={hint} onClick={() => setLook({ [k]: b[k] ? undefined : true })}>{label}</button>
+            ))}
+          </div>
+          <button className="btn ghost sm bl-reset" disabled={!LOOK_KEYS.some((k) => b[k] !== undefined)}
+            onClick={() => setLook(Object.fromEntries(LOOK_KEYS.map((k) => [k, undefined])))}>{tr('Back to plain paper')}</button>
+        </div>
+      )}
+      {menu && createPortal(
+        <BoardMenu x={menu.x} y={menu.y} onClose={() => { setMenu(null); box.current?.focus({ preventScroll: true }) }}>
+          {(close) => {
+            const go = (f: () => void) => () => { close(); f() }
+            const item = (icon: ReactNode, label: string, f: () => void, kbd?: string, danger?: boolean) => (
+              <button key={label} role="menuitem" className={danger ? 'danger' : undefined} onClick={go(f)}>{icon}<span className="bm-l">{label}</span>{kbd && <kbd className="bm-k">{kbd}</kbd>}</button>
+            )
+            const sep = (k: string) => <div key={k} className="bm-sep" role="separator" />
+            const I = { size: 14, strokeWidth: 1.6 }
+            if (!sel.length) return [
+              boardClip && item(<ClipboardPaste {...I} />, tr('Paste here'), () => paste(menu.at), 'Ctrl V'),
+              item(<Type {...I} />, tr('Text card here'), () => { const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(menu.at.x), y: Math.round(menu.at.y), w: 260, h: 60, tone: cardTone }; commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true) }, 'T'),
+              item(<ChartSpline {...I} />, tr('Graph here'), () => add({ id: uid(), type: 'graph', fns: STARTER, x: Math.round(menu.at.x), y: Math.round(menu.at.y), w: 640, h: 320 }), 'G'),
+              item(<ImagePlus {...I} />, tr('Image here'), () => pickImage(menu.at), 'I'),
+              sep('s1'),
+              item(<SquareDashedMousePointer {...I} />, tr('Select all'), () => setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)), 'Ctrl A'),
+              item(<Presentation {...I} />, tr('Board look…'), () => setLookOpen(true)),
+              (b.items.length > 0 || b.strokes.length > 0) && item(<Expand {...I} />, tr('Fit everything in view'), fitAll, 'Shift 1'),
+              item(full ? <Minimize2 {...I} /> : <Maximize2 {...I} />, full ? tr('Leave full screen') : tr('Full screen'), toggleFull, 'F'),
+            ]
+            const text = selItem?.type === 'text' ? selItem : null
+            return [
+              text && item(<Pencil {...I} />, tr('Edit text'), () => startEdit(text.id), 'Enter'),
+              text && item(<ClipboardCopy {...I} />, tr('Copy the text'), () => copyText([text.id])),
+              text && item(<TextAlignStart {...I} />, tr('Text position in the card'), () => setPop('pos')),
+              text && item(<Plus {...I} />, tr('Bigger text'), () => resizeText(true), 'Ctrl Shift .'),
+              text && item(<Minus {...I} />, tr('Smaller text'), () => resizeText(false), 'Ctrl Shift ,'),
+              text?.sized && item(<ChevronsDownUp {...I} />, tr('Fit to the text'), () => patchItem(text.id, { sized: undefined } as Partial<CanvasItem>)),
+              selItem?.type === 'image' && item(<Captions {...I} />, selItem.caption ? tr('Edit caption') : tr('Add caption'), () => setCapEdit(selItem.id)),
+              selItem?.type === 'graph' && item(<Pencil {...I} />, tr('Edit graph'), () => setGraphEdit(selItem.id)),
+              selArrow && item(<Type {...I} />, tr('Label'), () => setLabelEdit(selArrow.id)),
+              selArrow && item(<MoveUpRight {...I} />, (selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved'), () => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })),
+              (text || selItem?.type === 'image' || selItem?.type === 'graph' || selArrow) && sep('s0'),
+              item(<Scissors {...I} />, tr('Cut'), () => copy(sel, true), 'Ctrl X'),
+              item(<Copy {...I} />, tr('Copy'), () => copy(sel), 'Ctrl C'),
+              boardClip && item(<ClipboardPaste {...I} />, tr('Paste'), () => paste(), 'Ctrl V'),
+              !(selArrows.length === sel.length) && item(<Copy {...I} />, tr('Duplicate'), () => duplicate(sel), 'Ctrl D'),
+              !(selArrows.length === sel.length) && sep('s1'),
+              !(selArrows.length === sel.length) && item(<BringToFront {...I} />, tr('Bring to front'), () => restack(sel, true)),
+              !(selArrows.length === sel.length) && item(<SendToBack {...I} />, tr('Send to back'), () => restack(sel, false)),
+              placeable.length > 1 && item(<AlignStartVertical {...I} />, tr('Align left edges'), () => align(placeable, 'left')),
+              placeable.length > 1 && item(<ArrowDownToLine {...I} />, tr('Align top edges'), () => align(placeable, 'top')),
+              sep('s2'),
+              text && item(<MessageSquareText {...I} />, tr('Ask the coach about this'), () => askCoach(text.md.slice(0, 600), menu.x, menu.y)),
+              item(<Trash2 {...I} />, tr('Delete'), () => remove(sel), 'Del', true),
+            ]
+          }}
+        </BoardMenu>, overlayRoot())}
+      {note && <div className="board-note" role="status">{note}</div>}
+      {mode === 'block' && onHeight && !full && (
         <div className="block-resize" aria-hidden onPointerDown={(e) => {
           e.stopPropagation()
           const y0 = e.clientY, h0 = height ?? 420, k = zoomOf(box.current)
@@ -622,8 +1282,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   )
 }
 
-function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit }: {
-  it: CanvasItem; on: boolean; graphEdit: boolean; setGraphEdit: (on: boolean) => void; solo: boolean; editing: boolean; z: number; tool: Tool
+function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit, handles, font, size }: {
+  it: CanvasItem; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; setGraphEdit: (on: boolean) => void; solo: boolean; editing: boolean; z: number; tool: Tool
   onSize: (w: number, h: number) => void; onText: (md: string) => void; onEndEdit: () => void
   onFns: (f: Extract<CanvasItem, { type: 'graph' }>['fns']) => void; onView: (v: NonNullable<Extract<CanvasItem, { type: 'graph' }>['view']>) => void
 }) {
@@ -635,15 +1295,23 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
     ro.observe(el)
     return () => ro.disconnect()
   })
-  const cls = `item ${it.type}` + (on ? ' on' : '') + (editing ? ' editing' : '') + (it.type === 'text' ? ' tone-' + (it.tone ?? 'sheet') : '')
+  const own = it.type === 'text' && isHex(it.tone) ? it.tone : null
+  const cls = `item ${it.type}` + (on ? ' on' : '') + (editing ? ' editing' : '') + (it.type === 'text' ? ' tone-' + (own ? 'own' : it.tone ?? 'sheet') : '')
+    + (it.type === 'text' && it.align ? ' ta-' + it.align : '') + (it.type === 'text' && it.valign ? ' va-' + it.valign : '')
+    + (it.type === 'text' ? (it.ink ? ' has-ink' : '') + (it.caps ? ' caps' : '') + (it.chalky ? ' chalky' : '') : '')
+  // a text card's type: its own, else the board's
+  const type = it.type === 'text' ? { '--card-font': FONT_STACK[it.font ?? font], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}) } : {}
+  // a card of the person's own colour: its text dark or light, whichever reads on it, in any board and theme
+  const ownText = own ? (isDark(own) ? 'oklch(0.96 0.006 90)' : 'oklch(0.22 0.02 258)') : null
   return (
-    <div ref={ref} className={cls} data-item={it.id}
-      style={{ left: it.x, top: it.y, width: it.w, height: it.type === 'text' ? undefined : it.h, minHeight: it.type === 'text' ? 40 : undefined }}>
+    <div ref={ref} className={cls} data-item={it.id} lang={it.type === 'text' && looksTurkish(it.md) ? 'tr' : undefined}
+      style={{ ...type, ...(it.rot ? { transform: `rotate(${it.rot}deg)` } : {}), left: it.x, top: it.y, width: it.w, height: it.type === 'text' ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
+        ...(own && ownText ? { '--tone-own': own, '--t1': ownText, '--t2': ownText, '--t3': ownText, '--white': ownText } : {}) } as CSSProperties}>
       {it.type === 'text' && (editing
         ? <MdEditor value={it.md} onChange={onText} onDone={onEndEdit} compact />
         : it.md.trim() ? <NoteMd text={it.md} /> : <span className="t3">{tr('Empty card')}</span>)}
       {it.type === 'graph' && (
-        <GraphFigure panKey fns={it.fns} view={it.view} onFns={onFns} onView={onView} height={it.h} edit={graphEdit} setEdit={setGraphEdit} />
+        <GraphFigure panKey fns={it.fns} view={it.view} look={it.look} onFns={onFns} onView={onView} height={it.h} edit={graphEdit} setEdit={setGraphEdit} />
       )}
       {it.type === 'image' && (
         <>
@@ -651,8 +1319,49 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
           {it.caption && <div className="item-cap">{it.caption}</div>}
         </>
       )}
-      {solo && !editing && <span className="rs-handle" aria-hidden />}
+      {solo && !editing && handles.map((d) => <span key={d} className={'rs-handle rs-' + d} data-dir={d} aria-hidden />)}
+      {solo && !editing && (it.type === 'text' || it.type === 'image') && <span className="rs-rot" title={tr('Drag to turn (Shift: 15° steps)')} aria-hidden />}
     </div>
   )
 }
 
+
+
+/** The board's right-click menu (and the toolbar's "More"): over everything, closed by a click outside, Esc or a choice.
+ *  It lives in <body> (a board inside a page is scaled), so its events are kept from reaching the board. */
+function BoardMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: (close: () => void) => ReactNode[] }) {
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+  return (
+    <div className="bm-root" onPointerDown={stop} onDoubleClick={stop} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onClose() }}>
+      <div className="menu-scrim" onPointerDown={onClose} />
+      <CtxMenu x={x} y={y}>
+        {children(onClose).filter(Boolean)}
+        <div className="ctx-foot">{tr('Shift + right click for the browser menu')}</div>
+      </CtxMenu>
+    </div>
+  )
+}
+
+/** The size of the selected text in px: free to type in, set on Enter or on leaving it; Esc keeps the old size,
+ *  ↑ / ↓ step through the sizes */
+function SizeBox({ value, onSet }: { value: number | null; onSet: (v: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const done = () => {
+    if (draft === null) return
+    const v = Math.round(Number(draft))
+    if (v >= 6 && v <= 400 && v !== value) onSet(v)
+    setDraft(null)
+  }
+  return (
+    <input className="st-num mono" type="text" inputMode="numeric" aria-label={tr('Text size in pixels')} value={draft ?? (value === null ? '' : String(value))} placeholder="–"
+      onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))} onBlur={done}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        const el = e.target as HTMLInputElement
+        if (e.key === 'Enter') { done(); el.blur() }
+        else if (e.key === 'Escape') { setDraft(null); el.blur() }
+        else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && value !== null) { e.preventDefault(); setDraft(null); onSet(stepSize(value, e.key === 'ArrowUp')) }
+      }} />
+  )
+}

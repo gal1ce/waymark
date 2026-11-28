@@ -1,3 +1,4 @@
+import type { FontKey } from './fonts'
 import { dayName, dayShort, fmtDay, MONTHS, tx, unit } from './i18n'
 /** url: a link; repo: a path in the study repo; kintsugi: a file in the reader; ref: a named source without a link */
 export type Resource = { label: string; kind: 'url' | 'repo' | 'kintsugi' | 'ref'; href?: string; path?: string }
@@ -254,15 +255,45 @@ export type GraphView = { x0: number; x1: number; y0: number; y1: number }
 /** How a graph is drawn. Everything is on unless turned off; `hand` draws it as if by hand. */
 export type GraphLook = { grid?: boolean; axes?: boolean; numbers?: boolean; frame?: boolean; hand?: boolean
   /** arrowheads at the positive ends of the axes, and the axes' names ($…$ is maths) */
-  arrows?: boolean; xName?: string; yName?: string }
-export type CanvasItem = { id: string; x: number; y: number; w: number; h: number } & (
-  | { type: 'text'; md: string; tone?: string }
-  | { type: 'graph'; fns: GraphFn[]; view?: GraphView }
+  arrows?: boolean; xName?: string; yName?: string
+  /** the plot's own frame and type: its background and border ('none' or the person's #rrggbb; unset, the page's),
+   *  corner radius (px), the font and size (px) of its numbers and names, and how thick its curves are drawn */
+  bg?: string; border?: string; radius?: number; font?: GraphFont; fontSize?: number; curve?: number }
+export type GraphFont = 'figs' | 'sans' | 'serif' | 'script'
+export type CanvasItem = { id: string; x: number; y: number; w: number; h: number
+  /** turned about its middle, in degrees (text cards and pictures) */
+  rot?: number } & (
+  | { type: 'text'; md: string; /** a tone by name (TONES) or the person's own #rrggbb */ tone?: string
+      /** the person gave the card a height: `h` is then its least height (it still grows with its text); unset, it fits its text */
+      sized?: boolean
+      /** where the text sits across the card (unset: left, with display maths centred as usual) */
+      align?: 'left' | 'center' | 'right' | 'justify'
+      /** where the text sits down a card taller than it (unset: top) */
+      valign?: 'middle' | 'bottom'
+      /** its own type: font, size in px, ink (a name from INKS or #rrggbb), all capitals, a chalky grain; unset, the board's */
+      font?: FontKey; size?: number; ink?: string; caps?: boolean; chalky?: boolean }
+  | { type: 'graph'; fns: GraphFn[]; view?: GraphView; look?: GraphLook }
   | { type: 'image'; src: string; caption?: string })
 export type End = { item: string } | { x: number; y: number }
 export type Arrow = { id: string; from: End; to: End; label?: string; color?: string; bend?: number }
 export type Stroke = { id: string; pts: number[]; color: string; size: number }
-export type Board = { items: CanvasItem[]; arrows: Arrow[]; strokes: Stroke[] }
+/** The lines a board is ruled with. Unset: dots on paper, squares with every fifth line stronger on a blackboard. */
+export type BoardGrid = 'none' | 'dots' | 'squares' | 'major'
+/** The colour of a blackboard */
+export type ChalkBg = 'black' | 'slate' | 'green' | 'navy'
+/** How a board looks. `look: 'chalk'` draws it as a blackboard (chalk-white ink on `bg`, black by default) in either
+ *  app theme. `bg` is a blackboard colour by name or the person's own `#rrggbb`: a dark one makes a blackboard, a
+ *  light one a sheet of that colour. The ruling: `grid`, its own line colour (`gridColor`, #rrggbb), the strength of
+ *  its thin lines (`gridAlpha`, 0–1) and the size of a square (`gridSize`, board px; 24 when unset). Decoration:
+ *  `patches` shows the ruling only in cloudy patches, `dust` adds faint wiped-chalk smudges, `vignette` darkens the
+ *  edges of the window. */
+export type BoardLook = {
+  look?: 'chalk'; bg?: ChalkBg | string; grid?: BoardGrid; gridColor?: string; gridAlpha?: number; gridSize?: number
+  patches?: boolean; dust?: boolean; vignette?: boolean
+  /** what a text card is written in when it doesn't say */
+  textFont?: FontKey; textSize?: number
+}
+export type Board = { items: CanvasItem[]; arrows: Arrow[]; strokes: Stroke[] } & BoardLook
 /** How a block is laid out on a page. In the flow (the default) blocks follow each other down the sheet; blocks next to each
  *  other that share a `row` sit side by side as columns, `span` being each one's share of the width (1 by default).
  *  A block with `free` is taken out of the flow and sits where it was put on the sheet (page pixels from the sheet's
@@ -284,7 +315,7 @@ export type Align = 'left' | 'center' | 'right'
 /** How a picture fills a frame whose proportions differ from its own. */
 export type Fit = 'cover' | 'contain' | 'fill'
 export type PageSize = 'A5' | 'A4' | 'A3' | 'A2' | 'A1' | 'Letter' | 'Legal'
-export type PageFont = 'serif' | 'sans' | 'hand' | 'print'
+export type PageFont = 'serif' | 'sans' | 'hand' | 'print' | 'chalk' | 'chalkhead'
 export type PaperKind = 'plain' | 'grid' | 'dots'
 /** `cols`: the page as a grid of that many columns (the blocks fill it left to right, line by line) */
 export type PageSetup = { size: PageSize; landscape?: boolean; font?: PageFont; paper?: PaperKind; cols?: number
