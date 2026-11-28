@@ -290,7 +290,13 @@ export type CanvasItem = { id: string; x: number; y: number; w: number; h: numbe
       /** corner radius (board px; unset 12) and an outline of the person's #rrggbb */
       radius?: number; border?: string })
 export type End = { item: string } | { x: number; y: number }
-export type Arrow = { id: string; from: End; to: End; label?: string; color?: string; bend?: number }
+export type Arrow = { id: string; from: End; to: End; label?: string; color?: string; bend?: number
+  /** line width (board px; unset 2), which ends carry a head (unset: the end), the head's shape (unset: a filled
+   *  triangle), drawn by hand (a slight wobble), dashed or dotted, a glow (px), chalk grain, see-through (0.1–1) */
+  width?: number; head?: 'start' | 'both' | 'none'; tip?: 'open' | 'dot' | 'bar'; rough?: boolean
+  line?: 'dashed' | 'dotted'; glow?: number; chalk?: boolean; alpha?: number
+  /** the label: plain words beside the line instead of a pill on it, its font and size (px; unset 14) */
+  plain?: boolean; labelFont?: FontKey; labelSize?: number }
 export type Stroke = { id: string; pts: number[]; color: string; size: number
   /** a shape instead of a free line: `pts` is then its two corners (or ends) */
   shape?: 'line' | 'rect' | 'ellipse'

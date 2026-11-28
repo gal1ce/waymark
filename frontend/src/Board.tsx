@@ -15,6 +15,7 @@ import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
 import { overlayRoot, zoomOf } from './page'
 import { MdEditor, NoteMd } from './NoteMd'
 import CtxMenu from './CtxMenu'
+import { ArrowStyle, ArrowView, ARROW_LOOK_KEYS, arrowLabelHtml, labelSpot, type ArrowLook } from './arrowstyle'
 import { InkStyle, INK_LOOK_KEYS, insideShape, strokeGeom, StrokeView, type InkLook, type ShapeKind } from './inkstyle'
 import ColorPick from './ColorPick'
 import { Slider } from './controls'
@@ -28,8 +29,7 @@ export const TONES = ['sheet', 'blue', 'amber', 'green', 'rose', 'clear'] as con
 const SIZES = [2, 4, 8, 16]
 /** an ink by name (it follows the board's tone) or the person's own #rrggbb (drawn as picked) */
 const ink = (c?: string) => (isHex(c) ? c : `var(--c-${c && (INKS as readonly string[]).includes(c) ? c : 'ink'})`)
-/** the arrowhead marker of an ink: one per named ink, and one per own colour in use */
-const headId = (c?: string) => (isHex(c) ? 'ah-h' + c.slice(1).toLowerCase() : `ah-${c ?? 'ink'}`)
+
 const uid = () => Math.random().toString(36).slice(2, 10)
 const EMPTY: Board = { items: [], arrows: [], strokes: [] }
 export const CHALK_BGS: ChalkBg[] = ['black', 'slate', 'green', 'navy']
@@ -217,6 +217,14 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     return next
   })
   const [shapeKind, setShapeKind] = useState<ShapeKind>('rect')
+  /** how new arrows are drawn (colour, width, heads, line, label), kept between visits */
+  const [arrowLook, setArrowLookState] = useState<ArrowLook>(() => { try { return JSON.parse(localStorage.getItem('ctu.arrow.look') ?? '{}') as ArrowLook } catch { return {} } })
+  const setArrowLook = (p: ArrowLook) => setArrowLookState((cur) => {
+    const next = { ...cur, ...p }
+    for (const k of ARROW_LOOK_KEYS) if (next[k] === undefined) delete next[k]
+    try { localStorage.setItem('ctu.arrow.look', JSON.stringify(next)) } catch { /* only a preference */ }
+    return next
+  })
   /** the pen's style window above the board's tools */
   const [inkOpen, setInkOpen] = useState(false)
   // tidy handwriting (tidy.ts): each digit or sign is redrawn neatly the moment the pen lifts; one undo brings the ink back
@@ -247,7 +255,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   /** the picture being cropped: its card's edges are the crop, the rest of it shows faintly around */
   const [cropId, setCropId] = useState<string | null>(null)
   /** which small window under the selection toolbar is open */
-  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot' | 'img' | 'stroke'>(null)
+  const [pop, setPop] = useState<null | 'font' | 'ink' | 'card' | 'pos' | 'rot' | 'img' | 'stroke' | 'arrow'>(null)
   /** what the font window sets: the text, the formulas or the code */
   const [fontFor, setFontFor] = useState<'text' | 'math' | 'code'>('text')
   /** full screen: 'api' when the browser shows the board alone, 'css' when it covers the window instead (the browser
@@ -525,6 +533,17 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const ids = new Set(turnable.map((t) => t.id))
     const r = ((Math.round(deg) % 360) + 540) % 360 - 180
     const next = { ...b, items: b.items.map((i) => { if (!ids.has(i.id)) return i; const { rot: _, ...rest } = i; return (r ? { ...rest, rot: r } : rest) as CanvasItem }) }
+    if (merge) commitMerged(next, merge); else commit(next)
+  }
+  /** the style of the selected arrows */
+  const patchArrows = (p: ArrowLook, merge?: string) => {
+    const ids = new Set(sel)
+    const next = { ...b, arrows: b.arrows.map((a) => {
+      if (!ids.has(a.id)) return a
+      const n: Arrow = { ...a, ...p }
+      for (const k of ARROW_LOOK_KEYS) if (n[k] === undefined) delete n[k]
+      return n
+    }) }
     if (merge) commitMerged(next, merge); else commit(next)
   }
   /** the style of the selected strokes; a slider's drag is one undo step */
@@ -927,7 +946,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         const same = 'item' in d.from && 'item' in to && d.from.item === to.item
         const short = !('item' in d.from) && !('item' in to) && Math.hypot(d.to.x - d.from.x, d.to.y - d.from.y) < 12
         if (!same && !short) {
-          const ar: Arrow = { id: uid(), from: d.from, to, color: 'ink' }
+          const ar: Arrow = { ...arrowLook, id: uid(), from: d.from, to, color: arrowLook.color ?? 'ink' }
           commit({ ...b, arrows: [...b.arrows, ar] })
           setSel([ar.id])
         }
@@ -966,7 +985,6 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (merge) commitMerged(next, merge); else commit(next)
   }
   const lay = layers(b, cam, grid, view)
-  const customArrowInks = [...new Set(b.arrows.map((a) => a.color).filter(isHex).map((c) => c.toLowerCase()))]
   const geos = new Map(b.arrows.map((a) => [a.id, arrowGeo(a, rect)]))
   const one = sel.length === 1 ? sel[0] : null
   const selItem = one ? b.items.find((i) => i.id === one) : undefined
@@ -1067,13 +1085,6 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         {lay.dust && <div className="board-dust" aria-hidden style={lay.dust} />}
         {lay.vignette && <div className="board-vignette" aria-hidden style={lay.vignette} />}
         <svg className="ink-layer" aria-hidden>
-          <defs>
-            {[...INKS, ...customArrowInks].map((c) => (
-              <marker key={c} id={headId(c)} viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-                <path d="M1.5 1.5 L10.5 6 L1.5 10.5 Q4 6 1.5 1.5 Z" style={{ fill: ink(c) }} />
-              </marker>
-            ))}
-          </defs>
           <g className="strokes">
             {b.strokes.map((s) => <StrokeView key={s.id} s={s} color={ink(s.color)} hidden={flow?.hide.has(s.id)} />)}
             {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
@@ -1088,12 +1099,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             return (
               <g key={a.id} data-arrow={a.id} className={'arrow' + (on ? ' on' : '')}>
                 <path d={g.d} className="arrow-hit" />
-                <path d={g.d} className="arrow-line" style={{ stroke: ink(a.color) }} markerEnd={`url(#${headId(a.color)})`} />
+                <ArrowView a={a} g={g} color={ink(a.color)} />
                 {on && one === a.id && tool === 'select' && <circle className="bend-handle" cx={g.mid.x} cy={g.mid.y} r={6 / cam.z} />}
               </g>
             )
           })}
-          {preview && <path d={preview.d} className="arrow-line preview" markerEnd="url(#ah-blue)" style={{ stroke: ink('blue') }} />}
+          {preview && <ArrowView a={{ id: '_preview', ...arrowLook }} g={preview} color={ink(arrowLook.color)} className="arrow-preview" />}
           {drag?.k === 'marquee' && (
             <rect className="marquee" x={Math.min(drag.a.x, drag.b.x)} y={Math.min(drag.a.y, drag.b.y)} width={Math.abs(drag.b.x - drag.a.x)} height={Math.abs(drag.b.y - drag.a.y)} />
           )}
@@ -1106,7 +1117,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             <input key={a.id} className="arrow-label-ed" autoFocus defaultValue={a.label ?? ''} style={{ left: g.mid.x, top: g.mid.y }}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
               onBlur={(e) => { const v = e.target.value.trim(); if (v !== (a.label ?? '')) patchArrow(a.id, { label: v || undefined }); setLabelEdit(null) }} />
-          ) : <div key={a.id} className="arrow-label" data-arrow={a.id} style={{ left: g.mid.x, top: g.mid.y }}>{a.label}</div>
+          ) : (() => {
+            const size = a.labelSize ?? 14, font: FontKey = a.labelFont ?? b.textFont ?? DEFAULT_FONT, at = labelSpot(a, g, size)
+            return <div key={a.id} className={'arrow-label' + (a.plain ? ' plain' : '')} data-arrow={a.id}
+              style={{ left: at.x, top: at.y, fontSize: size, fontFamily: FONT_STACK[font], fontStyle: font === 'serif' ? 'italic' : 'normal', ...(a.plain ? { color: ink(a.color) } : {}) }}
+              dangerouslySetInnerHTML={{ __html: arrowLabelHtml(a.label ?? '') }} />
+          })()
         })}
 
         {cropId && (() => {
@@ -1311,6 +1327,18 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
                 ))}
               </span>
             </>}
+            {selArrows.length > 0 && selArrows.length === sel.length && <>
+              <span className="st-sep" />
+              <span className="st-group">
+                <span className="st-anchor st-beside">
+                  <button className={'icon-btn sm' + (pop === 'arrow' ? ' on' : '')} title={tr('Arrow style')} aria-label={tr('Arrow style')} aria-expanded={pop === 'arrow'}
+                    onClick={() => setPop((p) => (p === 'arrow' ? null : 'arrow'))}><Paintbrush size={14} strokeWidth={1.7} /></button>
+                  {pop === 'arrow' && <span className="st-pop pop-img" role="dialog" aria-label={tr('Arrow style')}>
+                    <ArrowStyle look={selArrows[0]} onLook={patchArrows} fontName={fontName} groupName={groupName} />
+                  </span>}
+                </span>
+              </span>
+            </>}
             {selArrow && <>
               <span className="st-sep" />
               <span className="st-group">
@@ -1353,6 +1381,14 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             <button key={x.t} className={'tool' + (tool === x.t ? ' on' : '')} title={`${x.label}  ${x.key}`} aria-label={x.label} aria-pressed={tool === x.t}
               onClick={() => (x.t === 'image' ? pickImage() : setTool(x.t))}>{x.icon}</button>
           ))}
+          {tool === 'arrow' && (
+            <span className="pen-opts">
+              {INKS.map((c) => <button key={c} className={'ink-sw' + ((arrowLook.color ?? 'ink') === c ? ' on' : '')} style={{ background: ink(c) }} aria-label={tr('Ink {c}', { c })} onClick={() => setArrowLook({ color: c })} />)}
+              <ColorPick className="ink-sw" value={isHex(arrowLook.color) ? arrowLook.color : undefined} label={tr('Ink: your own colour')} onPick={(c) => setArrowLook({ color: c })} />
+              <button className={'tool' + (inkOpen ? ' on' : '')} aria-expanded={inkOpen} aria-label={tr('Arrow style')} title={tr('Arrow style: heads, width, by hand, line, label')}
+                onClick={() => { setLookOpen(false); setInkOpen((o) => !o) }}><Paintbrush size={16} strokeWidth={1.7} /></button>
+            </span>
+          )}
           {(tool === 'pen' || tool === 'shape') && (
             <span className="pen-opts">
               {tool === 'shape' && <>
@@ -1388,6 +1424,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
             : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
+        </div>
+      )}
+      {toolbar && inkOpen && tool === 'arrow' && (
+        <div className="board-look board-ink" role="dialog" aria-label={tr('Arrow style')} onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bl-h">{tr('Style for the arrows you draw next')}</div>
+          <ArrowStyle look={arrowLook} onLook={(p) => setArrowLook(p)} fontName={fontName} groupName={groupName} />
         </div>
       )}
       {toolbar && inkOpen && (tool === 'pen' || tool === 'shape') && (
