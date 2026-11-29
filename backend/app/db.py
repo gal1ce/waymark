@@ -402,8 +402,28 @@ def _m15_chat_meta(c: sqlite3.Connection) -> None:
         c.execute("ALTER TABLE chat ADD COLUMN meta TEXT NOT NULL DEFAULT ''")
 
 
+def _m16_projects(c: sqlite3.Connection) -> None:
+    """Projects (app/projects.py): a name and a goal, instructions for the coach, documents it reads, and a memory of
+    their own. A conversation may belong to one, and may be pinned to the sidebar."""
+    c.execute("CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+              "description TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '', "
+              "pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, "
+              "account_memory INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS project_files (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, "
+              "name TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, "
+              "created_at TEXT NOT NULL)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_project_files ON project_files(project_id)")
+    cols = {r[1] for r in c.execute("PRAGMA table_info(convos)")}
+    if "project_id" not in cols:
+        c.execute("ALTER TABLE convos ADD COLUMN project_id INTEGER")
+    if "pinned" not in cols:
+        c.execute("ALTER TABLE convos ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+    if "project_id" not in {r[1] for r in c.execute("PRAGMA table_info(coach_memory)")}:
+        c.execute("ALTER TABLE coach_memory ADD COLUMN project_id INTEGER")
+
+
 MIGRATIONS = [_m1_convos, _m2_test_cancel, _m3_test_pause, _m4_seed_refresh, _m5_indexes, _m6_khan, _m7_khan_texts, _m8_notes, _m9_notices, _m10_profile,
-              _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta]
+              _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects]
 
 
 def _migrate(c: sqlite3.Connection) -> None:

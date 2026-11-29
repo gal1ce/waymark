@@ -42,7 +42,8 @@ export type Overview = {
 export type Warning = { message: string; ts: string }
 /** key: 'ctu' (the built-in CTU plan), 'custom' (an approved plan of the user's own) or null (not set up yet) */
 export type PlanInfo = { key: 'ctu' | 'custom' | null; ready: boolean; label: string; modules: string[] }
-export type Meta = { has_api_key: boolean; coach_name?: string; coach_avatar?: string | null; model: string; repo: string; start_date: string; today: string; now: string; warnings?: Record<string, Warning>; fake_clock?: boolean
+export type Mascot = 'waymark' | 'nix'
+export type Meta = { has_api_key: boolean; coach_name?: string; coach_avatar?: string | null; coach_mascot?: Mascot; model: string; repo: string; start_date: string; today: string; now: string; warnings?: Record<string, Warning>; fake_clock?: boolean
   plan: PlanInfo; ai_primary: string | null }
 export type CloseItem = { key: string; ok: boolean; label: string; optional?: boolean }
 export type CloseJob = { pending: string[]; errors: Record<string, string>; attempts: number; last_try: string | null }
@@ -80,11 +81,18 @@ export type Test = {
 /** One thing the coach did while answering; `at` is where in the reply's text it happened. */
 export type ChatStep = { tool: string; label: string; at: number; state: 'run' | 'ok' | 'err' }
 export type ChatMsg = { id: number; ts: string; role: 'user' | 'assistant'; display: string; steps?: ChatStep[]; followups?: string[] }
-export type Convo = { id: number; date: string; title: string; created_at: string; updated_at: string; count: number }
+export type Convo = { id: number; date: string; title: string; created_at: string; updated_at: string; count: number; project_id: number | null; project: string | null; pinned: boolean }
+/** A project (backend app/projects.py): its chats see its instructions, documents and memory. */
+export type Project = { id: number; name: string; description: string; instructions: string; pinned: boolean; archived: boolean; account_memory: boolean; created_at: string; updated_at: string; chats?: number; files?: number; active_at?: string }
+export type ProjectFile = { id: number; name: string; kind: 'file' | 'pdf' | 'text'; size: number; chars: number; preview: string; created_at: string }
+export type ProjectFull = Project & { files: ProjectFile[]; memory: MemoryNote[]; convos: Convo[] }
 export type MemoryNote = { id: number; text: string; created_at: string; updated_at: string }
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ReplyLanguage = 'auto' | 'tr' | 'en'
-export type CoachSettings = { name: string; personality: string; verbosity: number; effort: Effort; model: string; language: ReplyLanguage; memory: MemoryNote[]; verbosity_labels: Record<string, string>; effort_labels: Record<Effort, string>; language_labels: Record<ReplyLanguage, string>; model_active: string; provider: string }
+export type CoachSettings = { name: string; personality: string; verbosity: number; effort: Effort; model: string; language: ReplyLanguage; memory: MemoryNote[]; verbosity_labels: Record<string, string>; effort_labels: Record<Effort, string>; language_labels: Record<ReplyLanguage, string>; model_active: string; provider: string
+  /** for the composer's model menu (Coach.tsx ModelMenu) */
+  provider_id: string; effort_levels: Effort[]; ready: { id: string; label: string }[]
+  models_known: { main: string; chat: string; default_main: string; default_chat: string } | null }
 export type StreamEv =
   | { type: 'start'; convo_id: number; user_id: number }
   | { type: 'status'; phase: 'thinking' | 'tool' | 'running'; tool?: string; label?: string }
@@ -95,7 +103,7 @@ export type StreamEv =
   | { type: 'done'; reply: string; id: number; convo_id: number; steps?: ChatStep[]; followups?: string[] }
   | { type: 'error'; message: string }
 /** exam: asked from a graded test that is open; the server answers closed book (rules and formulas, not answers) */
-export type ChatBody = { text: string; convo_id?: number | null; new?: boolean; exam?: boolean }
+export type ChatBody = { text: string; convo_id?: number | null; new?: boolean; exam?: boolean; project_id?: number | null }
 
 export type Dashboard = {
   streak: number; best_streak: number; week: number; week_minutes: number; week_target_min: number
@@ -387,6 +395,9 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     headers: body !== undefined ? { 'content-type': 'application/json', 'x-ctu': '1' } : { 'x-ctu': '1' },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
+  // an API path the server doesn't know falls through to the app page (HTML): a server older than this page, still
+  // running from before an update. Say so, instead of handing the page an empty object that breaks it.
+  if (r.ok && !(r.headers.get('content-type') ?? '').includes('json')) throw new ApiError('The server is older than this page. Restart Waymark.')
   const data = await r.json().catch(() => ({}))
   // a tablet that was removed in Settings → Tablet on the computer: back to the pairing screen
   if (r.status === 401 && (data as { pair?: boolean }).pair) { location.reload(); return new Promise<T>(() => {}) }
@@ -438,6 +449,24 @@ export const api = {
   convos: () => req<{ convos: Convo[]; default: number | null; today: string }>('GET', '/convos'),
   convo: (id: number) => req<Convo & { messages: ChatMsg[] }>('GET', `/convos/${id}`),
   renameConvo: (id: number, title: string) => req<Convo>('PATCH', `/convos/${id}`, { title }),
+  pinConvo: (id: number, pinned: boolean) => req<Convo>('PATCH', `/convos/${id}`, { pinned }),
+  moveConvo: (id: number, projectId: number | null) => req<Convo>('PATCH', `/convos/${id}`, { move: true, project_id: projectId ?? 0 }),
+  projects: (archived = false) => req<{ projects: Project[] }>('GET', `/projects${archived ? '?archived=true' : ''}`),
+  project: (id: number) => req<ProjectFull>('GET', `/projects/${id}`),
+  newProject: (name: string, description: string) => req<ProjectFull>('POST', '/projects', { name, description }),
+  editProject: (id: number, b: Partial<Pick<Project, 'name' | 'description' | 'instructions' | 'pinned' | 'archived' | 'account_memory'>>) => req<ProjectFull>('PATCH', `/projects/${id}`, b),
+  delProject: (id: number) => req('DELETE', `/projects/${id}`),
+  projectText: (id: number, name: string, text: string) => req<ProjectFull>('POST', `/projects/${id}/texts`, { name, text }),
+  projectFile: (id: number, fid: number) => req<{ id: number; name: string; kind: string; size: number; text: string }>('GET', `/projects/${id}/files/${fid}`),
+  delProjectFile: (id: number, fid: number) => req<ProjectFull>('DELETE', `/projects/${id}/files/${fid}`),
+  projectNote: (id: number, text: string) => req<ProjectFull>('POST', `/projects/${id}/memory`, { text }),
+  delProjectNote: (id: number, mid: number) => req<ProjectFull>('DELETE', `/projects/${id}/memory/${mid}`),
+  projectUpload: async (id: number, file: File) => {
+    const r = await fetch(`/api/projects/${id}/files`, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream', 'x-name': encodeURIComponent(file.name), 'x-ctu': '1' }, body: file })
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok) throw new ApiError((data as { error?: string; detail?: string }).error ?? (data as { detail?: string }).detail ?? `HTTP ${r.status}`)
+    return data as ProjectFull
+  },
   delConvo: (id: number) => req('DELETE', `/convos/${id}`),
   coach: () => req<CoachSettings>('GET', '/coach'),
   saveCoach: (s: { name: string; personality: string; verbosity: number; effort: Effort; model: string; language: ReplyLanguage }) => req<CoachSettings>('PUT', '/coach', s),
@@ -516,6 +545,7 @@ export const api = {
     return (data as { coach_avatar: string | null }).coach_avatar
   },
   coachAvatarDelete: () => req<{ coach_avatar: null }>('DELETE', '/coach/avatar'),
+  coachMascot: (mascot: Mascot) => req<{ coach_mascot: Mascot }>('PUT', '/coach/mascot', { mascot }),
   me: () => req<Me>('GET', '/me'),
   meName: (name: string) => req<Me>('PUT', '/me', { name }),
   meGithub: (github: 'on' | 'off') => req<Me>('PUT', '/me/github', { github }),

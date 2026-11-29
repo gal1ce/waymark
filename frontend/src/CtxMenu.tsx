@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
-/** Context menu kept inside the viewport; it scales in from the point that was clicked. */
-export default function CtxMenu({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+/** Context menu kept inside the viewport; it scales in from the point that was clicked, and back into it when it
+ *  closes (`leaving`, see motion.ts). */
+export default function CtxMenu({ x, y, leaving, children }: { x: number; y: number; leaving?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
   useLayoutEffect(() => {
@@ -22,7 +23,7 @@ export default function CtxMenu({ x, y, children }: { x: number; y: number; chil
     items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
   }
   return (
-    <div ref={ref} className="ctxmenu" role="menu" onKeyDown={onKey}
+    <div ref={ref} className={'ctxmenu' + (leaving ? ' leaving' : '')} role="menu" onKeyDown={onKey}
       style={{ left: pos.left, top: pos.top, transformOrigin: `${x - pos.left}px ${y - pos.top}px` }}>
       {children}
     </div>

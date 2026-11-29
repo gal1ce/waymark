@@ -24,7 +24,7 @@ from . import account, backup, coach, db, envfile, notes, planlog, profile, prov
 from .config import DATA_DIR, DB_PATH, now
 
 # settings kept by a start over (kv keys); everything else in kv belongs to the plan or to its days
-KEEP_KV = ("ai_settings", "coach_settings", "coach_avatar", "coach_protected", "update_check_on", "update_skipped",
+KEEP_KV = ("ai_settings", "coach_settings", "coach_avatar", "coach_mascot", "coach_protected", "update_check_on", "update_skipped",
            "last_language")
 
 
@@ -45,7 +45,7 @@ def _fresh(stage: Path, keep: bool) -> Path:
                 r = db.q1("SELECT value FROM kv WHERE key=?", (k,))
                 if r:
                     c.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (k, r["value"]))
-            for r in db.q("SELECT text, created_at, updated_at FROM coach_memory ORDER BY id"):
+            for r in db.q("SELECT text, created_at, updated_at FROM coach_memory WHERE project_id IS NULL ORDER BY id"):
                 c.execute("INSERT INTO coach_memory (text, created_at, updated_at) VALUES (?, ?, ?)",
                           (r["text"], r["created_at"], r["updated_at"]))
     finally:

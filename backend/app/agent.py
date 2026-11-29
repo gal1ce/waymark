@@ -219,8 +219,11 @@ async def run_tool(name: str, args: dict) -> str:
     if name == "get_activity":
         return activity(int(args.get("days") or 1))
     if name == "remember":
-        from . import coach
-        nid = coach.add_memory(args["text"])
+        from . import coach, projects
+        # in a project's chat the note goes to the project's memory
+        turn = _turn_tests.get()
+        proj = projects.of_convo(turn and turn.get("convo"))
+        nid = coach.add_memory(args["text"], proj["id"] if proj else None)
         bus.publish("coach", {"memory": nid})
         return f"saved note #{nid}"
     return f"Unknown tool: {name}"
@@ -646,7 +649,7 @@ def closed_book(asked: bool = False) -> bool:
     return asked or bool(active_exam())
 
 
-def prepare(convo_id: int | None, new: bool, closed: bool = False) -> int:
+def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: int | None = None) -> int:
     """Checks that can fail before a stream starts; returns the conversation id to use.
     Closed book, questions go to a conversation of their own: the day's conversation has talked about past tests
     and their right answers, which a retake may ask again."""
@@ -655,7 +658,7 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False) -> int:
         c = coach.convo(convo_id) if convo_id and not new else None
         return c["id"] if c and c["title"] == coach.CLOSED_BOOK_TITLE else coach.create_convo(coach.CLOSED_BOOK_TITLE)
     if new:
-        return coach.create_convo()
+        return coach.create_convo(project_id=project_id)
     if convo_id and coach.convo(convo_id):
         return convo_id
     # no id, or a stale one (deleted, or remembered by the browser from an older database): use today's
@@ -663,9 +666,9 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False) -> int:
     return coach.default_convo() or coach.create_convo()
 
 
-def _system() -> list[dict]:
+def _system(cid: int | None = None) -> list[dict]:
     from . import coach
-    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": coach.style_block()}]
+    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": coach.style_block(cid)}]
 
 
 async def chat_events(user_text: str, cid: int, closed: bool = False):
@@ -749,7 +752,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
             buf, resp = "", None
             # a subscription may look current things up (cli.stream); never during a graded test (closed book)
             with contextlib.nullcontext() if closed else llm.web_search():
-                async for kind, val in llm.stream(system=_system(), messages=messages, tools=None if closed else tools(), effort=coach.settings()["effort"],
+                async for kind, val in llm.stream(system=_system(cid), messages=messages, tools=None if closed else tools(), effort=coach.settings()["effort"],
                                                   max_tokens=max_tokens, role="chat"):
                     if kind == "restart":
                         # the provider broke off mid-reply; the next key or provider writes it again from the start

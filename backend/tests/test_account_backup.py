@@ -90,6 +90,14 @@ def test_name_photo_and_github_choice(client):
     assert client.put("/api/me", json={"name": "x"}).status_code == 403   # no X-CTU header
 
 
+def test_the_coach_mascot_can_be_chosen(client):
+    assert client.get("/api/meta").json()["coach_mascot"] == "waymark"          # the default
+    assert client.put("/api/coach/mascot", json={"mascot": "nix"}, headers=H).json()["coach_mascot"] == "nix"
+    assert client.get("/api/meta").json()["coach_mascot"] == "nix"
+    assert client.put("/api/coach/mascot", json={"mascot": "clippy"}, headers=H).status_code == 409
+    assert client.get("/api/meta").json()["coach_mascot"] == "nix"
+
+
 # ------------------------------------------------------------------ backup file
 def _export(client) -> bytes:
     r = client.post("/api/backup/export", headers=H)

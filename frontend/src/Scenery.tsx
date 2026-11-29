@@ -40,7 +40,7 @@ function makeNoise(seed = 7) {
 const TRAIL: [number, number][] = [[-0.02, 0.9], [0.14, 0.8], [0.3, 0.86], [0.46, 0.76], [0.62, 0.83], [0.78, 0.7], [0.9, 0.74], [1.03, 0.6]]
 const MARKS = [1, 3, 5, 6]
 
-function useReduced() {
+export function useReduced() {
   const [r, setR] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
   useEffect(() => {
     const m = window.matchMedia?.('(prefers-reduced-motion: reduce)'); if (!m) return
