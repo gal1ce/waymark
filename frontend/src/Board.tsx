@@ -1,10 +1,11 @@
 import { t as tr } from './i18n'
+import { isTouch } from './interact'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
-  ChartSpline, Copy, Expand, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
+  ChartSpline, Copy, Expand, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
 import { strokePath } from './ink'
 import { api, type Arrow, type Board, type BoardGrid, type CanvasItem, type ChalkBg, type End, type Stroke } from './api'
@@ -174,6 +175,21 @@ export function arrowGeo(ar: Arrow, rect: (id: string) => { x: number; y: number
   return { a, b, c, mid, d: `M${a.x.toFixed(1)} ${a.y.toFixed(1)}Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}` }
 }
 
+/** where the board's toolbar sits (a choice kept on this device): an edge's middle, a corner, or down a side */
+type Dock = 'bottom' | 'top' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+const DOCKS: Dock[] = ['top-left', 'top', 'top-right', 'left', 'right', 'bottom-left', 'bottom', 'bottom-right']
+const DOCK_KEY = 'ctu.board.dock'
+const DOCK_LABEL: Record<Dock, 'Top left' | 'Top centre' | 'Top right' | 'Left side' | 'Right side' | 'Bottom left' | 'Bottom centre' | 'Bottom right'> = {
+  'top-left': 'Top left', top: 'Top centre', 'top-right': 'Top right', left: 'Left side', right: 'Right side',
+  'bottom-left': 'Bottom left', bottom: 'Bottom centre', 'bottom-right': 'Bottom right',
+}
+/** the place nearest a point of the board (fractions of its width and height) */
+const dockAt = (fx: number, fy: number): Dock => {
+  const v = fy < 0.3 ? 'top' : fy > 0.7 ? 'bottom' : null, h = fx < 0.22 ? 'left' : fx > 0.78 ? 'right' : null
+  if (!v) return h ?? (fy < 0.5 ? 'top' : 'bottom')
+  return h ? `${v}-${h}` as Dock : v
+}
+
 type Drag =
   | { k: 'pan'; sx: number; sy: number; cam: Cam }
   | { k: 'move'; sx: number; sy: number; start: Board; ids: string[]; moved: boolean }
@@ -187,6 +203,9 @@ type Drag =
   | { k: 'crop'; start: Board; id: string; dir: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'cropPan'; start: Board; id: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'marquee'; a: Pt; b: Pt }
+  /** two fingers: the board zooms about their middle and follows it, and turns with them once they turn enough.
+   *  w: the board point under their middle when they landed; ang: the angle between them then; turn: the view's turn */
+  | { k: 'pinch'; cam: Cam; w: Pt; dist: number; ang: number; turn: number }
 
 /** An editable board: cards of text (Markdown + LaTeX), graphs and images, freehand ink, and arrows that stay
  *  attached to the cards they join. `page` fills its parent, `block` sits inside a document at a fixed height,
@@ -256,6 +275,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
   const [space, setSpace] = useState(false)
   const [lookOpen, setLookOpen] = useState(false)
+  const [dock, setDockRaw] = useState<Dock>(() => { try { const v = localStorage.getItem(DOCK_KEY) as Dock; return DOCKS.includes(v) ? v : 'bottom' } catch { return 'bottom' } })
+  const setDock = (d: Dock) => { setDockRaw(d); try { localStorage.setItem(DOCK_KEY, d) } catch { /* only a preference */ } }
+  const [dockOpen, setDockOpen] = useState(false)
+  /** the toolbar being dragged by its grip: the place it would land on */
+  const [dockTo, setDockTo] = useState<Dock | null>(null)
   /** the board's own right-click menu: where it opened (screen) and the board point under it */
   const [menu, setMenu] = useState<{ x: number; y: number; at: Pt } | null>(null)
   const [capEdit, setCapEdit] = useState<string | null>(null)
@@ -274,6 +298,31 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const lastSize = useRef<{ w: number; h: number } | null>(null)
   /** the board's size on screen: the background layers cover exactly this */
   const [view, setView] = useState({ w: 0, h: 0 })
+  /** the view turned about its middle, in degrees (like turning a sheet of paper on the desk): only how the board is
+   *  shown, nothing on it changes. Points from the screen are turned back before the usual camera maths. */
+  // a page board remembers its turn on this device (a tablet turned for writing stays turned when the page reopens)
+  const turnKey = mode === 'page' ? 'ctu.board.turn:' + location.hash : null
+  const [turn, setTurnRaw] = useState(() => { try { return turnKey ? Number(localStorage.getItem(turnKey)) || 0 : 0 } catch { return 0 } })
+  const turnRef = useRef(0); turnRef.current = turn
+  const viewRef = useRef(view); viewRef.current = view
+  const setTurn = (d: number) => {
+    let t = ((Math.round(d) % 360) + 540) % 360 - 180
+    if (t === -180) t = 180
+    setTurnRaw(t)
+    try { if (turnKey) { if (t) localStorage.setItem(turnKey, String(t)); else localStorage.removeItem(turnKey) } } catch { /* only a preference */ }
+  }
+  /** a point in the board's own px (screen px over the sheet's zoom), turned back about the middle of the view */
+  const unturn = (x: number, y: number, deg = turnRef.current) => {
+    if (!deg) return { x, y }
+    const a = (-deg * Math.PI) / 180, cx = viewRef.current.w / 2, cy = viewRef.current.h / 2, dx = x - cx, dy = y - cy
+    return { x: cx + dx * Math.cos(a) - dy * Math.sin(a), y: cy + dx * Math.sin(a) + dy * Math.cos(a) }
+  }
+  /** a screen point as the unturned board sees it, still in screen px: drags measure their moves with it */
+  const flat = (cx: number, cy: number): Pt => {
+    if (!turnRef.current || !box.current) return { x: cx, y: cy }
+    const r = box.current.getBoundingClientRect(), k = zoomOf(box.current), q = unturn((cx - r.left) / k, (cy - r.top) / k)
+    return { x: r.left + q.x * k, y: r.top + q.y * k }
+  }
   const keepMiddle = useRef(0)
   /** how the board behaves: a block shown full screen pans and selects like a page */
   const live = full ? 'page' : mode
@@ -355,8 +404,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
 
   const toWorld = (cx: number, cy: number): Pt => {
     // a board inside a page is scaled with the sheet: screen pixels → the board's own pixels first
-    const r = box.current!.getBoundingClientRect(), k = zoomOf(box.current)
-    return { x: ((cx - r.left) / k - cam.x) / cam.z, y: ((cy - r.top) / k - cam.y) / cam.z }
+    const r = box.current!.getBoundingClientRect(), k = zoomOf(box.current), q = unturn((cx - r.left) / k, (cy - r.top) / k)
+    return { x: (q.x - cam.x) / cam.z, y: (q.y - cam.y) / cam.z }
   }
   const rect = useCallback((id: string) => {
     const it = b.items.find((i) => i.id === id)
@@ -618,6 +667,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       commit(shiftParts(b, new Set(sel), dx, dy))
       return
     }
+    // R turns the view a little to the right, Shift R to the left (only the view: nothing on the board moves)
+    if (e.code === 'KeyR' && mode !== 'scratch') { e.preventDefault(); setTurn(turn + (e.shiftKey ? -15 : 15)); return }
     const keys: Record<string, Tool> = mode === 'scratch'
       ? { h: 'hand', p: 'pen', s: 'shape', e: 'eraser' }
       : { v: 'select', h: 'hand', t: 'text', g: 'graph', i: 'image', a: 'arrow', p: 'pen', s: 'shape', e: 'eraser' }
@@ -725,33 +776,86 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       if ((e.target as HTMLElement).closest('.gplot:focus-within, .md-ed, .gfns')) return
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
-        const r = el.getBoundingClientRect(), k = zoomOf(el), px = (e.clientX - r.left) / k, py = (e.clientY - r.top) / k
+        const r = el.getBoundingClientRect(), k = zoomOf(el), { x: px, y: py } = unturn((e.clientX - r.left) / k, (e.clientY - r.top) / k)
         setCam((c) => {
           const z = Math.min(3, Math.max(0.2, c.z * Math.exp(-e.deltaY * 0.0018)))
           return { z, x: px - ((px - c.x) / c.z) * z, y: py - ((py - c.y) / c.z) * z }
         })
       } else if (live !== 'block') {
         e.preventDefault()
-        setCam((c) => ({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY }))
+        // the wheel moves the board the way it looks, also when the view is turned
+        const a = (-turnRef.current * Math.PI) / 180, dx = e.deltaX * Math.cos(a) - e.deltaY * Math.sin(a), dy = e.deltaX * Math.sin(a) + e.deltaY * Math.cos(a)
+        setCam((c) => ({ ...c, x: c.x - dx, y: c.y - dy }))
       }
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [live])
 
+  /** a double click (or a finger's double tap): edit the text or graph under it, name an arrow, or on empty board a new
+   *  text card */
+  const dbl = (t: HTMLElement, cx: number, cy: number) => {
+    if (mode === 'scratch' || tool !== 'select') return
+    const aid = t.closest('[data-arrow]')?.getAttribute('data-arrow')
+    if (aid) { setLabelEdit(aid); return }
+    const id = t.closest('[data-item]')?.getAttribute('data-item')
+    if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph') setGraphEdit(id); return }
+    const p = toWorld(cx, cy)
+    const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
+    commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true)
+  }
+  /** the last finger tap (a touch that didn't move), to see a second one as a double tap */
+  const lastTap = useRef({ at: 0, x: 0, y: 0, dbl: 0 })
+  const tapStart = useRef<{ x: number; y: number; at: number } | null>(null)
+  const tapped = (e: React.PointerEvent) => {
+    const s0 = tapStart.current
+    tapStart.current = null
+    if ((e.target as HTMLElement).closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .board-look, input, textarea')) return
+    if (!s0 || Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 10 || performance.now() - s0.at > 350) return
+    const l = lastTap.current, now = performance.now()
+    if (now - l.at < 350 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 30) {
+      lastTap.current = { at: 0, x: 0, y: 0, dbl: now }
+      dbl(e.target as HTMLElement, e.clientX, e.clientY)
+    } else lastTap.current = { ...l, at: now, x: e.clientX, y: e.clientY }
+  }
+  /** the fingers on the board now (touch only), for pinching */
+  const fingers = useRef(new Map<number, Pt>())
+  const pinchOf = () => {
+    const [a, b2] = [...fingers.current.values()]
+    const r = box.current!.getBoundingClientRect(), k = zoomOf(box.current)
+    return { mid: { x: ((a.x + b2.x) / 2 - r.left) / k, y: ((a.y + b2.y) / 2 - r.top) / k }, dist: Math.max(1, Math.hypot(a.x - b2.x, a.y - b2.y)),
+      ang: (Math.atan2(b2.y - a.y, b2.x - a.x) * 180) / Math.PI }
+  }
+  /** a pinch turns the view only once the fingers have turned this far (so zooming never tilts it by accident) */
+  const pinchTurn = useRef({ on: false })
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
+    if (e.pointerType === 'touch') {
+      if (e.isPrimary) fingers.current.clear()   // a new touch: nothing is left over from the last one
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      tapStart.current = fingers.current.size === 1 ? { x: e.clientX, y: e.clientY, at: performance.now() } : null
+      if (fingers.current.size >= 2) {
+        // a second finger: whatever the first one started is undone, and the two zoom and move the board
+        if (fingers.current.size > 2) return
+        if (drag && 'start' in drag) setB(drag.start)
+        ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+        const pi = pinchOf(), q = unturn(pi.mid.x, pi.mid.y)
+        pinchTurn.current = { on: false }
+        setDrag({ k: 'pinch', cam, w: { x: (q.x - cam.x) / cam.z, y: (q.y - cam.y) / cam.z }, dist: pi.dist, ang: pi.ang, turn: turnRef.current })
+        return
+      }
+    }
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
-    setLookOpen(false); setInkOpen(false); setExportOpen(false)
+    setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen(false)
     setPop(null)
     box.current?.focus({ preventScroll: true })
-    const p = toWorld(e.clientX, e.clientY)
+    const p = toWorld(e.clientX, e.clientY), fp = flat(e.clientX, e.clientY)
     const pan = e.button === 1 || space || tool === 'hand'
     if (labelEdit) setLabelEdit(null)
     if (editing && !target.closest(`[data-item="${editing}"]`)) endEdit()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-    if (pan) { setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam }); return }
+    if (pan) { setDrag({ k: 'pan', sx: fp.x, sy: fp.y, cam }); return }
     if (tool === 'shape' || (tool === 'pen' && e.shiftKey)) { setDrag({ k: 'shape', kind: tool === 'shape' ? shapeKind : 'line', a: p, b: p }); return }
     if (tool === 'pen') { setDrag({ k: 'pen', pts: [Math.round(p.x * 2) / 2, Math.round(p.y * 2) / 2] }); return }
     if (tool === 'eraser') { erased.current = false; setDrag({ k: 'erase', start: b, hit: false }); erase(p); return }
@@ -771,8 +875,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (cropId) {
       const it = b.items.find((i) => i.id === cropId)
       const h = target.closest<HTMLElement>('.rs-crop')
-      if (it && it.type === 'image' && h) { setDrag({ k: 'crop', start: b, id: it.id, dir: h.dataset.dir!, full: fullRect(it), r0: { x: it.x, y: it.y, w: it.w, h: it.h }, sx: e.clientX, sy: e.clientY }); return }
-      if (it && it.type === 'image' && target.closest(`[data-item="${cropId}"]`)) { setDrag({ k: 'cropPan', start: b, id: it.id, full: fullRect(it), r0: { x: it.x, y: it.y, w: it.w, h: it.h }, sx: e.clientX, sy: e.clientY }); return }
+      if (it && it.type === 'image' && h) { setDrag({ k: 'crop', start: b, id: it.id, dir: h.dataset.dir!, full: fullRect(it), r0: { x: it.x, y: it.y, w: it.w, h: it.h }, sx: fp.x, sy: fp.y }); return }
+      if (it && it.type === 'image' && target.closest(`[data-item="${cropId}"]`)) { setDrag({ k: 'cropPan', start: b, id: it.id, full: fullRect(it), r0: { x: it.x, y: it.y, w: it.w, h: it.h }, sx: fp.x, sy: fp.y }); return }
       setCropId(null)   // a click anywhere else ends cropping
     }
     const turn = target.closest<HTMLElement>('.rs-rot')
@@ -786,7 +890,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (handle) {
       const id = target.closest('[data-item]')!.getAttribute('data-item')!
       const r = rect(id)!
-      setDrag({ k: 'resize', sx: e.clientX, sy: e.clientY, start: b, id, w: r.w, h: r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
+      setDrag({ k: 'resize', sx: fp.x, sy: fp.y, start: b, id, w: r.w, h: r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
       return
     }
     if (target.closest('.bend-handle')) { setDrag({ k: 'bend', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')! }); return }
@@ -798,7 +902,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       const ids = sel.includes(id) ? sel : e.shiftKey ? [...sel, id] : [id]
       setSel(ids)
       // every card, graphs included, moves by dragging it anywhere; a graph's formulas open in their own window
-      setDrag({ k: 'move', sx: e.clientX, sy: e.clientY, start: b, ids, moved: false })
+      setDrag({ k: 'move', sx: fp.x, sy: fp.y, start: b, ids, moved: false })
       return
     }
     // ink is picked up like a card: click to select it, drag to move it
@@ -806,11 +910,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (sid) {
       const ids = sel.includes(sid) ? sel : e.shiftKey ? [...sel, sid] : [sid]
       setSel(ids)
-      setDrag({ k: 'move', sx: e.clientX, sy: e.clientY, start: b, ids, moved: false })
+      setDrag({ k: 'move', sx: fp.x, sy: fp.y, start: b, ids, moved: false })
       return
     }
     setSel([])
-    if (live === 'block') setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam })
+    if (live === 'block' || e.pointerType === 'touch') setDrag({ k: 'pan', sx: fp.x, sy: fp.y, cam })
     else setDrag({ k: 'marquee', a: p, b: p })
   }
 
@@ -834,10 +938,32 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
 
   const move = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch' && fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (!drag) return
-    const p = toWorld(e.clientX, e.clientY)
+    if (drag.k === 'pinch') {
+      if (fingers.current.size < 2) return
+      const { mid, dist, ang } = pinchOf(), c = drag.cam, pt = pinchTurn.current
+      const z = Math.min(3, Math.max(0.2, c.z * (dist / drag.dist)))
+      const diff = (x: number) => ((x % 360) + 540) % 360 - 180
+      if (!pt.on && Math.abs(diff(ang - drag.ang)) > 14) pt.on = true
+      let t = drag.turn
+      if (pt.on) {
+        // once turning, the view follows the fingers exactly
+        t = Math.round(drag.turn + diff(ang - drag.ang))
+        // square angles hold on a little: upright, sideways, upside down
+        const sq = Math.round(t / 90) * 90
+        if (Math.abs(t - sq) < 5) t = sq
+        setTurn(t)
+      }
+      // the board point that was under the fingers' middle stays under it
+      const q = unturn(mid.x, mid.y, t)
+      setCam({ z, x: q.x - drag.w.x * z, y: q.y - drag.w.y * z })
+      return
+    }
+    if (e.pointerType === 'touch' && fingers.current.size > 1) return
+    const p = toWorld(e.clientX, e.clientY), fm = flat(e.clientX, e.clientY)
     switch (drag.k) {
-      case 'pan': { const k = zoomOf(box.current); setCam({ ...drag.cam, x: drag.cam.x + (e.clientX - drag.sx) / k, y: drag.cam.y + (e.clientY - drag.sy) / k }); break }
+      case 'pan': { const k = zoomOf(box.current); setCam({ ...drag.cam, x: drag.cam.x + (fm.x - drag.sx) / k, y: drag.cam.y + (fm.y - drag.sy) / k }); break }
       case 'pen': {
         const x = Math.round(p.x * 2) / 2, y = Math.round(p.y * 2) / 2
         setDrag((d) => {
@@ -864,7 +990,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       case 'arrow': setDrag({ ...drag, to: p }); break
       case 'marquee': setDrag({ ...drag, b: p }); break
       case 'move': {
-        const k = zoomOf(box.current), dx = (e.clientX - drag.sx) / k / cam.z, dy = (e.clientY - drag.sy) / k / cam.z
+        const k = zoomOf(box.current), dx = (fm.x - drag.sx) / k / cam.z, dy = (fm.y - drag.sy) / k / cam.z
         if (!drag.moved && Math.hypot(dx, dy) * cam.z < 3) return
         setB(shiftParts(drag.start, new Set(drag.ids), dx, dy))
         if (!drag.moved) setDrag({ ...drag, moved: true })
@@ -875,7 +1001,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         const k = zoomOf(box.current)
         const ew = drag.dir !== 's', sh = drag.dir !== 'e'
         // a turned card grows along its own sides
-        const a = ((it.rot ?? 0) * Math.PI) / 180, mx = (e.clientX - drag.sx) / k / cam.z, my = (e.clientY - drag.sy) / k / cam.z
+        const a = ((it.rot ?? 0) * Math.PI) / 180, mx = (fm.x - drag.sx) / k / cam.z, my = (fm.y - drag.sy) / k / cam.z
         const ddx = mx * Math.cos(a) + my * Math.sin(a), ddy = -mx * Math.sin(a) + my * Math.cos(a)
         const w = ew ? Math.max(it.type === 'text' ? 60 : 120, drag.w + ddx) : drag.w
         let h = sh ? Math.max(it.type === 'text' ? 32 : 48, drag.h + ddy) : drag.h
@@ -887,7 +1013,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         break
       }
       case 'crop': case 'cropPan': {
-        const k = zoomOf(box.current), dx = (e.clientX - drag.sx) / k / cam.z, dy = (e.clientY - drag.sy) / k / cam.z
+        const k = zoomOf(box.current), dx = (fm.x - drag.sx) / k / cam.z, dy = (fm.y - drag.sy) / k / cam.z
         const F = drag.full, r = drag.r0
         let L = r.x, T = r.y, R = r.x + r.w, B = r.y + r.h, full = F
         if (drag.k === 'crop') {
@@ -953,6 +1079,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     lastChar.current = { raw, out: neat.map((x) => x.id), at: Date.now() }
   }
   const up = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      fingers.current.delete(e.pointerId)
+      if (e.type === 'pointerup' && !fingers.current.size) tapped(e)
+      // lifting one of two pinching fingers ends the pinch; the other one does nothing until it is lifted too
+      if (drag?.k === 'pinch') { if (!fingers.current.size) setDrag(null); return }
+      if (fingers.current.size) return
+    }
     if (!drag) return
     const d = drag
     setDrag(null)
@@ -1019,7 +1152,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     for (const k of LOOK_KEYS) if (next[k] === undefined) delete next[k]
     if (merge) commitMerged(next, merge); else commit(next)
   }
-  const lay = layers(b, cam, grid, view)
+  // a turned view shows the corners of a bigger square: the paper and its lines cover that square
+  const reach = turn ? Math.hypot(view.w, view.h) : 0
+  const lay = turn ? layers(b, { ...cam, x: cam.x + (reach - view.w) / 2, y: cam.y + (reach - view.h) / 2 }, grid, { w: reach, h: reach }) : layers(b, cam, grid, view)
   const geos = new Map(b.arrows.map((a) => [a.id, arrowGeo(a, rect)]))
   const one = sel.length === 1 ? sel[0] : null
   const selItem = one ? b.items.find((i) => i.id === one) : undefined
@@ -1064,11 +1199,35 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       { t: 'shape', icon: <Shapes size={17} strokeWidth={1.7} />, label: tr('Shapes: line, box, ellipse (Shift: level, square, round)'), key: 'S' },
       { t: 'eraser', icon: <Eraser size={17} strokeWidth={1.7} />, label: tr('Eraser (ink and arrows)'), key: 'E' }]
 
+  // the toolbar goes where it was put on a page board and in full screen; a board inside a document keeps its corner
+  const docked = mode === 'page' || !!full
+  const upright = docked && (dock === 'left' || dock === 'right')
+  /** the grip: a drag carries the toolbar to an edge or corner, a click opens the places to pick from */
+  const gripDown = (e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation()
+    const el = box.current
+    if (!el) return
+    const x0 = e.clientX, y0 = e.clientY
+    let moved = false, to: Dock | null = null
+    const mv = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return
+      moved = true
+      const r = el.getBoundingClientRect()
+      to = dockAt((ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height)
+      setDockTo(to)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
+      setDockTo(null)
+      if (moved && to) { setDock(to); setDockOpen(false) } else if (!moved) { setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen((o) => !o) }
+    }
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+  }
   const cursor = drag?.k === 'pan' ? 'grabbing' : space || tool === 'hand' ? 'grab' : tool === 'pen' || tool === 'shape' ? 'crosshair' : tool === 'eraser' ? 'cell'
     : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' ? 'crosshair' : 'default'
 
   return (
-    <div className={`board b-${mode}` + (full ? ' b-full' + (full === 'css' ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
+    <div className={`board b-${mode}` + (docked ? ` dock-${dock}` : '') + (tool === 'pen' || tool === 'shape' || tool === 'eraser' || tool === 'arrow' ? ' drawing' : '') + (full ? ' b-full' + (full === 'css' ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
       style={{ height: mode === 'block' && !full ? height ?? 420 : undefined, ...(full && fullZoom !== 1 ? { zoom: fullZoom } : {}), cursor, ...(isHex(b.bg) ? { '--board-bg': b.bg } : {}), ...rulingVars(b, tone) } as CSSProperties}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onKeyDown={onKey} onKeyUp={(e) => { if (e.key === ' ') setSpace(false) }} onPaste={onPaste}
@@ -1088,15 +1247,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         setMenu({ x: e.clientX, y: e.clientY, at: p })
       }}
       onDoubleClick={(e) => {
-        if (mode === 'scratch' || tool !== 'select') return
-        const t = e.target as HTMLElement
-        const aid = t.closest('[data-arrow]')?.getAttribute('data-arrow')
-        if (aid) { setLabelEdit(aid); return }
-        const id = t.closest('[data-item]')?.getAttribute('data-item')
-        if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph') setGraphEdit(id); return }
-        const p = toWorld(e.clientX, e.clientY)
-        const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
-        commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true)
+        // a finger's double tap was handled already (see tapped): the browser may send its own dblclick too
+        if (performance.now() - lastTap.current.dbl < 600) return
+        dbl(e.target as HTMLElement, e.clientX, e.clientY)
       }}
       onDragOver={(e) => { if (mode !== 'scratch') e.preventDefault() }}
       onDrop={(e) => {
@@ -1104,6 +1257,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         if (!f || mode === 'scratch') return
         e.preventDefault(); addImage(f, toWorld(e.clientX, e.clientY))
       }}>
+      
       <svg className="board-defs" aria-hidden width="0" height="0">
         {/* chalk grain for text: the letters lose specks of their ink and their edges go a little rough */}
         <filter id="chalk-grain" x="-4%" y="-4%" width="108%" height="108%">
@@ -1113,6 +1267,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           <feDisplacementMap in="grain" in2="n" scale="1.1" xChannelSelector="R" yChannelSelector="G" />
         </filter>
       </svg>
+      <div className="world-turn" style={turn ? { transform: `rotate(${turn}deg)`, transformOrigin: `${view.w / 2}px ${view.h / 2}px` } : undefined}>
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` }}>
         {/* the board itself, inside the zoomed world so pictures can blend with it (see layers) */}
         <div className="board-paper" aria-hidden style={lay.paper} />
@@ -1188,7 +1343,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
 
         {sel.length > 0 && selBox && !editing && tool === 'select' && !drag && !menu && !capEdit && mode !== 'scratch' && (
           <div className={'sel-tools' + (bar.popsUp ? ' pops-up' : '') + (bar.sideRight ? ' side-right' : ' side-left')} role="toolbar" aria-label={tr('Selection')}
-            style={{ '--side': `${(selBox.w * cam.z) / 2 + 16}px`, left: selBox.x + selBox.w / 2, top: bar.y, transform: `translate(-50%, ${bar.below ? '0' : '-100%'}) scale(${1 / cam.z})`, transformOrigin: bar.below ? '50% 0' : '50% 100%' } as CSSProperties}>
+            style={{ '--side': `${(selBox.w * cam.z) / 2 + 16}px`, left: selBox.x + selBox.w / 2, top: bar.y, transform: `translate(-50%, ${bar.below ? '0' : '-100%'})${turn ? ` rotate(${-turn}deg)` : ''} scale(${1 / cam.z})`, transformOrigin: bar.below ? '50% 0' : '50% 100%' } as CSSProperties}>
             {textsOnly && (() => {
               const first = selTexts[0], f = fontOf(first), size = sizeOf(first)
               const same = <K extends keyof TextItem>(k: K) => selTexts.every((t) => t[k] === first[k])
@@ -1403,6 +1558,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           </div>
         )}
       </div>
+      </div>
 
       {b.items.length === 0 && b.strokes.length === 0 && mode !== 'scratch' && (
         <div className="board-empty">
@@ -1411,7 +1567,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       )}
 
       {toolbar && (
-        <div className="board-tools" role="toolbar" aria-label={tr('Board tools')} onPointerDown={(e) => e.stopPropagation()}>
+        <div className={'board-tools' + (dockTo ? ' moving' : '')} role="toolbar" aria-orientation={upright ? 'vertical' : 'horizontal'} aria-label={tr('Board tools')} onPointerDown={(e) => e.stopPropagation()}>
+          {docked && (
+            <button className={'tool grip' + (dockOpen ? ' on' : '')} onPointerDown={gripDown} aria-expanded={dockOpen} aria-label={tr('Move the toolbar')}
+              title={tr('Move the toolbar: drag it to an edge or a corner, or click to pick a place')}>
+              {upright ? <GripHorizontal size={16} strokeWidth={1.7} /> : <GripVertical size={16} strokeWidth={1.7} />}</button>
+          )}
           {tools.map((x) => (
             <button key={x.t} className={'tool' + (tool === x.t ? ' on' : '')} title={`${x.label}  ${x.key}`} aria-label={x.label} aria-pressed={tool === x.t}
               onClick={() => (x.t === 'image' ? pickImage() : setTool(x.t))}>{x.icon}</button>
@@ -1455,7 +1616,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           )}
           {mode !== 'scratch' && (
             <button className={'tool' + (lookOpen ? ' on' : '')} aria-expanded={lookOpen} aria-label={tr('Board look')} title={tr('Board look: paper or blackboard, its colour and lines')}
-              onClick={() => { setInkOpen(false); setExportOpen(false); setLookOpen((o) => !o) }}>
+              onClick={() => { setInkOpen(false); setExportOpen(false); setDockOpen(false); setLookOpen((o) => !o) }}>
               <Presentation size={17} strokeWidth={1.7} /></button>
           )}
           <button className="tool" onClick={undo} disabled={!past.current.length} title={tr('Undo  Ctrl Z')} aria-label={tr('Undo')}><Undo2 size={17} strokeWidth={1.7} /></button>
@@ -1464,6 +1625,22 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
             : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
+          {turn !== 0 && (
+            <button className="tool zoom mono turn-chip" onClick={() => setTurn(0)} title={tr('The view is turned {d}°: click to straighten it', { d: turn })} aria-label={tr('Straighten the view')}>
+              <RotateCw size={12} strokeWidth={1.8} style={{ transform: `rotate(${turn}deg)` }} />{turn}°</button>
+          )}
+        </div>
+      )}
+      {toolbar && dockTo && <div className={'dock-ghost g-' + dockTo} aria-hidden />}
+      {toolbar && docked && dockOpen && (
+        <div className="board-look dock-pick" role="dialog" aria-label={tr('Toolbar place')} onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bl-h">{tr('Toolbar place')}</div>
+          <div className="dp-grid">
+            {(['top-left', 'top', 'top-right', 'left', null, 'right', 'bottom-left', 'bottom', 'bottom-right'] as (Dock | null)[]).map((d, i) => d ? (
+              <button key={d} className={'dp-cell' + (dock === d ? ' on' : '')} aria-pressed={dock === d} aria-label={tr(DOCK_LABEL[d])} title={tr(DOCK_LABEL[d])}
+                onClick={() => { setDock(d); setDockOpen(false) }}><i className={'dp-bar b-' + d} /></button>
+            ) : <span key={i} className="dp-mid">{tr('or drag the grip')}</span>)}
+          </div>
         </div>
       )}
       {toolbar && exportOpen && mode !== 'scratch' && (
@@ -1618,6 +1795,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               (b.items.length > 0 || b.strokes.length > 0) && item(<Expand {...I} />, tr('Fit everything in view'), fitAll, 'Shift 1'),
               (b.items.length > 0 || b.strokes.length > 0) && item(<ImageDown {...I} />, tr('Export as a picture…'), () => { setExp((x) => ({ ...x, area: 'all' })); setExportOpen(true) }, 'Ctrl Shift E'),
               item(full ? <Minimize2 {...I} /> : <Maximize2 {...I} />, full ? tr('Leave full screen') : tr('Full screen'), toggleFull, 'F'),
+              sep('s2'),
+              item(<RotateCcw {...I} />, tr('Turn the view left'), () => setTurn(turn - 15), 'Shift R'),
+              item(<RotateCw {...I} />, tr('Turn the view right'), () => setTurn(turn + 15), 'R'),
+              turn !== 0 && item(<Compass {...I} />, tr('Straighten the view'), () => setTurn(0)),
             ]
             const text = selItem?.type === 'text' ? selItem : null
             return [
@@ -1736,7 +1917,7 @@ function BoardMenu({ x, y, onClose, children }: { x: number; y: number; onClose:
       <div className="menu-scrim" onPointerDown={onClose} />
       <CtxMenu x={x} y={y}>
         {children(onClose).filter(Boolean)}
-        <div className="ctx-foot">{tr('Shift + right click for the browser menu')}</div>
+        {!isTouch() && <div className="ctx-foot">{tr('Shift + right click for the browser menu')}</div>}
       </CtxMenu>
     </div>
   )

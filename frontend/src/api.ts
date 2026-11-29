@@ -363,6 +363,13 @@ export type NotePageFull = NotePage & { body: PageBody }
 
 export class ApiError extends Error {}
 
+/** Network access for a tablet (backend app/lan.py), as Settings → Tablet on the computer sees it. */
+export type LanDevice = { id: string; name: string; paired: string; seen: string }
+export type LanStatus = { on: boolean; port: number; running: boolean; error: string | null; addresses: string[]
+  pairing: { code: string; secret: string; left: number } | null; devices: LanDevice[]
+  /** false: this page is open on a tablet, where these settings can't be changed */
+  local?: boolean }
+
 /** The packaged program's update state (backend/app/updates.py). */
 export type UpdateJob = { phase: 'idle' | 'downloading' | 'installing' | 'restarting' | 'failed'; done?: number; total?: number; error?: string | null; version?: string }
 export type UpdateInfo = {
@@ -381,11 +388,20 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   const data = await r.json().catch(() => ({}))
+  // a tablet that was removed in Settings → Tablet on the computer: back to the pairing screen
+  if (r.status === 401 && (data as { pair?: boolean }).pair) { location.reload(); return new Promise<T>(() => {}) }
   if (!r.ok) throw new ApiError((data as { error?: string; detail?: string }).error ?? (data as { detail?: string }).detail ?? `HTTP ${r.status}`)
   return data as T
 }
 
 export const api = {
+  lan: () => req<LanStatus>('GET', '/lan'),
+  lanSet: (on: boolean) => req<LanStatus>('PUT', '/lan', { on }),
+  lanCode: () => req<LanStatus>('POST', '/lan/code'),
+  lanRename: (id: string, name: string) => req<LanStatus>('PUT', `/lan/devices/${id}`, { name }),
+  lanForget: (id: string) => req<LanStatus>('DELETE', `/lan/devices/${id}`),
+  lanMe: () => req<{ lan: boolean; paired: boolean; name: string | null }>('GET', '/lan/pair'),
+  lanPair: (code: string) => req<{ paired: boolean }>('POST', '/lan/pair', { code }),
   dashboard: () => req<Dashboard>('GET', '/dashboard'),
   activity: () => req<Activity>('GET', '/activity'),
   calendar: (month: string) => req<Calendar>('GET', `/calendar/${month}`),

@@ -28,11 +28,19 @@ export function PageInk({ strokes, onChange, onBegin, tool, color, size }: {
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const [live, setLive] = useState<number[] | null>(null)
+  /** fingers on the sheet (touch): one writes, two scroll the page (the pen keeps the page from scrolling by itself) */
+  const fingers = useRef(new Map<number, { x: number; y: number }>())
+  const stopStroke = useRef<(() => void) | null>(null)
   const down = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!tool || e.button !== 0) return
     e.preventDefault(); e.stopPropagation()
     const el = svg.current!
     el.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'touch') {
+      if (e.isPrimary) fingers.current.clear()
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (fingers.current.size > 1) { stopStroke.current?.(); scrollWith(el, e.pointerId); return }
+    }
     onBegin()
     const z = zoomOf(el), r = el.getBoundingClientRect()
     const at = (ev: PointerEvent | React.PointerEvent) => [Math.round(((ev.clientX - r.left) / z) * 10) / 10, Math.round(((ev.clientY - r.top) / z) * 10) / 10]
@@ -50,10 +58,34 @@ export function PageInk({ strokes, onChange, onBegin, tool, color, size }: {
         pts = [...pts, x, y]; setLive(pts)
       } else rub(x, y)
     }
+    const off = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); stopStroke.current = null }
     const up = (ev: PointerEvent) => {
-      el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
+      off()
+      fingers.current.delete(ev.pointerId)
       setLive(null)
       if (tool === 'pen' && ev.type === 'pointerup') onChange([...strokes, { id: uid(), pts, color, size }])
+    }
+    // a second finger: this stroke is dropped (what was rubbed out stays rubbed out, one undo brings it back)
+    stopStroke.current = () => { off(); setLive(null) }
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+  }
+  /** two fingers move the page that scrolls under the sheet */
+  const scrollWith = (el: SVGSVGElement, id: number) => {
+    let box: HTMLElement | null = el.parentElement
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement
+    const mid = () => { const v = [...fingers.current.values()]; return { x: v.reduce((a, p) => a + p.x, 0) / v.length, y: v.reduce((a, p) => a + p.y, 0) / v.length } }
+    let last = mid()
+    const mv = (ev: PointerEvent) => {
+      if (!fingers.current.has(ev.pointerId)) return
+      fingers.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY })
+      const m = mid()
+      ;(box ?? document.scrollingElement)?.scrollBy(last.x - m.x, last.y - m.y)
+      last = m
+    }
+    const up = (ev: PointerEvent) => {
+      fingers.current.delete(ev.pointerId)
+      if (ev.pointerId === id || !fingers.current.size) { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up) }
+      else last = mid()
     }
     el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }

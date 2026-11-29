@@ -44,6 +44,13 @@ def export(out: Path) -> Path:
         db.conn().execute("VACUUM INTO ?", (str(tmp_db),))
         version = db.schema_version()
     try:
+        # paired tablets belong to this computer, not to the data: a restore elsewhere starts with none
+        c = sqlite3.connect(tmp_db)
+        try:
+            c.execute("DELETE FROM kv WHERE key IN ('lan', 'lan_devices')")
+            c.commit()
+        finally:
+            c.close()
         manifest = {"format": FORMAT, "version": VERSION, "schema": version,
                     "created": now().isoformat(timespec="seconds"), "preset": account.get()["preset"]}
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

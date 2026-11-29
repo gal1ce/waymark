@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArchiveRestore, ArrowLeft, ChevronDown, Search, ChevronRight, Download, FileText, HardDrive, KeyRound, Keyboard, ListChecks, MessageSquareText,
-  Monitor, Moon, Palette, PencilLine, RefreshCw, RotateCcw, Stethoscope, Sun, Trash2, X,
+  Monitor, Moon, Palette, PencilLine, RefreshCw, RotateCcw, Stethoscope, Sun, TabletSmartphone, Trash2, X,
 } from 'lucide-react'
 import type { Ctx } from './App'
 import { ACCENTS, DEFAULT_ACCENT, useAccent, type Side, type ThemePref } from './prefs'
@@ -15,6 +15,7 @@ import { ExamDates } from './Setup'
 import { AiProviders } from './AiProviders'
 import { Checkbox, ColorField, Switch } from './controls'
 import { UpdateSection } from './Update'
+import { TabletSection } from './Tablet'
 import { longDate } from './dates'
 import { Grid, Group, PathField, Row } from './settingsui'
 
@@ -37,7 +38,7 @@ const KEYS: [Key, [string, Key][]][] = [
   ['Notebook canvas', [['V  H', 'Select, hand'], ['T  G  I', 'Text, graph, image'], ['A  P  E', 'Arrow, pen, eraser'], ['Ctrl Z', 'Undo (Ctrl Shift Z redoes)'], ['Delete', 'Remove the selection'], ['Ctrl + wheel', 'Zoom; Space + drag pans']]],
 ]
 
-type SectionId = 'plan' | 'ai' | 'coach' | 'appearance' | 'keys' | 'data' | 'updates' | 'health'
+type SectionId = 'plan' | 'ai' | 'coach' | 'appearance' | 'keys' | 'tablet' | 'data' | 'updates' | 'health'
 type Section = { id: SectionId; label: Key; about: Key; icon: ReactNode; words: Key[] }
 // the menu's groups, as the sections are thought of: the plan, how the app works for you, your data and the app itself
 const GROUPS: { label: Key; items: Section[] }[] = [
@@ -53,6 +54,8 @@ const GROUPS: { label: Key; items: Section[] }[] = [
     { id: 'appearance', label: 'Appearance', about: 'Theme, language, colour and where the panels sit.', icon: <Palette size={16} strokeWidth={1.6} />,
       words: ['Theme', 'Language', 'Accent', 'Layout'] },
     { id: 'keys', label: 'Keyboard', about: 'Shortcuts that work across the app.', icon: <Keyboard size={16} strokeWidth={1.6} />, words: ['Shortcuts'] },
+    { id: 'tablet', label: 'Tablet', about: 'Use Waymark on a tablet or phone at home, over Wi-Fi.', icon: <TabletSmartphone size={16} strokeWidth={1.6} />,
+      words: ['Network access', 'Pair a device', 'Paired devices', 'Phone'] },
   ] },
   { label: 'Data and system', items: [
     { id: 'data', label: 'Data', about: 'Where everything is kept, backups, and starting again.', icon: <HardDrive size={16} strokeWidth={1.6} />,
@@ -127,6 +130,7 @@ export default function SettingsView({ ctx, section, sub }: { ctx: Ctx; section?
           {id === 'data' && <DataSection ctx={ctx} />}
           {id === 'updates' && <UpdateSection onShow={ctx.showUpdate} />}
           {id === 'health' && <HealthSection ctx={ctx} />}
+          {id === 'tablet' && <TabletSection ctx={ctx} />}
           {id === 'keys' && <Grid><KeysSection /></Grid>}
         </div>
       </main>

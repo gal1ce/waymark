@@ -50,6 +50,16 @@ Waymark opens in your browser. Starting it again while it runs opens another tab
 2. **Answer the questions.** Choose the quick start (a few questions) or the full set.
 3. **Read the draft.** Ask for changes in your own words until it fits, then approve it. From then on, the Today page is where you study.
 
+## On a tablet or phone
+
+Waymark can be used from a tablet or phone at home, with the same plan, notes and coach. It keeps running on your computer; the tablet opens it in its browser over Wi-Fi.
+
+1. On the computer: **Settings → Tablet**, turn on **Network access**.
+2. On the tablet (same Wi-Fi): scan the QR code shown there, or open the address and type the 6-digit code. Each device is paired once; Settings → Tablet lists them and removes any of them.
+3. In Chrome's menu, **Add to Home screen** gives it an icon; the full-screen button at the top hides the browser's bars.
+
+The layout follows the screen (a bottom tab bar when it is held upright), the board takes a finger (draw, drag, pinch to zoom, double tap for a text card) and a press-and-hold opens the menus a right click opens on the computer. Nothing is reachable from the network until a device is paired, and the computer has to be on and awake while the tablet is used.
+
 ## Your data
 
 Everything stays on your computer, in one folder:

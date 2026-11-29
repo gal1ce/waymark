@@ -556,6 +556,8 @@ const TR = {
   'Conversations': 'Sohbetler', 'New chat': 'Yeni sohbet', 'Coach settings': 'Koç ayarları', 'Close coach panel': 'Koç panelini kapat', 'Close  ]': 'Kapat  ]',
   'thinking…': 'düşünüyor…', 'Good morning': 'Günaydın', 'Good afternoon': 'İyi günler', 'Good evening': 'İyi akşamlar', 'Up late': 'Geç saate kaldın',
   '{hello}. What are we working on?': '{hello}. Bugün ne üzerinde çalışıyoruz?',
+  '{name} sees your plan, scores, repo files and sticking points. Pick one, or press and hold anything on the page and choose “Ask {name}”.':
+    '{name} planını, puanlarını, repo dosyalarını ve takıldığın noktaları görür. Birini seç ya da sayfada herhangi bir şeye basılı tutup “{name} cevaplasın”ı seç.',
   '{name} sees your plan, scores, repo files and sticking points. Pick one, or right click anything on the page and choose “Ask {name}”.':
     '{name} planını, puanlarını, repo dosyalarını ve takıldığın noktaları görür. Birini seç ya da sayfada herhangi bir şeye sağ tıklayıp “{name} cevaplasın”ı seç.',
   'A test is in progress: the panel is off until you submit. Ask from the test with the Ask button: rules, formulas and words, not answers.': 'Test sürüyor: teslim edene kadar panel kapalı. Testteki Sor düğmesiyle sorabilirsin: kural, formül ve kelimeler, cevaplar değil.',
@@ -1167,6 +1169,62 @@ const TR = {
   'Looking at {d}': '{d} gününe bakıyor', 'Reading the last {n} days': 'Son {n} günü okuyor', 'Re-planning {d}': '{d} gününü yeniden planlıyor',
   'Writing practice test {n}': 'Alıştırma testi {n} yazılıyor', 'Reading {f}': '{f} okunuyor', 'Browsing {f}': '{f} klasörüne bakıyor',
   "Streak {n} days, {x} XP": "{n} günlük seri, {x} XP",
+  // the board's toolbar place and the turned view (Board.tsx)
+  'Move the toolbar': 'Araç çubuğunu taşı', 'Move the toolbar: drag it to an edge or a corner, or click to pick a place': 'Araç çubuğunu taşı: bir kenara ya da köşeye sürükle, ya da tıklayıp bir yer seç',
+  'Toolbar place': 'Araç çubuğunun yeri', 'or drag the grip': 'ya da tutamağı sürükle',
+  'Left side': 'Sol kenar', 'Right side': 'Sağ kenar',
+  'Turn the view left': 'Görünümü sola çevir', 'Turn the view right': 'Görünümü sağa çevir', 'Straighten the view': 'Görünümü düzelt',
+  'The view is turned {d}°: click to straighten it': 'Görünüm {d}° çevrik: düzeltmek için tıkla',
+  // the right-click menu (AskMenu.tsx)
+  'Explain this': 'Açıkla', 'Explain it more simply': 'Daha basit anlat', 'Quiz me on this': 'Beni bununla sına',
+  'Selected text': 'Seçili metin', 'About this': 'Bunun hakkında', 'Ask something else…': 'Başka bir şey sor…', 'Ask {name}…': '{name} cevaplasın…',
+  // tablet and phone (Tablet.tsx, backend app/lan.py)
+  'Tablet': 'Tablet', 'Use Waymark on a tablet or phone at home, over Wi-Fi.': 'Waymark\'ı evde, Wi-Fi üzerinden tablette ya da telefonda kullan.',
+  'Network access': 'Ağ erişimi', 'Pair a device': 'Cihaz eşleştir', 'Paired devices': 'Eşleştirilmiş cihazlar', 'Phone': 'Telefon',
+  'QR code: {url}': 'QR kod: {url}', 'Copy the address': 'Adresi kopyala',
+  'Remove “{name}”?': '“{name}” kaldırılsın mı?', 'It can no longer open Waymark until it is paired again.': 'Yeniden eşleştirilene kadar Waymark\'ı açamaz.',
+  'Device name': 'Cihaz adı',
+  'Use Waymark on a tablet or phone': 'Waymark\'ı tablette ya da telefonda kullan',
+  'Network access couldn\'t start': 'Ağ erişimi başlatılamadı',
+  'No network found': 'Ağ bulunamadı',
+  'This computer isn\'t on a Wi-Fi or cable network right now. Connect it, then come back to this page.': 'Bu bilgisayar şu an bir Wi-Fi\'a ya da kablolu ağa bağlı değil. Bağladıktan sonra bu sayfaya dön.',
+  'Pairing code {c}': 'Eşleştirme kodu {c}', 'Works once, for {m}:{s} more': 'Bir kez geçerli, {m}:{s} daha',
+  'New code': 'Yeni kod', 'A code works once and for 10 minutes.': 'Bir kod bir kez ve 10 dakika geçerlidir.', 'Show a pairing code': 'Eşleştirme kodu göster',
+  'If that address doesn\'t open, try: {list}': 'O adres açılmazsa şunları dene: {list}', 'None yet.': 'Henüz yok.',
+  'Good to know': 'Bilmekte fayda var', 'Keep this computer awake': 'Bilgisayarı uyanık tut',
+  'Firewall': 'Güvenlik duvarı',
+  'A new address': 'Yeni adres',
+  'Network access is on': 'Ağ erişimi açık', 'Network access is off': 'Ağ erişimi kapalı',
+  '{n} open now': 'şu an {n} cihaz açık', '{n} paired': '{n} cihaz eşleşti', 'No device paired yet': 'Henüz eşleşen cihaz yok',
+  'Turn it on to open Waymark from a tablet or phone on the same Wi-Fi, with the same plan, notes and coach. Nothing can reach it until a device is paired with a code from this page.':
+    'Açınca Waymark\'ı aynı Wi-Fi\'daki bir tablette ya da telefonda, aynı plan, notlar ve koçla açabilirsin. Bir cihaz bu sayfadaki kodla eşleşene kadar hiçbir şey ona ulaşamaz.',
+  'Once on each tablet or phone, on the same Wi-Fi as this computer.': 'Her tablet ya da telefon için bir kez; bu bilgisayarla aynı Wi-Fi\'da.',
+  'Open Waymark on the tablet': 'Tablette Waymark\'ı aç', 'Scan the QR code with the camera, or type this address into Chrome:': 'QR kodu kamerayla tara ya da bu adresi Chrome\'a yaz:',
+  'Type the code': 'Kodu yaz', 'If the tablet asks for one, the 6 digits beside these steps. Scanning the QR code skips this.': 'Tablet kod sorarsa yandaki 6 haneyi yaz. QR kodu taradıysan bu adım atlanır.',
+  'Keep it on the home screen': 'Ana ekrana ekle', 'Chrome’s menu (⋮) → “Add to Home screen”. In the app, the full-screen button at the top right hides the browser’s bars.':
+    'Chrome menüsü (⋮) → “Ana ekrana ekle”. Uygulamada sağ üstteki tam ekran düğmesi tarayıcının çubuklarını gizler.',
+  'Paired just now': 'Az önce eşleşti', 'Open now': 'Şu an açık', 'Last seen {b}': 'Son görülme: {b}', 'paired {a}': 'eşleşme: {a}',
+  'None yet. A device shows up here as soon as it is paired.': 'Henüz yok. Bir cihaz eşleşir eşleşmez burada görünür.',
+  'The tablet works while Waymark runs here and the computer isn\'t asleep. While this is on, Waymark doesn\'t stop when its tabs close.':
+    'Tablet, Waymark burada çalışırken ve bilgisayar uykuda değilken çalışır. Bu açıkken Waymark, sekmeleri kapansa da durmaz.',
+  'Windows or macOS may ask once whether Waymark may use the network: allow it on private (home) networks only.':
+    'Windows ya da macOS bir kez Waymark\'ın ağı kullanmasına izin isteyebilir: yalnızca özel (ev) ağlarda izin ver.',
+  'If the router gives this computer a new address, tablets are paired again. A fixed address in the router\'s settings avoids that.':
+    'Modem bu bilgisayara yeni bir adres verirse tabletler yeniden eşleştirilir. Modem ayarlarından sabit adres vermek bunu önler.',
+  'The connection isn\'t encrypted, like most home devices. Use it on a Wi-Fi you trust, not in a café.':
+    'Bağlantı, çoğu ev cihazı gibi şifrelenmez. Güvendiğin bir Wi-Fi\'da kullan, kafede değil.',
+  'Only at home': 'Yalnızca evde',
+  'That pairing link ran out or was used already. Show a new code on the computer: Settings → Tablet.': 'Bu eşleştirme bağlantısının süresi dolmuş ya da kullanılmış. Bilgisayarda yeni bir kod göster: Ayarlar → Tablet.',
+  'Pair this device': 'Bu cihazı eşleştir', 'The computer can\'t be reached. Is Waymark running on it?': 'Bilgisayara ulaşılamıyor. Waymark üzerinde çalışıyor mu?',
+  'On the computer that runs Waymark, open Settings → Tablet and turn on network access. Then scan the QR code shown there, or type its 6-digit code:':
+    'Waymark\'ın çalıştığı bilgisayarda Ayarlar → Tablet\'i aç ve ağ erişimini aç. Sonra orada görünen QR kodu tara ya da 6 haneli kodu yaz:',
+  'Pairing code': 'Eşleştirme kodu', 'Pair': 'Eşleştir', 'The tablet and the computer need to be on the same Wi-Fi.': 'Tablet ve bilgisayar aynı Wi-Fi\'da olmalı.',
+  'The computer isn\'t answering': 'Bilgisayar cevap vermiyor',
+  'Waymark runs on your computer. Check that it is on and awake, that Waymark is running, and that this device is on the same Wi-Fi.':
+    'Waymark bilgisayarında çalışıyor. Bilgisayarın açık ve uyanık olduğunu, Waymark\'ın çalıştığını ve bu cihazın aynı Wi-Fi\'da olduğunu kontrol et.',
+  'This device isn\'t paired with the computer yet.': 'Bu cihaz henüz bilgisayarla eşleştirilmedi.',
+  'That code isn\'t right, or it ran out. Make a new one on the computer: Settings → Tablet.': 'Kod yanlış ya da süresi dolmuş. Bilgisayarda yeni bir tane oluştur: Ayarlar → Tablet.',
+  'This can only be done on the computer Waymark runs on.': 'Bu yalnızca Waymark\'ın çalıştığı bilgisayarda yapılabilir.',
 } as const
 
 export type Key = keyof typeof TR

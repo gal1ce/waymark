@@ -12,13 +12,13 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from . import (account, agent, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices,
-               onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
+               lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
 
@@ -75,7 +75,10 @@ async def lifespan(app: FastAPI):
     if profile.has("khan"):
         khan.prefetch()
     planlog.write()
+    if lan.settings()["on"]:
+        await lan.start(app)     # a tablet paired earlier can reach the app again
     yield
+    await lan.stop()
     for t in list(_bg):
         t.cancel()
     await asyncio.gather(*_bg, return_exceptions=True)
@@ -96,10 +99,35 @@ def _hostname(host: str) -> str:
     return host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
 
 
+# Open to a device on the network that isn't paired yet: the app page itself (it shows how to pair) and pairing.
+LAN_OPEN = ("/assets/", "/api/lan/pair", "/pair")
+LAN_PUBLIC_FILES = {"/", "/index.html", "/favicon.svg", "/manifest.webmanifest", "/waymark-light.svg", "/waymark-dark.svg",
+                    "/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-touch-icon.png"}
+
+
+def _on_lan(request: Request) -> bool:
+    """The request came in on the network listener (lan.py), not on the computer's own 127.0.0.1 one."""
+    p = lan.port()
+    server = request.scope.get("server") or (None, None)
+    return p is not None and server[1] == p
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     host = request.headers.get("host", "")
-    if _hostname(host) not in LOCAL_HOSTS:
+    path = request.url.path
+    on_lan = _on_lan(request)
+    if on_lan:
+        # a paired tablet or phone: addressed by IP (or this computer's name), and carrying its device cookie
+        if not lan.is_lan_host(_hostname(host)):
+            return JSONResponse({"error": "Unknown host."}, status_code=421)
+        device = lan.device_for(request.cookies.get(lan.COOKIE))
+        if device is None and not (path.startswith(LAN_OPEN) or path in LAN_PUBLIC_FILES or not path.startswith("/api/")):
+            return JSONResponse({"error": "This device isn't paired with the computer yet.", "pair": True}, status_code=401)
+        if device is not None and path.startswith(lan.LOCAL_ONLY) and not path.startswith("/api/lan/pair"):
+            return JSONResponse({"error": "This can only be done on the computer Waymark runs on."}, status_code=403)
+        request.state.device = device
+    elif _hostname(host) not in LOCAL_HOSTS:
         return JSONResponse({"error": "Unknown host."}, status_code=421)
     origin = request.headers.get("origin")
     if origin is not None and origin not in {f"http://{host}"} | DEV_ORIGINS:
@@ -1395,6 +1423,84 @@ def update_skip(body: UpdateVersion):
 def update_settings(body: UpdateSettings):
     updates.set_enabled(body.enabled)
     return updates.check()
+
+
+# ------------------------------------------------------------------ tablet and phone (lan.py)
+@app.get("/api/lan")
+def lan_status():
+    return lan.status()
+
+
+class LanIn(BaseModel):
+    on: bool
+
+
+@app.put("/api/lan")
+async def lan_set(body: LanIn):
+    return await lan.set_on(app, body.on)
+
+
+@app.post("/api/lan/code")
+def lan_code():
+    lan.new_code()
+    return lan.status()
+
+
+class LanName(BaseModel):
+    name: str
+
+
+@app.put("/api/lan/devices/{did}")
+def lan_rename(did: str, body: LanName):
+    lan.rename_device(did, body.name)
+    return lan.status()
+
+
+@app.delete("/api/lan/devices/{did}")
+def lan_forget(did: str):
+    lan.remove_device(did)
+    return lan.status()
+
+
+def _paired(request: Request, resp):
+    token = lan.add_device(request.headers.get("user-agent", ""))
+    # HttpOnly: page scripts never see it. Lax: it still comes along when the pairing link is opened from the camera.
+    resp.set_cookie(lan.COOKIE, token, max_age=400 * 86400, httponly=True, samesite="lax", path="/")
+    bus.publish("lan")
+    return resp
+
+
+class PairIn(BaseModel):
+    code: str
+
+
+@app.post("/api/lan/pair")
+def lan_pair(body: PairIn, request: Request):
+    if not _on_lan(request):
+        raise HTTPException(404)
+    if not lan.check_pairing(code=body.code):
+        return JSONResponse({"error": "That code isn't right, or it ran out. Make a new one on the computer: Settings → Tablet."},
+                            status_code=403)
+    return _paired(request, JSONResponse({"paired": True}))
+
+
+@app.get("/api/lan/pair")
+def lan_me(request: Request):
+    """On the tablet: is this device paired? (The pairing screen asks before it shows itself.)"""
+    d = getattr(request.state, "device", None)
+    return {"lan": _on_lan(request), "paired": d is not None, "name": d["name"] if d else None}
+
+
+@app.get("/pair")
+def lan_pair_link(request: Request, s: str = ""):
+    """The link in the QR code: pairs this device and opens the app."""
+    if not _on_lan(request):
+        return RedirectResponse("/", status_code=303)
+    if getattr(request.state, "device", None) is not None:
+        return RedirectResponse("/", status_code=303)
+    if not lan.check_pairing(secret=s):
+        return RedirectResponse("/?pair=expired", status_code=303)
+    return _paired(request, RedirectResponse("/", status_code=303))
 
 
 # ------------------------------------------------------------------ frontend

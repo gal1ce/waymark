@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ChevronRight, CircleAlert, Copy, Flame, House,
+  ChevronRight, CircleAlert, Flame, House,
   MessageSquareText, Monitor, Moon, Settings as SettingsIcon, Sun, UserRound, Zap,
 } from 'lucide-react'
 import {
@@ -28,7 +28,8 @@ import { Scrollbar } from './Scrollbar'
 import { useLayout, useTheme, type Layout, type ThemePref } from './prefs'
 import { t, t as tApp, tx, useLang, type Lang } from './i18n'
 import { ConfirmDialog, NoticeBell, Toasts, type ConfirmOpts, type Toast } from './Notices'
-import CtxMenu from './CtxMenu'
+import { AskMenu, type Preset } from './AskMenu'
+import { FullscreenButton } from './Tablet'
 
 export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
@@ -136,7 +137,7 @@ function Resizer({ edge, onDrag, onReset, onStep, label }: { edge: 'left' | 'rig
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.closest('input, textarea, select, [contenteditable="true"]') != null)
 
 type Menu = { x: number; y: number; context: string; selection: string }
-type Ask = { x: number; y: number; context: string }
+type Ask = { x: number; y: number; context: string; preset?: Preset }
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
@@ -270,12 +271,22 @@ export default function App() {
   }, [notify, toast, refresh])
 
   useEffect(() => { const i = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(i) }, [])
+  // back from the background (a tablet woken up, another app in front): what changed meanwhile is fetched again
+  useEffect(() => {
+    let hidden = 0
+    const on = () => {
+      if (document.visibilityState === 'hidden') hidden = Date.now()
+      else if (hidden && Date.now() - hidden > 20000) { hidden = 0; refresh() }
+    }
+    document.addEventListener('visibilitychange', on)
+    return () => document.removeEventListener('visibilitychange', on)
+  }, [refresh])
 
   // activity heartbeat: tells the monitor the user is here
   useEffect(() => {
     let active = false
     const mark = () => { active = true }
-    const evs = ['keydown', 'mousemove', 'scroll', 'click']
+    const evs = ['keydown', 'mousemove', 'pointerdown', 'scroll', 'click']
     evs.forEach((e) => window.addEventListener(e, mark, { passive: true, capture: true }))
     // every 30 s: 'input' when the user did something; otherwise a plain ping that the app is still open, so a
     // running timer keeps counting while it is (and stops counting when the laptop sleeps)
@@ -389,6 +400,7 @@ export default function App() {
               <MessageSquareText size={15} strokeWidth={1.6} /><span className="ct-l">{meta?.coach_name || t('Coach')}</span>
             </button>
           )}
+          <FullscreenButton />
           <NoticeBell version={version} confirm={confirm} go={(link) => { location.hash = link }} />
           <AvatarMenu ctx={ctx} />
         </div>
@@ -474,18 +486,9 @@ export default function App() {
       {menu && (
         <>
           <div className="menu-scrim" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }} />
-          <CtxMenu x={menu.x} y={menu.y}>
-            <button role="menuitem" onClick={() => ask(menu.context, { x: menu.x, y: menu.y })}>
-              <MessageSquareText size={14} strokeWidth={1.5} />{t('Ask {name}', { name: meta?.coach_name || t('the coach') })}
-              {menu.context && <span className="ctx-peek">{menu.context.slice(0, 48)}</span>}
-            </button>
-            {menu.selection && (
-              <button role="menuitem" onClick={() => { navigator.clipboard?.writeText(menu.selection).catch(() => {}); setMenu(null) }}>
-                <Copy size={14} strokeWidth={1.5} />{t('Copy')}
-              </button>
-            )}
-            <div className="ctx-foot">{t('Shift + right click for the browser menu')}</div>
-          </CtxMenu>
+          <AskMenu ctx={ctx} x={menu.x} y={menu.y} context={menu.context} selection={menu.selection} exam={exam}
+            onClose={() => setMenu(null)}
+            onAsk={(preset) => { setMenu(null); setAskAt({ x: menu.x, y: menu.y, context: menu.context, preset }) }} />
         </>
       )}
       {askAt && (
