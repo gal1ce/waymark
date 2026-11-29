@@ -38,7 +38,12 @@ case "$(uname -s)" in
     rm -f "$BIN"
     STAGE="$WORK/dmg" && rm -rf "$STAGE" && mkdir -p "$STAGE"
     cp -R "$WORK/dist/Waymark.app" "$STAGE/" && ln -s /Applications "$STAGE/Applications"
-    hdiutil create -quiet -volname Waymark -srcfolder "$STAGE" -ov -format UDZO "$BIN"
+    # hdiutil fails now and then on CI runners ("Resource busy"), with nothing wrong in the app: try a few times
+    for try in 1 2 3 4; do
+      hdiutil create -volname Waymark -srcfolder "$STAGE" -ov -format UDZO "$BIN" && break
+      [ "$try" = 4 ] && { echo "build.sh: hdiutil failed 4 times" >&2; exit 1; }
+      echo "build.sh: hdiutil failed (try $try), trying again" >&2; rm -f "$BIN"; sleep $((try * 10))
+    done
     TEST=("$WORK/dist/Waymark.app/Contents/MacOS/Waymark") ;;
   MINGW*|MSYS*|CYGWIN*)
     BIN="$OUT/Waymark-$VERSION-windows.exe"
