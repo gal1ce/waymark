@@ -193,6 +193,16 @@ def checkpoint() -> None:
 BACKUP_KEEP = 21
 
 
+def _strip_copy(p: Path) -> None:
+    """What a copy of the database leaves out: the temporary chats (they were never meant to be kept)."""
+    c = sqlite3.connect(p)
+    try:
+        drop_temporary(c)
+        c.commit()
+    finally:
+        c.close()
+
+
 def backup_dir() -> Path:
     return DB_PATH.parent / "backups"
 
@@ -208,6 +218,7 @@ def backup(tag: str) -> Path:
             raise RuntimeError("backup inside a transaction")
         tmp.unlink(missing_ok=True)
         conn().execute("VACUUM INTO ?", (str(tmp),))
+    _strip_copy(tmp)
     os.replace(tmp, out)
     olds = sorted(d.glob("ctu-*.db"), key=lambda p: p.stat().st_mtime)
     for old in olds[:-BACKUP_KEEP]:
@@ -422,8 +433,41 @@ def _m16_projects(c: sqlite3.Connection) -> None:
         c.execute("ALTER TABLE coach_memory ADD COLUMN project_id INTEGER")
 
 
+def _m17_temp_titles(c: sqlite3.Connection) -> None:
+    """A temporary (incognito) chat is kept only while it is open: hidden from every list, never in a backup, gone
+    when left and at the next start. A chat's title is the model's once its first reply is in (auto_title=1 until
+    then); renaming it by hand makes it the user's. Chats from before keep the titles they have."""
+    cols = {r[1] for r in c.execute("PRAGMA table_info(convos)")}
+    if "temporary" not in cols:
+        c.execute("ALTER TABLE convos ADD COLUMN temporary INTEGER NOT NULL DEFAULT 0")
+    if "auto_title" not in cols:
+        c.execute("ALTER TABLE convos ADD COLUMN auto_title INTEGER NOT NULL DEFAULT 1")
+        c.execute("UPDATE convos SET auto_title=0")
+
+
+def drop_temporary(c: sqlite3.Connection | None = None, older_than: str | None = None) -> int:
+    """Deletes temporary chats (all, or those idle since before `older_than`, a ts()); on `c`, a copy being written."""
+    where = "temporary=1" + (" AND updated_at<?" if older_than else "")
+    args = (older_than,) if older_than else ()
+
+    def run(cx: sqlite3.Connection) -> int:
+        if "temporary" not in {r[1] for r in cx.execute("PRAGMA table_info(convos)")}:
+            return 0
+        ids = [r[0] for r in cx.execute(f"SELECT id FROM convos WHERE {where}", args)]
+        for i in ids:
+            cx.execute("DELETE FROM chat WHERE convo_id=?", (i,))
+            cx.execute("DELETE FROM convos WHERE id=?", (i,))
+        # and any message whose conversation is gone
+        cx.execute("DELETE FROM chat WHERE convo_id IS NOT NULL AND convo_id NOT IN (SELECT id FROM convos)")
+        return len(ids)
+    if c is not None:
+        return run(c)
+    with tx():
+        return run(conn())
+
+
 MIGRATIONS = [_m1_convos, _m2_test_cancel, _m3_test_pause, _m4_seed_refresh, _m5_indexes, _m6_khan, _m7_khan_texts, _m8_notes, _m9_notices, _m10_profile,
-              _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects]
+              _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects, _m17_temp_titles]
 
 
 def _migrate(c: sqlite3.Connection) -> None:

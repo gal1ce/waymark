@@ -81,7 +81,7 @@ export type Test = {
 /** One thing the coach did while answering; `at` is where in the reply's text it happened. */
 export type ChatStep = { tool: string; label: string; at: number; state: 'run' | 'ok' | 'err' }
 export type ChatMsg = { id: number; ts: string; role: 'user' | 'assistant'; display: string; steps?: ChatStep[]; followups?: string[] }
-export type Convo = { id: number; date: string; title: string; created_at: string; updated_at: string; count: number; project_id: number | null; project: string | null; pinned: boolean }
+export type Convo = { id: number; date: string; title: string; created_at: string; updated_at: string; count: number; project_id: number | null; project: string | null; pinned: boolean; temporary?: boolean; auto_title?: boolean }
 /** A project (backend app/projects.py): its chats see its instructions, documents and memory. */
 export type Project = { id: number; name: string; description: string; instructions: string; pinned: boolean; archived: boolean; account_memory: boolean; created_at: string; updated_at: string; chats?: number; files?: number; active_at?: string }
 export type ProjectFile = { id: number; name: string; kind: 'file' | 'pdf' | 'text'; size: number; chars: number; preview: string; created_at: string }
@@ -103,7 +103,7 @@ export type StreamEv =
   | { type: 'done'; reply: string; id: number; convo_id: number; steps?: ChatStep[]; followups?: string[] }
   | { type: 'error'; message: string }
 /** exam: asked from a graded test that is open; the server answers closed book (rules and formulas, not answers) */
-export type ChatBody = { text: string; convo_id?: number | null; new?: boolean; exam?: boolean; project_id?: number | null }
+export type ChatBody = { text: string; convo_id?: number | null; new?: boolean; exam?: boolean; project_id?: number | null; temporary?: boolean }
 
 export type Dashboard = {
   streak: number; best_streak: number; week: number; week_minutes: number; week_target_min: number
@@ -468,6 +468,8 @@ export const api = {
     return data as ProjectFull
   },
   delConvo: (id: number) => req('DELETE', `/convos/${id}`),
+  /** The same, as the page is closing: the request outlives the page (a temporary chat left by closing the tab). */
+  dropConvo: (id: number) => { fetch(`/api/convos/${id}`, { method: 'DELETE', headers: { 'x-ctu': '1' }, keepalive: true }).catch(() => {}) },
   coach: () => req<CoachSettings>('GET', '/coach'),
   saveCoach: (s: { name: string; personality: string; verbosity: number; effort: Effort; model: string; language: ReplyLanguage }) => req<CoachSettings>('PUT', '/coach', s),
   addNote: (text: string) => req<CoachSettings>('POST', '/coach/memory', { text }),
@@ -582,7 +584,7 @@ export const api = {
 
 /** Streams one coach turn (SSE over POST). Falls back to the plain endpoint if streaming isn't available
  *  before anything arrived. Resolves with the final reply. */
-export type ChatResult = { reply: string; convo_id: number; steps?: ChatStep[]; followups?: string[] }
+export type ChatResult = { reply: string; convo_id: number; steps?: ChatStep[]; followups?: string[]; id?: number }
 export async function streamChat(body: ChatBody, on: (ev: StreamEv) => void, signal?: AbortSignal): Promise<ChatResult> {
   let got = false
   let r: Response
@@ -618,7 +620,7 @@ export async function streamChat(body: ChatBody, on: (ev: StreamEv) => void, sig
         try {
           const ev = JSON.parse(line.slice(5).trim()) as StreamEv
           got = true
-          if (ev.type === 'done') result = { reply: ev.reply, convo_id: ev.convo_id, steps: ev.steps, followups: ev.followups }
+          if (ev.type === 'done') result = { reply: ev.reply, convo_id: ev.convo_id, steps: ev.steps, followups: ev.followups, id: ev.id || undefined }
           if (ev.type === 'error') err = ev.message
           on(ev)
         } catch { /* partial or bad line */ }

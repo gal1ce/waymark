@@ -282,16 +282,18 @@ def style_block(cid: int | None = None) -> str:
 
 
 # ------------------------------------------------------------------ conversations
-_CONVO_COLS = ("c.id, c.date, c.title, c.created_at, c.updated_at, c.project_id, c.pinned, p.name AS project, "
+_CONVO_COLS = ("c.id, c.date, c.title, c.created_at, c.updated_at, c.project_id, c.pinned, c.temporary, c.auto_title, "
+               "p.name AS project, "
                "(SELECT COUNT(*) FROM chat m WHERE m.convo_id=c.id AND m.hidden=0 AND m.display<>'') AS count")
 
 
 def _convo_row(r: dict) -> dict:
-    return {**r, "pinned": bool(r["pinned"])}
+    return {**r, "pinned": bool(r["pinned"]), "temporary": bool(r["temporary"]), "auto_title": bool(r["auto_title"])}
 
 
 def convos(limit: int = 300, project_id: int | None = None) -> list[dict]:
-    where = "WHERE c.project_id=?" if project_id else ""
+    # a temporary chat is listed nowhere
+    where = "WHERE c.temporary=0 AND c.project_id=?" if project_id else "WHERE c.temporary=0"
     args = (project_id, limit) if project_id else (limit,)
     return [_convo_row(r) for r in db.q(f"SELECT {_CONVO_COLS} FROM convos c LEFT JOIN projects p ON p.id=c.project_id "
                                         f"{where} ORDER BY c.updated_at DESC, c.id DESC LIMIT ?", args)]
@@ -302,11 +304,23 @@ def convo(cid: int) -> dict | None:
     return _convo_row(r) if r else None
 
 
-def create_convo(title: str = "", project_id: int | None = None) -> int:
+TEMP_IDLE_HOURS = 12   # a temporary chat left open in a closed tab goes once it has been idle this long
+
+
+def create_convo(title: str = "", project_id: int | None = None, temporary: bool = False) -> int:
+    """A titled conversation keeps its title (auto_title=0); an untitled one is named by the model after its first
+    reply (name_convo). A temporary one is outside any project, never named and never listed."""
     if project_id and not db.q1("SELECT 1 FROM projects WHERE id=?", (project_id,)):
         raise state.Refused("No such project.")
-    return db.ex("INSERT INTO convos(date,title,created_at,updated_at,project_id) VALUES(?,?,?,?,?)",
-                 (today().isoformat(), title.strip()[:80], db.ts(), db.ts(), project_id or None))
+    if temporary:
+        from datetime import timedelta
+        from .config import now
+        db.drop_temporary(older_than=(now() - timedelta(hours=TEMP_IDLE_HOURS)).isoformat(timespec="seconds"))
+        project_id = None
+    title = title.strip()[:80]
+    return db.ex("INSERT INTO convos(date,title,created_at,updated_at,project_id,temporary,auto_title) VALUES(?,?,?,?,?,?,?)",
+                 (today().isoformat(), title, db.ts(), db.ts(), project_id or None, int(temporary),
+                  int(not title and not temporary)))
 
 
 def pin_convo(cid: int, pinned: bool) -> None:
@@ -330,7 +344,8 @@ CLOSED_BOOK_TITLE = "Closed-book questions"
 
 def default_convo() -> int | None:
     """Today's most recently used conversation, if any (not a test's closed-book one)."""
-    r = db.q1("SELECT id FROM convos WHERE date=? AND title!=? AND project_id IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
+    r = db.q1("SELECT id FROM convos WHERE date=? AND title!=? AND project_id IS NULL AND temporary=0 "
+              "ORDER BY updated_at DESC, id DESC LIMIT 1",
               (today().isoformat(), CLOSED_BOOK_TITLE))
     return r["id"] if r else None
 
@@ -341,7 +356,41 @@ def rename_convo(cid: int, title: str) -> None:
     title = " ".join((title or "").split())[:80]
     if not title:
         raise state.Refused("Empty title.")
-    db.ex("UPDATE convos SET title=? WHERE id=?", (title, cid))
+    # named by hand: the model no longer renames it
+    db.ex("UPDATE convos SET title=?, auto_title=0 WHERE id=?", (title, cid))
+
+
+_TITLE_SYSTEM = ("You name chat conversations for a sidebar list. Reply with the title only: 2 to 6 words, at most "
+                 "48 characters, no quotes, no trailing period, no emoji. Name the topic, not the act of asking "
+                 "(\"Derivative of x^2 sin x\", not \"Question about derivatives\"). Write it in {lang}.")
+
+
+def _clean_title(raw: str) -> str:
+    t = " ".join((raw or "").strip().splitlines()[0].split()) if (raw or "").strip() else ""
+    t = re.sub(r"^(title|başlık)\s*:\s*", "", t, flags=re.I).strip(" \"'`*#«»“”‘’").rstrip(".")
+    return t if len(t) <= 60 else t[:59].rstrip() + "…"
+
+
+async def name_convo(cid: int, user_text: str, reply: str) -> str | None:
+    """After a conversation's first reply: the model gives it a short title, unless it was renamed meanwhile.
+    Best effort: on any failure the title from the first message stays."""
+    from . import llm
+    c = convo(cid)
+    if not c or c["temporary"] or not c["auto_title"]:
+        return None
+    lang = LANGUAGE_NAMES.get(reply_language(user_text, [])[0], "English")
+    prompt = (f"First message:\n{user_text[:1500]}\n\nReply (start):\n{reply[:1200]}\n\nTitle:")
+    try:
+        resp = await llm.create(system=_TITLE_SYSTEM.format(lang=lang), messages=[{"role": "user", "content": prompt}],
+                                effort="low", max_tokens=60, role="chat")
+        title = _clean_title(llm.text_of(resp))
+    except Exception:  # noqa: BLE001 - a title is never worth an error
+        return None
+    if not title:
+        return None
+    # only if it is still the model's to name (not renamed while the title was being written)
+    db.ex("UPDATE convos SET title=?, auto_title=0 WHERE id=? AND auto_title=1", (title, cid))
+    return title
 
 
 def delete_convo(cid: int) -> None:
