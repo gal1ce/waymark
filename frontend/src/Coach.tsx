@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { useDrag } from './drag'
 import Markdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
@@ -24,6 +25,8 @@ import { Slider } from './controls'
 import { useSaved } from './settingsui'
 import { NixFly, Topo } from './Scenery'
 import { WayChan } from './WayChan'
+import { RenameChat } from './SideChats'
+import { Ghost } from './Ghost'
 
 // ------------------------------------------------------------------ active conversation (per day, per browser)
 const CONVO_KEY = 'ctu.convo'
@@ -108,7 +111,7 @@ function useReducedMotion() {
   return r
 }
 
-export type Draft = { text: string; phase: 'thinking' | 'tool' | 'running' | 'writing'; label?: string; since: number; tests?: { id: number; live: GenLive | null }[]; steps?: ChatStep[] }
+export type Draft = { text: string; phase: 'thinking' | 'tool' | 'running' | 'writing'; label?: string; since: number; tests?: { id: number; live: GenLive | null }[]; steps?: ChatStep[]; done?: boolean }
 
 export function Thinking({ phase, label, since, name }: { phase: Draft['phase']; label?: string; since: number; name: string }) {
   const reduce = useReducedMotion()
@@ -155,6 +158,11 @@ const otherKey = (key: string, convo: number | null): string | null => {
   return null
 }
 
+/** A reply finished in the right-click popup, for a panel that showed it streaming in the same conversation: the
+ *  panel shows this until its stored thread has the reply, so it doesn't vanish for the time a reload takes. */
+type Finished = ChatMsg & { tests?: Draft['tests'] }
+const finishedIn = new Map<number, Finished>()
+
 /** Runs one streamed turn. The caller calls end() once it has put the result on screen. */
 function useTurn(ctx: Ctx, key: string) {
   const t = useSyncExternalStore(subscribe, () => getTurn(key))
@@ -174,7 +182,7 @@ function useTurn(ctx: Ctx, key: string) {
       else if (ev.type === 'test') setDraft((d) => ({ ...d, tests: [...(d.tests ?? []).filter((x) => x.id !== ev.id), { id: ev.id, live: ev.live }] }))
       else if (ev.type === 'delta') setDraft((d) => ({ ...d, text: d.text + ev.text, phase: 'writing' }))
       else if (ev.type === 'replace') setDraft((d) => ({ ...d, text: ev.text, phase: 'writing' }))
-      else if (ev.type === 'done') setDraft((d) => ({ ...d, text: ev.reply, phase: 'writing' }))
+      else if (ev.type === 'done') setDraft((d) => ({ ...d, text: ev.reply, phase: 'writing', done: true }))
     }
     try {
       return await streamChat(body, on, ac.signal)
@@ -238,9 +246,10 @@ function stepLabel(s: string): string {
 
 /** A run of steps between two paragraphs: each one a line with its icon, a spinner while it runs and a tick when it
  *  is done. Once the reply is finished a run of more than two folds to one line, opened with a click. */
-function Steps({ list, live }: { list: ChatStep[]; live?: boolean }) {
+function Steps({ list, live, unfold }: { list: ChatStep[]; live?: boolean; unfold?: boolean }) {
   const [open, setOpen] = useState(false)
-  const fold = !live && list.length > 2
+  // many steps fold into one line, except on a reply just written here: folding them as it finishes moves its text
+  const fold = !live && !unfold && list.length > 2
   const rows = (
     <ol className="csteps-l">
       {list.map((x, i) => {
@@ -292,12 +301,12 @@ function parts(text: string, steps: ChatStep[] | undefined): Part[] {
   return out
 }
 
-function Reply({ text, steps, ctx, live, onNav, fade }: { text: string; steps?: ChatStep[]; ctx: Ctx; live?: boolean; onNav?: () => void; fade?: (part: number) => FadePlugin | undefined }) {
+function Reply({ text, steps, ctx, live, unfold, onNav, fade }: { text: string; steps?: ChatStep[]; ctx: Ctx; live?: boolean; unfold?: boolean; onNav?: () => void; fade?: (part: number) => FadePlugin | undefined }) {
   if (!steps?.length) return text ? <div className="md"><CoachMd text={text} ctx={ctx} onNav={onNav} fade={fade?.(0)} /></div> : null
   let k = 0
   return <>{parts(text, steps).map((p, i) => p.kind === 'text'
     ? <div key={i} className="md"><CoachMd text={p.text} ctx={ctx} onNav={onNav} fade={fade?.(k++)} /></div>
-    : <Steps key={i} list={p.list} live={live} />)}</>
+    : <Steps key={i} list={p.list} live={live} unfold={unfold} />)}</>
 }
 
 /** Your message as you wrote it; past a dozen lines it folds, so pasted code doesn't fill the screen. */
@@ -314,27 +323,47 @@ function UserText({ text }: { text: string }) {
 }
 
 // ------------------------------------------------------------------ a reply as it streams
-/** The reply as shown while it streams. Text comes off the network in bursts; shown as it lands it jumps a line at a
- *  time and then stalls. Here what is shown follows what has arrived at an even pace: it drains the backlog over
- *  about one gap between bursts (measured as they come), so the next burst lands before the last one has run out and
- *  the text never stands still mid-reply. It shows whole words only: the half-word a burst ends on waits for the rest.
- *  Opened mid-reply, it starts where the reply is instead of replaying it. `caught` is true when nothing is waiting. */
-function useFlow(target: string): { text: string; caught: boolean } {
+/** The reply as shown while it streams. Text comes off the network in bursts of uneven size and timing; shown as it
+ *  lands it jumps and stalls, and chasing each burst makes the pace swing. So it is played back like a buffered
+ *  video instead:
+ *  - it first holds a little back: until ~140 letters have come, or 0.45 s has passed, or the reply is complete (a
+ *    short reply then plays in one smooth run; a long one starts almost at once and is never held up);
+ *  - then it moves at a reading pace: the rate text is arriving, held between 45 and 170 letters a second, and
+ *    faster (up to 2.5×) only while more than ~1.2 s of text is waiting; the speed glides (0.5 s) instead of jumping,
+ *    so a lump from the provider never shows as a rush;
+ *  - once the reply is complete, the rest plays out at an even pace that ends within 2.5 s (a short rest sooner), and
+ *    the caller waits for that (flowDone) before the finished reply takes its place, so the end is never stamped in.
+ *  It shows whole words only: the half-word a burst ends on waits for the rest. Opened mid-reply, it starts where the
+ *  reply is instead of replaying it. `caught` is true when everything that came is on screen. */
+// letters: held back at the start; ms: the longest it holds back; letters per second: slowest and usual pace;
+// seconds: how much waiting text is normal (more makes it speed up); seconds: the longest the rest takes at the end
+const FLOW_START = 140, FLOW_HOLD = 450, FLOW_MIN = 45, FLOW_BASE = 170, FLOW_LAG = 1.2, FLOW_END = 2.5
+function useFlow(target: string, complete = false): { text: string; caught: boolean } {
   const [n, setN] = useState(target.length)
   const pos = useRef(target.length)
   const shown = useRef(target)
   const want = useRef(target)
+  const fin = useRef(complete)
   const raf = useRef(0)
-  const gap = useRef(0.25)                 // seconds between bursts, smoothed
+  const vel = useRef(0)                       // letters per second now
+  const started = useRef(target.length > 0)   // opened mid-reply: already playing
+  const firstAt = useRef(0)
   const lastIn = useRef(0)
+  const arrivals = useRef<{ t: number; n: number }[]>([])
   want.current = target
+  fin.current = complete
   useEffect(() => {
     const now = performance.now()
-    if (lastIn.current) gap.current = gap.current * 0.7 + Math.min(1, (now - lastIn.current) / 1000) * 0.3
     lastIn.current = now
+    if (!firstAt.current && target.length) firstAt.current = now
+    // the time before the first word (thinking, a tool) is not part of the rate
+    const log = arrivals.current
+    if (target.length) log.push({ t: now, n: target.length })
+    while (log.length > 2 && now - log[0].t > 2500) log.shift()
     // the text was rewritten (a "replace" event), not added to: go back to where the two still agree
     const prev = shown.current
     if (!target.startsWith(prev)) {
+      arrivals.current = target.length ? [{ t: now, n: target.length }] : []
       let i = 0
       while (i < prev.length && i < target.length && prev[i] === target[i]) i++
       pos.current = i
@@ -347,34 +376,67 @@ function useFlow(target: string): { text: string; caught: boolean } {
       const t = want.current
       const dt = Math.min(64, t0 - last) / 1000
       last = t0
-      // a trailing half-word (up to 24 letters) waits for its end, unless nothing more has come for a while
-      const half = t.search(/(?<=\s)\S{1,24}$/)
+      const done = fin.current
+      if (!started.current) {
+        if (!(done || t.length >= FLOW_START || t0 - firstAt.current >= FLOW_HOLD)) { raf.current = requestAnimationFrame(tick); return }
+        started.current = true
+      }
+      // a trailing half-word (up to 24 letters) waits for its end, unless the reply is complete or nothing more has
+      // come for a while
+      const half = done ? -1 : t.search(/(?<=\s)\S{1,24}$/)
       const end = half > 0 && performance.now() - lastIn.current < 700 ? half : t.length
       const backlog = end - pos.current
       if (backlog <= 0) {
-        // keep checking while a held-back half-word waits; stop once everything is out
-        if (end < t.length) { raf.current = requestAnimationFrame(tick); return }
+        // keep checking while a held-back half-word waits; else stop until more comes
+        if (end < t.length) { vel.current *= 0.5; raf.current = requestAnimationFrame(tick); return }
         raf.current = 0
         return
       }
-      const tau = Math.min(0.6, Math.max(0.12, gap.current * 1.25))
-      pos.current = Math.min(end, pos.current + Math.max(30, backlog / tau) * dt)
-      // to the end of the word the pace has reached, so a word never shows half-written
+      // the pace: how fast text is coming in (letters per second over the last couple of seconds), held to a
+      // reading pace; faster only to work off a long wait, so a lump from the provider never shows as a rush
+      const lg = arrivals.current
+      const span = lg.length > 1 ? Math.max(0.4, (performance.now() - lg[0].t) / 1000) : 0
+      const rate = span ? (lg[lg.length - 1].n - lg[0].n) / span : FLOW_BASE
+      const base = Math.max(FLOW_MIN, Math.min(FLOW_BASE, rate))
+      let goal: number
+      if (done) {
+        // complete: the rest at an even pace, ending within FLOW_END seconds (sooner when little is left)
+        goal = Math.max(base, backlog / Math.min(FLOW_END, Math.max(0.6, backlog / FLOW_BASE)))
+      } else {
+        const lag = base * FLOW_LAG                                   // what may stay waiting, in letters
+        goal = base * Math.max(0.5, Math.min(2.5, backlog <= lag ? 0.5 + 0.5 * backlog / lag : backlog / lag))
+      }
+      vel.current += (goal - vel.current) * Math.min(1, dt / 0.5)
+      pos.current = Math.min(end, pos.current + Math.max(12, vel.current) * dt)
+      // to the end of the word the pace has reached, so a word never shows half-written (the pace itself goes on
+      // from where it is, so long words don't make it lurch)
       let cut = Math.floor(pos.current)
       if (cut < end) {
         const sp = t.slice(cut, end).search(/\s/)
         cut = sp < 0 ? end : cut + sp
-        pos.current = Math.max(pos.current, cut)
       }
       setN((x) => (x === cut ? x : cut))
       raf.current = requestAnimationFrame(tick)
     }
     raf.current = requestAnimationFrame(tick)
-  }, [target])
+  }, [target, complete])
   useEffect(() => () => { cancelAnimationFrame(raf.current); raf.current = 0 }, [])
   const text = target.slice(0, n)
   shown.current = text
-  return { text, caught: n >= target.length }
+  return { text, caught: (started.current || complete) && n >= target.length }
+}
+
+/** A finished turn waits for its DraftView to play the reply out before the stored message takes its place.
+ *  `flowing` is set while a DraftView for that turn still has text to show; with none on screen nothing waits. */
+const flowing = new Map<string, boolean>()
+const flowWait = new Map<string, () => void>()
+function flowDone(key: string, max = 6000): Promise<void> {
+  return new Promise((res) => {
+    if (!flowing.get(key)) { res(); return }
+    const t = window.setTimeout(fin, max)
+    function fin() { window.clearTimeout(t); flowWait.delete(key); res() }
+    flowWait.set(key, fin)
+  })
 }
 
 /** Each word of a streaming reply comes in on its own: from clear and a little soft to sharp, so new words wash in
@@ -385,7 +447,7 @@ function useFlow(target: string): { text: string; caught: boolean } {
  *  Markdown is drawn afresh on every update, and a closing ** or a list taking shape redraws a stretch of it. So each
  *  word remembers when it first showed (by its place in the drawn text), and a redrawn word picks its fade up where
  *  it was (a negative animation-delay) instead of starting over. */
-const FADE_MS = 560
+const FADE_MS = 650
 type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] }
 export type FadePlugin = () => (tree: HNode) => void
 type FadeState = { total: number; batches: { from: number; t: number }[] }
@@ -457,30 +519,6 @@ function useFade(): ((part: number) => FadePlugin | undefined) | undefined {
   }, [])
 }
 
-/** Where the last letter of the reply sits on screen: its box, from the end of the last text in the last block of
- *  markdown (KaTeX's hidden MathML copy skipped). */
-function lastGlyph(host: HTMLElement): DOMRect | null {
-  const mds = host.querySelectorAll(':scope > .md')
-  const md = mds[mds.length - 1]
-  if (!md) return null
-  const ok = (n: Node) => !!n.nodeValue?.trim() && !n.parentElement?.closest('.katex-mathml')
-  const w = document.createTreeWalker(md, NodeFilter.SHOW_TEXT, { acceptNode: (n) => ok(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP })
-  let deep: Node = md
-  while (deep.lastChild) deep = deep.lastChild
-  w.currentNode = deep
-  const node = (deep.nodeType === 3 && ok(deep) ? deep : w.previousNode()) as Text | null
-  if (!node) return null
-  const v = node.nodeValue ?? ''
-  let end = v.length
-  while (end > 0 && /\s/.test(v[end - 1])) end--
-  if (!end) return null
-  const r = document.createRange()
-  r.setStart(node, end - 1)
-  r.setEnd(node, end)
-  const rects = r.getClientRects()
-  return rects[rects.length - 1] ?? r.getBoundingClientRect()
-}
-
 /** Keeps a reply in view as it grows, but only while the reader is at the bottom: scrolled up to read, they stay put.
  *  Finds the box that scrolls (the panel's thread, the popup's body or the page) and remembers per box whether it was
  *  at the bottom when last scrolled. */
@@ -502,35 +540,26 @@ function followBottom(el: HTMLElement) {
   if (pinned.get(box)) box.scrollTop = box.scrollHeight
 }
 
-function DraftView({ draft, name, ctx }: { draft: Draft; name: string; ctx: Ctx }) {
-  const flow = useFlow(draft.text)
+function DraftView({ draft, name, ctx, turn }: { draft: Draft; name: string; ctx: Ctx; turn: string }) {
+  const flow = useFlow(draft.text, !!draft.done)
+  useEffect(() => () => { flowing.delete(turn); flowWait.get(turn)?.() }, [turn])
   const fade = useFade()
+  // the finished turn waits (flowDone) until the reply has played out here, and the last words have finished washing
+  // in: the stored reply that takes its place has no fade, so swapping earlier would snap them to full at once
+  const playing = !(draft.done && flow.caught)
+  useEffect(() => {
+    flowing.set(turn, true)
+    if (playing) return
+    const t = window.setTimeout(() => { flowing.set(turn, false); flowWait.get(turn)?.() }, fade ? FADE_MS : 0)
+    return () => window.clearTimeout(t)
+  }, [turn, playing, fade])
   const shown = settle(flow.text)
   const running = draft.steps?.some((x) => x.state === 'run')
   const lastIsStep = !!draft.steps?.length && draft.steps[draft.steps.length - 1].at >= shown.trimEnd().length
   const writing = !running && draft.phase === 'writing' && !!shown && !lastIsStep
   const body = useRef<HTMLDivElement>(null)
-  const caret = useRef<HTMLSpanElement>(null)
-  const lastAt = useRef<{ x: number; y: number } | null>(null)
-  // the caret sits right after the last letter and glides along the line as words come
-  useLayoutEffect(() => {
-    const host = body.current, c = caret.current
-    if (!host) return
-    followBottom(host)
-    if (!c) return
-    const g = lastGlyph(host)
-    if (!g) { c.style.opacity = '0'; lastAt.current = null; return }
-    const h = host.getBoundingClientRect()
-    const x = g.right - h.left + 2, y = g.top - h.top, lh = Math.max(14, Math.min(26, g.height))
-    // a new line, or a long piece at once (a formula, a code span): it jumps there instead of trailing behind
-    const was = lastAt.current
-    const jump = !was || Math.abs(y - was.y) > 2 || Math.abs(x - was.x) > 48
-    c.style.transition = jump ? 'none' : ''
-    c.style.translate = `${x}px ${y + (g.height - lh) / 2}px`
-    c.style.height = `${lh}px`
-    c.style.opacity = ''
-    lastAt.current = { x, y }
-  })
+  // no caret: the words washing in show where the reply is going on
+  useLayoutEffect(() => { if (body.current) followBottom(body.current) })
   return (
     <div className="msg assistant streaming">
       <CoachAvatar ctx={ctx} size="sm" busy />
@@ -538,9 +567,7 @@ function DraftView({ draft, name, ctx }: { draft: Draft; name: string; ctx: Ctx 
         {draft.tests?.map((t) => <GenLog key={t.id} id={t.id} init={t.live} compact />)}
         <Reply text={shown} steps={draft.steps} ctx={ctx} live fade={fade} />
         {/* a running step is its own indicator; between steps and before the first word the thinking line shows */}
-        {writing
-          ? <span ref={caret} className={'flow-caret' + (flow.caught ? ' idle' : '')} aria-hidden="true" />
-          : running ? null : <Thinking phase={draft.phase} label={draft.label} since={draft.since} name={name} />}
+        {writing || running ? null : <Thinking phase={draft.phase} label={draft.label} since={draft.since} name={name} />}
       </div>
     </div>
   )
@@ -739,14 +766,15 @@ function ConvoList({ list, today, active, onOpen, onNew, ctx, reload, hideNew }:
     for (const c of list) m.set(c.date, [...(m.get(c.date) ?? []), c])
     return [...m.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1))
   }, [list])
-  const rename = async () => {
+  const rename = async (title: string) => {
     if (!edit) return
-    const t = edit.title.trim()
+    const t = title.trim(), id = edit.id
     setEdit(null)
-    if (t) { await ctx.run(api.renameConvo(edit.id, t)); reload() }
+    if (t && t !== edit.title) { await ctx.run(api.renameConvo(id, t)); reload() }
   }
   return (
     <div className="convos">
+      <RenameChat open={edit != null} title={edit?.title ?? ''} onClose={() => setEdit(null)} onSave={rename} />
       {!hideNew && <button className="btn sm convo-new" onClick={onNew}><Plus size={14} strokeWidth={1.5} />{tr('New chat for today')}</button>}
       {groups.length === 0 && <div className="empty">{tr('No conversations yet')}</div>}
       {groups.map(([d, cs]) => (
@@ -754,18 +782,10 @@ function ConvoList({ list, today, active, onOpen, onNew, ctx, reload, hideNew }:
           <div className="convo-day">{dayLabel(d, today)}</div>
           {cs.map((c) => (
             <div key={c.id} className={'convo-row' + (c.id === active ? ' on' : '')}>
-              {edit?.id === c.id ? (
-                <form className="convo-edit" onSubmit={(e) => { e.preventDefault(); rename() }}>
-                  <input className="input" autoFocus value={edit.title} maxLength={80} aria-label={tr('Conversation title')}
-                    onChange={(e) => setEdit({ ...edit, title: e.target.value })} onBlur={rename}
-                    onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEdit(null) } }} />
-                </form>
-              ) : (
-                <button className="convo-open" onClick={() => onOpen(c.id)}>
-                  <span className="convo-title">{c.title || 'Untitled'}</span>
-                  <span className="convo-meta mono">{c.count} · {c.updated_at.slice(11, 16)}</span>
-                </button>
-              )}
+              <button className="convo-open" onClick={() => onOpen(c.id)}>
+                <span className="convo-title">{c.title || tr('Untitled')}</span>
+                <span className="convo-meta mono">{c.count} · {c.updated_at.slice(11, 16)}</span>
+              </button>
               <div className="convo-act">
                 <button className="mini" title={tr('Rename')} aria-label={tr('Rename')} onClick={() => setEdit({ id: c.id, title: c.title })}><Pencil size={13} strokeWidth={1.5} /></button>
                 <Confirm label={tr('Delete conversation')} onYes={async () => { await ctx.run(api.delConvo(c.id)); if (storedConvo(ctx.meta?.today) === c.id) storeConvo(ctx.meta?.today, null); reload() }} />
@@ -1124,13 +1144,22 @@ export function CoachWindow({ grab, onDock, ...props }: Omit<PanelProps, 'floati
   </>
 }
 
+/** A stored thread, keeping the finished reply put on screen before it was stored (a negative id) when the stored
+ *  thread doesn't have it yet. */
+function withLocalReply(prev: ChatMsg[], stored: ChatMsg[]): ChatMsg[] {
+  const local = prev.filter((m) => m.id < 0 && m.role === 'assistant')
+  if (!local.length) return stored
+  const lastAsked = Math.max(0, ...stored.filter((m) => m.role === 'user').map((m) => m.id))
+  return stored.some((m) => m.role === 'assistant' && m.id > lastAsked) ? stored : [...stored, ...local]
+}
+
 export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false, onPreview, openId, floating, onFloat, onHeadDown, onTearOff }: PanelProps & {
   /** the Nix page: conversations on the left, the chat in the middle, what the coach made opens on the right */
   page?: boolean; onPreview?: (href: string) => void; openId?: number
 }) {
   const today = ctx.meta?.today
   const name = ctx.meta?.coach_name || 'Coach'
-  const [view, setView] = useState<'chat' | 'list' | 'settings'>('chat')
+  const [view, setView] = useState<'chat' | 'list'>('chat')
   // the Nix page opens on a new chat, like a fresh chat app; the side panel picks up where you left off
   const [cid, setCid] = useState<number | null>(() => (page ? null : storedConvo(today)))
   const [fresh, setFresh] = useState(page)
@@ -1148,27 +1177,65 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   const scroller = useRef<HTMLDivElement>(null)
   const busy = draft != null
   const savedId = useRef<number | null>(null) // server id of the message being sent, once stored
+  // A message shown before it was stored (a negative id) keeps that id as its React key once the stored copy takes
+  // its place, so the swap changes nothing on screen (no second entrance, no redrawn suggestions). And a reply just
+  // written here keeps what it showed while written: its steps unfolded and the cards of the tests it made.
+  const alias = useRef(new Map<number, number>())
+  const justDone = useRef(new Map<number, { tests?: Draft['tests'] }>())
+  const keyOf = (m: ChatMsg) => alias.current.get(m.id) ?? m.id
 
   // a new conversation about to start inside a project (startProjectChat)
   const [freshProject, setFreshProject] = useState<Queued['project'] | null>(null)
-  const open = useCallback((id: number | null) => { setCid(id); setFresh(id == null); setFreshProject(null); storeConvo(today, id); setView('chat') }, [today])
+  // a temporary chat: not listed, not kept, no memory notes; deleted on the server as soon as it is left (another
+  // chat opened, a new one started, the panel or the tab closed)
+  const [temp, setTemp] = useState(false)
+  const tempId = useRef<number | null>(null)
+  const dropTemp = useCallback(() => {
+    const id = tempId.current
+    tempId.current = null
+    if (id != null) { ctls.get('panel')?.abort(); api.delConvo(id).catch(() => {}) }
+  }, [])
+  const open = useCallback((id: number | null) => {
+    dropTemp(); setTemp(false)
+    setCid(id); setFresh(id == null); setFreshProject(null); storeConvo(today, id); setView('chat')
+  }, [today, dropTemp])
+  const toggleTemp = () => {
+    const on = !temp
+    open(null)
+    setTemp(on)
+    setMsgs([])
+    if (page) ctx.go({ kind: 'nix' })
+  }
+  useEffect(() => {
+    const bye = () => { if (tempId.current != null) { api.dropConvo(tempId.current); tempId.current = null } }
+    window.addEventListener('pagehide', bye)
+    return () => { window.removeEventListener('pagehide', bye); dropTemp() }
+  }, [dropTemp])
 
   const reload = useCallback(() => {
     api.convos().then((x) => {
       setList(x.convos)
       window.dispatchEvent(new Event(LIST_EV))
       setCid((c) => {
-        if (c != null && x.convos.some((k) => k.id === c)) return c
+        if (c != null && (x.convos.some((k) => k.id === c) || c === tempId.current)) return c
         return fresh ? null : x.default
       })
     }).catch(() => {})
   }, [fresh])
 
   useEffect(() => { reload() }, [ctx.version, reload])
+  // the same conversation reloaded (the app refreshes on the server's events): a reload that left before the reply
+  // was saved must not take away the finished reply shown meanwhile
+  const loadedFor = useRef<number | null>(null)
   useEffect(() => {
-    if (cid == null) { setMsgs([]); return }
+    if (cid == null) { setMsgs([]); loadedFor.current = null; return }
     let off = false
-    api.convo(cid).then((c) => { if (!off) setMsgs(c.messages) }).catch(() => { if (!off) setMsgs([]) })
+    const same = loadedFor.current === cid
+    api.convo(cid).then((c) => {
+      if (off) return
+      loadedFor.current = cid
+      setMsgs((prev) => (same ? withLocalReply(prev, c.messages) : c.messages))
+    }).catch(() => { if (!off) setMsgs([]) })
     return () => { off = true }
   }, [cid, ctx.version])
   useEffect(() => {
@@ -1178,7 +1245,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   }, [open])
   const wasBusy = useRef(busy)
   useEffect(() => {
-    if (wasBusy.current && !busy) {
+    if (wasBusy.current && !busy && tempId.current == null) {
       const id = storedConvo(today)
       reload()
       if (id != null) { setCid(id); api.convo(id).then((c) => setMsgs(c.messages)).catch(() => {}) }
@@ -1195,11 +1262,31 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     const mine: ChatMsg = { id: -d.getTime(), ts, role: 'user', display: t }
     savedId.current = null
     let got: number | null = fresh ? null : cid
-    const r = await run({ text: t, convo_id: fresh ? null : cid, new: fresh, project_id: fresh ? projectId ?? freshProject?.id ?? null : null }, mine,
-      (id, uid) => { got = id; savedId.current = uid; setFresh(false); setCid(id); storeConvo(today, id) })
-    // keep the finished reply on screen until the stored thread arrives, so nothing flickers
-    if (r) setMsgs((m) => [...m.filter((x) => x.id !== mine.id), ...(m.some((x) => x.id === savedId.current) ? [] : [mine]), { id: -d.getTime() - 1, ts, role: 'assistant', display: r.reply, steps: r.steps, followups: r.followups }])
-    endTurn()
+    const isTemp = temp
+    const r = await run({ text: t, convo_id: fresh ? null : cid, new: fresh, project_id: fresh && !isTemp ? projectId ?? freshProject?.id ?? null : null, temporary: fresh && isTemp }, mine,
+      (id, uid) => {
+        got = id; savedId.current = uid; alias.current.set(uid, mine.id); setFresh(false); setCid(id)
+        if (isTemp) tempId.current = id; else storeConvo(today, id)
+      })
+    if (r) await flowDone('panel')
+    const localId = -d.getTime() - 1
+    if (r) {
+      if (r.id) alias.current.set(r.id, localId)
+      justDone.current.set(localId, { tests: getTurn('panel').draft?.tests })
+    }
+    // the finished reply takes the place of the one playing in one and the same paint: done in two, a frame shows
+    // either both or neither (which looks like the reply flashing). It stays until the stored thread arrives.
+    flushSync(() => {
+      // the stored thread may have been reloaded while the reply played out (the server says when it's saved), and
+      // then the stored reply is already in it: the local copy goes in only when it isn't, or the reply shows twice
+      if (r) setMsgs((m) => {
+        const asked = savedId.current
+        const stored = asked != null && m.some((x) => x.role === 'assistant' && x.id > asked)
+        if (stored) return m.filter((x) => x.id !== mine.id)
+        return [...m.filter((x) => x.id !== mine.id), ...(m.some((x) => x.id === asked) ? [] : [mine]), { id: localId, ts, role: 'assistant', display: r.reply, steps: r.steps, followups: r.followups }]
+      })
+      endTurn()
+    })
     if (r) { got = r.convo_id; setCid(r.convo_id) }
     reload()
     if (got != null) api.convo(got).then((c) => setMsgs(c.messages)).catch(() => {})
@@ -1250,8 +1337,22 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
 
   const off = !hasKey || locked
   const conv = list.find((c) => c.id === cid)
+  // While a reply is on its way, the thread ends at the question: the app reloads the stored thread when the server
+  // says the reply is saved (the stream's end), and that copy must not show in full above the reply still playing out.
+  const inflight = draft ? (own.draft ? userId : other.userId) : null
+  const stored0 = inflight != null ? msgs.filter((m) => m.id <= inflight) : msgs
+  // a reply the popup just finished in this conversation, until the stored thread has it
+  const handed = !draft && cid != null ? finishedIn.get(cid) : undefined
+  // what a reply just written here (or in the popup) showed besides its text
+  const extra = (m: ChatMsg) => (handed && m.id === handed.id ? { tests: handed.tests } : justDone.current.get(keyOf(m)))
+  const stored = handed && !msgs.some((m) => m.id === handed.id) ? [...stored0, handed] : stored0
+  useEffect(() => {
+    if (!handed || cid == null || !msgs.some((m) => m.id === handed.id)) return
+    justDone.current.set(handed.id, { tests: handed.tests })   // it keeps looking the same once stored
+    finishedIn.delete(cid)
+  }, [handed, msgs, cid])
   // once the stored copy of the message has loaded, stop showing the local one
-  const shown = pending && !msgs.some((m) => m.id === userId) ? [...msgs, pending] : msgs
+  const shown = pending && !stored.some((m) => m.id === userId) ? [...stored, pending] : stored
 
   // a practice test the coach starts opens beside the chat as it is written
   const seenTests = useRef(new Set<number>())
@@ -1266,7 +1367,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     window.addEventListener(NEW_EV, f)
     return () => window.removeEventListener(NEW_EV, f)
   }, [page, open])
-  useEffect(() => { if (page && !fresh && cid != null && cid !== openId) ctx.go({ kind: 'nix', id: cid }) }, [page, fresh, cid])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (page && !fresh && !temp && cid != null && cid !== openId) ctx.go({ kind: 'nix', id: cid }) }, [page, fresh, temp, cid])  // eslint-disable-line react-hooks/exhaustive-deps
   const [me, setMe] = useState('')
   useEffect(() => { if (page) api.profile().then((p) => setMe((p.me.name || p.me.system_name || '').trim().split(/\s+/)[0] ?? '')).catch(() => {}) }, [page])
   // a Khan unit test is a full-screen sheet of its own; everything else opens beside the chat
@@ -1315,19 +1416,43 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </div>
     </form>
   )
+  // the coach's settings live in Settings → Coach (one place for them, laid out for a full page)
+  const settingsBtn = (
+    <button className="icon-btn" onClick={() => ctx.go({ kind: 'settings', section: 'coach' })} aria-label={tr('Coach settings')} title={tr('Coach settings')}><Settings2 size={16} strokeWidth={1.5} /></button>
+  )
+  const tempBtn = (
+    <button className={'icon-btn temp-btn' + (temp ? ' on' : '')} onClick={toggleTemp} disabled={busy} aria-pressed={temp}
+      aria-label={temp ? tr('Leave the temporary chat') : tr('Temporary chat')}
+      title={temp ? tr('Leave the temporary chat (it is deleted)') : tr('Temporary chat: not saved, not in the list, no memory notes')}>
+      <Ghost size={17} on={temp} />
+    </button>
+  )
+  const tempNote = (
+    <div className="temp-note" role="note">
+      <Ghost size={15} />
+      <span>{tr('Not saved and not listed; deleted as soon as you leave it. Memory notes are off.')}</span>
+    </div>
+  )
   const proj = !fresh && conv?.project_id ? { id: conv.project_id, name: conv.project ?? '' } : fresh ? freshProject : null
   const thread = <>
+    {temp && !empty && tempNote}
     {proj && <a className="convo-proj" href={`#/projects/${proj.id}`} title={tr('This chat is in the project {name}: its instructions, documents and memory apply', { name: proj.name })}>
       <FolderClosed size={13} strokeWidth={1.7} /><span>{proj.name}</span></a>}
     {conv && conv.date !== today && !fresh && <div className="convo-old t3">{tr('From {date}. Messages you send now use today\'s status', { date: fmtDate(conv.date) })}</div>}
     {shown.map((m) => (
-      <div key={m.id} className={'msg ' + m.role}>
+      <div key={keyOf(m)} className={'msg ' + m.role}>
         {m.role === 'assistant' && <CoachAvatar ctx={ctx} size="sm" />}
-        {m.role === 'assistant' ? <Reply text={m.display} steps={m.steps} ctx={ctx} /> : <UserText text={m.display} />}
+        {/* a reply sits in the same box as while it was written, so it doesn't move when the two swap */}
+        {m.role === 'assistant' ? <div className="msg-b">
+          {extra(m)?.tests?.map((t) => <GenLog key={t.id} id={t.id} init={t.live} compact />)}
+          <Reply text={m.display} steps={m.steps} ctx={ctx} unfold={!!extra(m)} />
+        </div> : <UserText text={m.display} />}
         <div className="msg-foot">
           <time className="ts" dateTime={m.ts} title={`${fmtDate(m.ts.slice(0, 10))} ${m.ts.slice(11, 16)}`}>{m.ts.slice(11, 16)}</time>
-          {m.id > 0 && !busy && (
-            <span className="msg-act">
+          {/* while a reply is written the actions are hidden, not taken out: the line keeps its height, so nothing
+              above the reply moves when they come back */}
+          {m.id > 0 && (
+            <span className={'msg-act' + (busy ? ' off' : '')} inert={busy || undefined}>
               <CopyBtn text={m.display} />
               {m === lastAsst && !locked && hasKey && <button className="mini" title={tr('Regenerate reply')} aria-label={tr('Regenerate reply')} onClick={retry}><RotateCcw size={13} strokeWidth={1.5} /></button>}
               <Confirm label={m.role === 'user' ? tr('Delete message and its reply') : tr('Delete reply')} onYes={() => del(m)} />
@@ -1336,12 +1461,12 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
         </div>
       </div>
     ))}
-    {draft && <DraftView draft={draft} name={name} ctx={ctx} />}
+    {draft && <DraftView draft={draft} name={name} ctx={ctx} turn={own.draft ? 'panel' : otherK ?? 'panel'} />}
     <div ref={end} />
   </>
   // keyed by the reply, so a new set comes in with its own entrance instead of swapping words in place
   const follow = followups.length > 0 && (
-    <div key={lastAsst?.id} className="follow" role="group" aria-label={tr('Suggested replies')}>
+    <div key={lastAsst ? keyOf(lastAsst) : 0} className="follow" role="group" aria-label={tr('Suggested replies')}>
       {followups.map((f, i) => (
         <button key={f} className="follow-b" style={{ '--i': i } as React.CSSProperties} onClick={() => sendText(f)}
           title={f + '\n' + (i === 0 && !text ? tr('Click to send · Tab puts it in the box') : tr('Click to send'))}>
@@ -1355,19 +1480,22 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     return (
       <AppLinkCtx.Provider value={take}>
         <div className="nix">
-          <section className={'nix-main' + (empty && view === 'chat' ? ' is-empty' : '')}>
+          <section className={'nix-main' + (empty && view === 'chat' ? ' is-empty' : '') + (temp ? ' is-temp' : '')}>
             <Topo calm={!(empty && view === 'chat')} />
             <div className="nix-top">
               <span className="nix-top-gap" />
-              <span className="nix-title">{view === 'settings' ? tr('Coach settings') : !empty && conv && !fresh ? (conv.title || tr('Untitled')) : ''}</span>
-              <button className={'icon-btn' + (view === 'settings' ? ' on' : '')} onClick={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))} aria-label={tr('Coach settings')} title={tr('Coach settings')}><Settings2 size={16} strokeWidth={1.5} /></button>
+              <span className="nix-title">{temp ? tr('Temporary chat') : !empty && conv && !fresh ? (conv.title || tr('Untitled')) : ''}</span>
+              {tempBtn}
+              {settingsBtn}
             </div>
-            {view === 'settings' ? <div className="msgs nix-scroll" ref={scroller}><div className="nix-col"><CoachSettingsView ctx={ctx} /></div></div>
-              : empty ? (
+            {empty ? (
                 <div className="nix-hello">
                   {ctx.meta?.coach_mascot === 'nix' ? <NixFly mood={busy ? 'think' : text ? 'look' : 'idle'} /> : <WayChan mood={busy ? 'think' : text ? 'look' : 'idle'} />}
-                  <h1 className="nix-hi">{me ? tr('{hello}, {name}', { hello: hello(), name: me }) : hello()}<span className="nix-hi-q">{tr('What are we working on?')}</span></h1>
+                  {temp
+                    ? <h1 className="nix-hi">{tr('Temporary chat')}<span className="nix-hi-q">{tr('Ask quickly. Nothing here is kept.')}</span></h1>
+                    : <h1 className="nix-hi">{me ? tr('{hello}, {name}', { hello: hello(), name: me }) : hello()}<span className="nix-hi-q">{tr('What are we working on?')}</span></h1>}
                   {composer}
+                  {temp && tempNote}
                   {hasKey && !locked
                     ? <div className="nix-sugg">{suggestions(ctx, current).map((x) => (
                         <button key={x.label} className="chip" onClick={() => pick(x)}>{x.label}</button>
@@ -1386,19 +1514,20 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   }
 
   return (
-    <aside className={'coach' + (floating ? ' floating' : '')} aria-label={tr('Coach')}>
+    <aside className={'coach' + (floating ? ' floating' : '') + (temp ? ' is-temp' : '')} aria-label={tr('Coach')}>
       <div className="coach-head" onPointerDown={floating ? onHeadDown : (e) => tearOff(e)}
         title={floating ? tr('Drag to move · resize from the corner') : onTearOff ? tr('Drag out to float') : undefined}>
         <CoachAvatar ctx={ctx} busy={busy} />
         <span className="coach-id">
           <span className="coach-name">{name}</span>
           <span className="coach-conv" title={conv?.title}>
-            {view === 'list' ? tr('Conversations') : view === 'settings' ? tr('Settings') : busy ? tr('thinking…') : fresh || !conv ? tr('New chat') : (conv.title || tr('Untitled'))}
+            {view === 'list' ? tr('Conversations') : busy ? tr('thinking…') : temp ? tr('Temporary chat') : fresh || !conv ? tr('New chat') : (conv.title || tr('Untitled'))}
           </span>
         </span>
+        {view === 'chat' && tempBtn}
         <button className={'icon-btn' + (view === 'list' ? ' on' : '')} onClick={() => setView((v) => (v === 'list' ? 'chat' : 'list'))} aria-label={tr('Conversations')} title={tr('Conversations')}><History size={16} strokeWidth={1.5} /></button>
         <button className="icon-btn" onClick={() => open(null)} aria-label={tr('New chat')} title={tr('New chat')} disabled={busy}><Plus size={16} strokeWidth={1.5} /></button>
-        <button className={'icon-btn' + (view === 'settings' ? ' on' : '')} onClick={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))} aria-label={tr('Coach settings')} title={tr('Coach settings')}><Settings2 size={16} strokeWidth={1.5} /></button>
+        {settingsBtn}
         {onFloat && (floating
           ? <button className="icon-btn" onClick={onFloat} aria-label={tr('Dock to the side')} title={tr('Dock to the side')}><PanelRightOpen size={16} strokeWidth={1.5} /></button>
           : <button className="icon-btn" onClick={onFloat} aria-label={tr('Pop out into a floating window')} title={tr('Pop out into a floating window')}><PictureInPicture2 size={16} strokeWidth={1.5} /></button>)}
@@ -1406,14 +1535,14 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </div>
 
       {view === 'list' && <div className="msgs" ref={scroller}><ConvoList list={list} today={today ?? ''} active={fresh ? null : cid} ctx={ctx} reload={reload} onOpen={open} onNew={() => open(null)} /></div>}
-      {view === 'settings' && <div className="msgs" ref={scroller}><CoachSettingsView ctx={ctx} /></div>}
 
       {view === 'chat' && <>
         <div className="msgs" ref={scroller}>
           {empty && (
             <div className="coach-hello">
               <CoachAvatar ctx={ctx} size="big" />
-              <h3 className="ch-t">{tr('{hello}. What are we working on?', { hello: hello() })}</h3>
+              <h3 className="ch-t">{temp ? tr('Temporary chat') : tr('{hello}. What are we working on?', { hello: hello() })}</h3>
+              {temp && tempNote}
               {hasKey && !locked ? <>
                 <p className="ch-n">{isTouch()
                   ? tr('{name} sees your plan, scores, repo files and sticking points. Pick one, or press and hold anything on the page and choose “Ask {name}”.', { name })
@@ -1451,7 +1580,7 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
 }) {
   const name = ctx.meta?.coach_name || 'Coach'
   const [q, setQ] = useState('')
-  const [ex, setEx] = useState<{ q: string; a: string | null; steps?: ChatStep[] }[]>([])
+  const [ex, setEx] = useState<{ q: string; a: string | null; steps?: ChatStep[]; tests?: Draft['tests'] }[]>([])
   const [convo, setConvo] = useState<number | null>(null)
   const popupKey = 'popup' + useId()
   const { draft, run, stop, end: endTurn } = useTurn(ctx, popupKey)
@@ -1500,13 +1629,21 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
     setEx((x) => [...x, { q: question, a: null }]); setQ('')
     const keep = (id: number) => { setConvo(id); if (!exam) storeConvo(ctx.meta?.today, id) }
     const r = await run(exam ? { text, convo_id: convo, new: convo == null, exam } : { text, convo_id: convo ?? storedConvo(ctx.meta?.today) }, null, keep)
-    endTurn()
-    if (r) {
-      setEx((x) => x.map((e, i) => (i === x.length - 1 ? { ...e, a: r.reply, steps: r.steps } : e)))
-      keep(r.convo_id)
-    } else {  // failed or stopped before a reply: give the question back instead of leaving it unanswered
-      setEx((x) => x.slice(0, -1)); setQ(typed)
-    }
+    if (r) await flowDone(popupKey)
+    // in one paint with the reply that played out, as in the panel
+    const tests = getTurn(popupKey).draft?.tests
+    flushSync(() => {
+      // a panel showing this conversation keeps the reply until its stored thread has it
+      if (r?.id && !exam) {
+        const now = new Date(), ts = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+        finishedIn.set(r.convo_id, { id: r.id, ts, role: 'assistant', display: r.reply, steps: r.steps, tests })
+        window.setTimeout(() => { if (finishedIn.get(r.convo_id)?.id === r.id) finishedIn.delete(r.convo_id) }, 30000)
+      }
+      endTurn()
+      if (r) setEx((x) => x.map((e, i) => (i === x.length - 1 ? { ...e, a: r.reply, steps: r.steps, tests } : e)))
+      else { setEx((x) => x.slice(0, -1)); setQ(typed) }  // failed or stopped before a reply: give the question back
+    })
+    if (r) keep(r.convo_id)
     ctx.refresh()
   }
   const toPanel = () => { if (convo) showConvo(ctx.meta?.today, convo); onOpenPanel() }
@@ -1541,10 +1678,14 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
         {ex.map((e, i) => (
           <div key={i} className="ask-ex">
             <div className="msg user">{e.q}</div>
-            {e.a != null && <div className="msg assistant"><div className="msg-b"><Reply text={e.a} steps={e.steps} ctx={ctx} onNav={onClose} /></div></div>}
+            {/* as it was while written: its steps unfolded and the cards of the tests it made */}
+            {e.a != null && <div className="msg assistant"><div className="msg-b">
+              {e.tests?.map((t) => <GenLog key={t.id} id={t.id} init={t.live} compact />)}
+              <Reply text={e.a} steps={e.steps} ctx={ctx} onNav={onClose} unfold />
+            </div></div>}
           </div>
         ))}
-        {draft && <DraftView draft={draft} name={name} ctx={ctx} />}
+        {draft && <DraftView draft={draft} name={name} ctx={ctx} turn={popupKey} />}
       </div>
       <form className="ask-compose" onSubmit={(e) => { e.preventDefault(); if (busy) stop(); else send() }}>
         <textarea ref={input} rows={1} className="ask-input" value={q} disabled={!hasKey || busy} placeholder={placeholder} aria-label={tr('Question for {name}', { name })}

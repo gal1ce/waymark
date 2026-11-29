@@ -1161,17 +1161,12 @@ button.avatar.me-pic { display: grid; place-items: center; padding: 0; border: 0
 @keyframes caret-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
 .caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; background: var(--accent); border-radius: 1px; vertical-align: -0.15em;
   animation: caret-breathe 1.2s var(--ease-io) infinite; }
-/* while a reply streams the caret rides after its last letter (DraftView places it) and glides along the line */
-.msg.streaming .msg-b { position: relative; }
-.flow-caret { position: absolute; left: 0; top: 0; width: 2px; height: 18px; border-radius: 1px; background: var(--accent); pointer-events: none;
-  transition: translate 90ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity var(--d-hover) var(--ease-out); }
-.flow-caret.idle { animation: caret-breathe 1.2s var(--ease-io) 0.5s infinite; }
 /* each new word washes in, clear and soft to sharp (Coach.tsx, fadeStep); a redrawn word resumes its fade from the
    negative delay it carries */
-@keyframes fw-in { from { opacity: 0; filter: blur(3px); } 35% { opacity: 0.55; } }
-.msg.streaming .fw { animation: fw-in 560ms var(--spring) both; animation-delay: var(--fw, 0ms); }
+@keyframes fw-in { from { opacity: 0; filter: blur(1.5px); } }
+.msg.streaming .fw { animation: fw-in 650ms cubic-bezier(0.33, 0, 0.25, 1) both; animation-delay: var(--fw, 0ms); }
 .msg.streaming .md > :last-child { margin-bottom: 0; }
-@media (prefers-reduced-motion: reduce) { .caret, .flow-caret.idle, .msg.streaming .fw { animation: none; } .flow-caret { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .caret, .msg.streaming .fw { animation: none; } }
 
 /* conversation list */
 .convos { display: flex; flex-direction: column; gap: 20px; }
@@ -1188,8 +1183,6 @@ button.avatar.me-pic { display: grid; place-items: center; padding: 0; border: 0
 .convo-meta { font-size: 11px; color: var(--t3); flex: none; }
 .convo-act { display: flex; gap: 2px; opacity: 0; transition: opacity var(--d-hover) var(--ease-out); }
 .convo-row.on .convo-act, .convo-row:focus-within .convo-act { opacity: 1; }
-.convo-edit { flex: 1; padding: 4px; }
-.convo-edit .input { width: 100%; height: 28px; }
 @media (hover: none) { .msg-act, .convo-act, .msg-foot .ts { opacity: 1; } }
 
 /* coach settings */
@@ -2501,7 +2494,9 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .md + .csteps { margin-top: 8px; }
 .csteps-l { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; position: relative; }
 .csteps-l:has(.cstep + .cstep)::before { content: ''; position: absolute; left: 10.5px; top: 12px; bottom: 12px; width: 1px; background: var(--line-strong); }
-.cstep { display: flex; align-items: center; gap: 9px; min-height: 22px; min-width: 0; animation: cstep-row 320ms var(--ease-out) both; }
+.cstep { display: flex; align-items: center; gap: 9px; min-height: 22px; min-width: 0; }
+/* steps come in only while the reply is being written: the finished reply that takes its place doesn't play them again */
+.msg.streaming .cstep { animation: cstep-row 320ms var(--ease-out) both; }
 .cstep-ic { position: relative; z-index: 1; flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
   background: var(--s-raised); border: 1px solid var(--line-strong); color: var(--t3); transition: color 200ms var(--ease-out), border-color 200ms var(--ease-out); }
 .cstep.run .cstep-ic { color: var(--accent-text); border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -2509,7 +2504,7 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .cstep.run .cstep-t { color: transparent; background: linear-gradient(90deg, var(--t2) 0%, var(--t2) 35%, var(--t1) 50%, var(--t2) 65%, var(--t2) 100%);
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; animation: shimmer 1.8s linear infinite; }
 .cstep-s { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--pos); }
-.cstep.ok .cstep-s svg { animation: tick-in 280ms var(--ease-out); }
+.msg.streaming .cstep.ok .cstep-s svg { animation: tick-in 280ms var(--ease-out); }
 .cstep.err .cstep-s { color: var(--warn); }
 .cstep-spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 .csteps-h { display: inline-flex; align-items: center; gap: 8px; height: 26px; margin-left: -4px; padding: 0 8px 0 4px; border: 0; border-radius: 999px; background: none; color: var(--t2); font: inherit; cursor: pointer; transition: background-color var(--d-hover) var(--ease-out), color var(--d-hover) var(--ease-out); }
@@ -5136,3 +5131,23 @@ html, body { overscroll-behavior: none; }
 .cs .notes { margin-bottom: 10px; }
 .cs .note-row { background: var(--s-raised); }
 .cs-add .input { flex: 1; min-width: 0; }
+
+/* a temporary chat (Coach.tsx): its toggle in the head, a quiet note on what it means, and a dashed box to type in,
+   so it never passes for a normal chat */
+.temp-btn.on { background: var(--accent-soft); color: var(--accent-text); }
+.temp-note { display: flex; align-items: center; gap: 8px; align-self: center; max-width: 560px; margin: 4px auto 12px; padding: 7px 12px;
+  border: 1px dashed var(--line-strong); border-radius: 999px; background: var(--s-card); color: var(--t2); font-size: 12.5px; line-height: 18px; text-align: left; }
+.temp-note svg { flex: none; color: var(--accent-text); }
+.coach-hello .temp-note, .nix-hello .temp-note { margin-top: 10px; }
+.is-temp .composer .cbox { border-style: dashed; }
+/* the point a right-click menu opens from (SideChats.tsx) */
+.menu-pt { position: fixed; width: 0; height: 0; pointer-events: none; }
+.rename-dlg { width: min(420px, calc(100vw - 32px)); }
+/* the temporary chat's ghost (Ghost.tsx): eyes that look around and blink; filled in while a temporary chat is open */
+.ghost { overflow: visible; }
+.ghost-eye { fill: currentColor; transform-box: fill-box; transform-origin: center; transition: transform 70ms ease-out; }
+.ghost .blink .ghost-eye { transform: scaleY(0.12); }
+.ghost-body { transition: fill var(--d-hover) var(--ease-out); }
+.ghost.on .ghost-body { fill: currentColor; }
+.ghost.on .ghost-eye { fill: var(--s-page); }
+.msg-foot .msg-act.off { visibility: hidden; }

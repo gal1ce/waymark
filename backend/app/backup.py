@@ -48,6 +48,7 @@ def export(out: Path) -> Path:
         c = sqlite3.connect(tmp_db)
         try:
             c.execute("DELETE FROM kv WHERE key IN ('lan', 'lan_devices')")
+            db.drop_temporary(c)   # temporary chats are never kept
             c.commit()
         finally:
             c.close()

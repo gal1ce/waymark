@@ -58,6 +58,7 @@ async def lifespan(app: FastAPI):
     bus.bind_loop(asyncio.get_running_loop())
     seed.seed_if_empty()
     backup.cleanup()
+    db.drop_temporary()   # a temporary chat lasts only while it is open; the last run's are gone
     # Before anything is served: a stopped server leaves timers running and tests half-written, and a day
     # left open overnight is closed here, so the morning auto-close can't race the user's first task.
     state.pause_all("server start")
@@ -440,6 +441,7 @@ class ChatIn(BaseModel):
     new: bool = False
     exam: bool = False   # asked from a graded test that is open: closed book (see agent.closed_book)
     project_id: int | None = None   # a new conversation starts inside this project
+    temporary: bool = False         # a new conversation that is kept only while it is open (never listed or backed up)
 
 
 def _chat_checks(body: ChatIn) -> tuple[str, int, bool]:
@@ -449,7 +451,19 @@ def _chat_checks(body: ChatIn) -> tuple[str, int, bool]:
     if not text:
         raise state.Refused("Empty message.")
     closed = agent.closed_book(body.exam)
-    return text[:4000], agent.prepare(body.convo_id, body.new, closed, body.project_id), closed
+    return text[:4000], agent.prepare(body.convo_id, body.new, closed, body.project_id, body.temporary), closed
+
+
+async def _name_convo(cid: int, text: str, reply: str) -> None:
+    """The model names a conversation after its first reply (coach.name_convo); the sidebar picks it up."""
+    if await coach.name_convo(cid, text, reply):
+        bus.publish("chat", {"state": "renamed", "convo": cid})
+
+
+def _after_turn(cid: int, text: str, ev: dict) -> None:
+    c = coach.convo(cid)
+    if c and c["auto_title"] and not c["temporary"]:
+        spawn(_name_convo(cid, text, ev.get("reply") or ""), "name_convo")
 
 
 @app.post("/api/chat")
@@ -460,6 +474,7 @@ async def chat_post(body: ChatIn):
         reply = await agent.chat(text, cid, closed)
     except Exception as e:
         raise HTTPException(502, f"Agent error: {e}")
+    _after_turn(cid, text, {"reply": reply})
     return {"reply": reply, "convo_id": cid}
 
 
@@ -469,6 +484,8 @@ async def chat_stream(body: ChatIn):
 
     async def gen():
         async for ev in agent.chat_events(text, cid, closed):
+            if ev["type"] == "done":
+                _after_turn(cid, text, ev)
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream",
@@ -633,6 +650,10 @@ def project_memory_delete(pid: int, mid: int):
 
 @app.delete("/api/convos/{cid}")
 def convo_delete(cid: int):
+    c = coach.convo(cid)
+    if c and c["temporary"] and cid in agent.LIVE:
+        agent.DROP.add(cid)   # left mid-reply: it goes when the reply ends
+        return {"ok": True}
     coach.delete_convo(cid)
     bus.publish("chat", {"state": "deleted"})
     return {"ok": True}

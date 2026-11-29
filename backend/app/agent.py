@@ -649,7 +649,14 @@ def closed_book(asked: bool = False) -> bool:
     return asked or bool(active_exam())
 
 
-def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: int | None = None) -> int:
+# conversations with a turn running now, and temporary ones left while theirs ran: deleted once it ends, so a turn
+# never writes into a conversation that is gone (SQLite may give its id to the next one)
+LIVE: set[int] = set()
+DROP: set[int] = set()
+
+
+def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: int | None = None,
+            temporary: bool = False) -> int:
     """Checks that can fail before a stream starts; returns the conversation id to use.
     Closed book, questions go to a conversation of their own: the day's conversation has talked about past tests
     and their right answers, which a retake may ask again."""
@@ -658,7 +665,7 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: i
         c = coach.convo(convo_id) if convo_id and not new else None
         return c["id"] if c and c["title"] == coach.CLOSED_BOOK_TITLE else coach.create_convo(coach.CLOSED_BOOK_TITLE)
     if new:
-        return coach.create_convo(project_id=project_id)
+        return coach.create_convo(project_id=None if temporary else project_id, temporary=temporary)
     if convo_id and coach.convo(convo_id):
         return convo_id
     # no id, or a stale one (deleted, or remembered by the browser from an older database): use today's
@@ -683,6 +690,11 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
     status, learning = _status_block(task)
     if closed:
         status += "\n\n" + prompts.CLOSED_BOOK
+    temp = bool((coach.convo(cid) or {}).get("temporary"))
+    if temp:
+        status += ("\n\n[TEMPORARY CHAT] The user opened a temporary chat: it is not saved and is deleted when they "
+                   "leave it. Memory notes can't be saved here (the remember tool is off); if they ask you to remember "
+                   "something, say it only works in a normal chat.")
     history = _history_messages(cid)
     uid = _save(cid, "user", user_text, user_text, tid)
     _save(cid, "system", status, "", tid, hidden=True)
@@ -730,6 +742,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
     def joined(extra: str = "") -> str:
         return "\n\n".join(t for t in [*texts, extra] if t.strip())
 
+    LIVE.add(cid)   # from here on the finally below runs
     try:
         if made:
             yield step("create_practice_test", "Writing practice test " + ", ".join(f"#{i}" for i in made))
@@ -752,7 +765,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
             buf, resp = "", None
             # a subscription may look current things up (cli.stream); never during a graded test (closed book)
             with contextlib.nullcontext() if closed else llm.web_search():
-                async for kind, val in llm.stream(system=_system(cid), messages=messages, tools=None if closed else tools(), effort=coach.settings()["effort"],
+                async for kind, val in llm.stream(system=_system(cid), messages=messages, tools=None if closed else [x for x in tools() if not (temp and x["name"] == "remember")], effort=coach.settings()["effort"],
                                                   max_tokens=max_tokens, role="chat"):
                     if kind == "restart":
                         # the provider broke off mid-reply; the next key or provider writes it again from the start
@@ -860,7 +873,12 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
         finished = True
         yield {"type": "error", "message": msg}
     finally:
-        coach.touch(cid)
+        LIVE.discard(cid)
+        if cid in DROP:
+            DROP.discard(cid)
+            coach.delete_convo(cid)
+        else:
+            coach.touch(cid)
         bus.publish("chat", {"state": "idle", "convo": cid})
 
 

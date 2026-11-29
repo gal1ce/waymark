@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, FolderClosed, FolderInput, ListFilter, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from 'lucide-react'
 import { api, fmtDate, type Convo, type Project } from './api'
 import type { Ctx } from './App'
 import { LIST_EV } from './Coach'
-import { Menu, type Item } from './menus'
+import { Dialog, Menu, type Item } from './menus'
 import { t } from './i18n'
 
 /* The sidebar's conversations, like a chat app's: what is pinned (projects and chats) on top, then the chats, which
    can be grouped (by day or by project) and sorted (by last activity or when they were started). Each row has a menu
-   on its "…": pin, rename, move to a project, delete. The first 20 show; "View all" opens the rest. */
+   on its "…" and on a right click (where the pointer is): pin, rename (in a dialog), move to a project, delete. The
+   first 20 show; "View all" opens the rest. */
 
 type Group = 'none' | 'date' | 'project'
 type Sort = 'activity' | 'created'
@@ -73,23 +75,18 @@ export function SideChats({ ctx, active, activeProject, onOpen }: {
 
   if (!list || (!list.length && !pinnedProjects.length)) return null
 
-  const rename = async () => {
+  const rename = async (title: string) => {
     if (!edit) return
-    const v = edit.title.trim()
+    const v = title.trim()
+    const id = edit.id
     setEdit(null)
-    if (v) { await ctx.run(api.renameConvo(edit.id, v)); changed() }
+    if (v && v !== edit.title) { await ctx.run(api.renameConvo(id, v)); changed() }
   }
   const remove = async (c: Convo) => {
     if (!(await ctx.confirm({ title: t('Delete this chat?'), body: c.title || t('Untitled'), action: t('Delete'), danger: true }))) return
     if (await ctx.run(api.delConvo(c.id)) !== undefined) { changed(); if (c.id === active) ctx.go({ kind: 'nix' }) }
   }
-  const row = (c: Convo) => edit?.id === c.id ? (
-    <form key={c.id} className="sc-edit" onSubmit={(e) => { e.preventDefault(); rename() }}>
-      <input className="input" autoFocus value={edit.title} maxLength={80} aria-label={t('Conversation title')}
-        onChange={(e) => setEdit({ ...edit, title: e.target.value })} onBlur={rename}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEdit(null) } }} />
-    </form>
-  ) : (
+  const row = (c: Convo) => (
     <ChatRow key={c.id} c={c} on={c.id === active} projects={projects} onOpen={() => onOpen(c.id)}
       onPin={async () => { await ctx.run(api.pinConvo(c.id, !c.pinned)); changed() }}
       onRename={() => setEdit({ id: c.id, title: c.title })}
@@ -106,6 +103,7 @@ export function SideChats({ ctx, active, activeProject, onOpen }: {
 
   return (
     <div className="side-recents sc" aria-label={t('Conversations')}>
+      <RenameChat open={edit != null} title={edit?.title ?? ''} onClose={() => setEdit(null)} onSave={rename} />
       {(pinnedProjects.length > 0 || pinnedChats.length > 0) && (
         <section className="sc-sec">
           <button className="sc-h" aria-expanded={prefs.pinnedOpen} onClick={() => set({ pinnedOpen: !prefs.pinnedOpen })}>
@@ -160,6 +158,9 @@ function ChatRow({ c, on, projects, onOpen, onPin, onRename, onMove, onDelete }:
 }) {
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
+  // a right click opens the same menu where the pointer is (anchored to a point there)
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const pt = useRef<HTMLSpanElement>(null)
   const items: Item[] = [
     { label: c.pinned ? t('Unpin') : t('Pin'), icon: c.pinned ? <PinOff size={15} strokeWidth={1.6} /> : <Pin size={15} strokeWidth={1.6} />, onSelect: onPin },
     { label: t('Rename'), icon: <Pencil size={15} strokeWidth={1.6} />, onSelect: onRename },
@@ -173,7 +174,8 @@ function ChatRow({ c, on, projects, onOpen, onPin, onRename, onMove, onDelete }:
     { label: t('Delete'), icon: <Trash2 size={15} strokeWidth={1.6} />, danger: true, onSelect: onDelete },
   ]
   return (
-    <div className={'sc-row' + (on ? ' on' : '') + (open ? ' menu' : '')}>
+    <div className={'sc-row' + (on ? ' on' : '') + (open || at ? ' menu' : '')}
+      onContextMenu={(e) => { if (e.shiftKey) return; e.preventDefault(); e.stopPropagation(); setOpen(false); setAt({ x: e.clientX, y: e.clientY }) }}>
       <button className="sc-open" onClick={onOpen} title={c.title || t('Untitled')} aria-current={on ? 'page' : undefined}>
         <span className="sc-dot" aria-hidden="true" />
         <span className="sc-t">{c.title || t('Untitled')}</span>
@@ -182,6 +184,30 @@ function ChatRow({ c, on, projects, onOpen, onPin, onRename, onMove, onDelete }:
         <MoreHorizontal size={15} strokeWidth={1.8} />
       </button>
       <Menu anchor={btn} open={open} onClose={() => setOpen(false)} items={items} label={t('Chat options')} />
+      {at && createPortal(<span ref={pt} className="menu-pt" style={{ left: at.x, top: at.y }} aria-hidden="true" />, document.body)}
+      <Menu anchor={pt} open={at != null} onClose={() => setAt(null)} items={items} label={t('Chat options')} />
     </div>
+  )
+}
+
+/** Renaming a chat: a small dialog with the name selected, Enter saves, Escape or Cancel leaves it as it was. */
+export function RenameChat({ open, title, onClose, onSave }: { open: boolean; title: string; onClose: () => void; onSave: (title: string) => void }) {
+  // the name is put in as the dialog opens (not after), so the box mounts with it and selects it
+  const [v, setV] = useState(title)
+  const [for_, setFor] = useState<string | null>(null)
+  const now = open ? title : null
+  if (now !== for_) { setFor(now); if (now != null) setV(now) }
+  const ok = v.trim().length > 0
+  return (
+    <Dialog open={open} onClose={onClose} title={t('Rename chat')} className="rename-dlg"
+      foot={<>
+        <button className="btn" onClick={onClose}>{t('Cancel')}</button>
+        <button className="btn primary" disabled={!ok} onClick={() => onSave(v)}>{t('Save')}</button>
+      </>}>
+      <form className="dlg-form" onSubmit={(e) => { e.preventDefault(); if (ok) onSave(v) }}>
+        <input className="input" autoFocus onFocus={(e) => e.currentTarget.select()} value={v} maxLength={80} aria-label={t('New chat name')} placeholder={t('New chat name')}
+          onChange={(e) => setV(e.target.value)} />
+      </form>
+    </Dialog>
   )
 }
