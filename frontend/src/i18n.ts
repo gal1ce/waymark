@@ -1169,6 +1169,12 @@ const TR = {
   'Looking at {d}': '{d} gününe bakıyor', 'Reading the last {n} days': 'Son {n} günü okuyor', 'Re-planning {d}': '{d} gününü yeniden planlıyor',
   'Writing practice test {n}': 'Alıştırma testi {n} yazılıyor', 'Reading {f}': '{f} okunuyor', 'Browsing {f}': '{f} klasörüne bakıyor',
   "Streak {n} days, {x} XP": "{n} günlük seri, {x} XP",
+  // the board's toolbar place and the turned view (Board.tsx)
+  'Move the toolbar': 'Araç çubuğunu taşı', 'Move the toolbar: drag it to an edge or a corner, or click to pick a place': 'Araç çubuğunu taşı: bir kenara ya da köşeye sürükle, ya da tıklayıp bir yer seç',
+  'Toolbar place': 'Araç çubuğunun yeri', 'or drag the grip': 'ya da tutamağı sürükle',
+  'Left side': 'Sol kenar', 'Right side': 'Sağ kenar',
+  'Turn the view left': 'Görünümü sola çevir', 'Turn the view right': 'Görünümü sağa çevir', 'Straighten the view': 'Görünümü düzelt',
+  'The view is turned {d}°: click to straighten it': 'Görünüm {d}° çevrik: düzeltmek için tıkla',
   // the right-click menu (AskMenu.tsx)
   'Explain this': 'Açıkla', 'Explain it more simply': 'Daha basit anlat', 'Quiz me on this': 'Beni bununla sına',
   'Selected text': 'Seçili metin', 'About this': 'Bunun hakkında', 'Ask something else…': 'Başka bir şey sor…', 'Ask {name}…': '{name} cevaplasın…',
