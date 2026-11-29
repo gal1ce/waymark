@@ -1570,7 +1570,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .set-head p { margin: 0; color: var(--t2); font-size: 14px; }
 .set-up { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin: 0 0 6px -6px; padding: 4px 8px 4px 4px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--t2); font: 13px var(--sans); cursor: pointer; }
 .set-up:hover { background: var(--s-hover); color: var(--t1); }
-@media (max-width: 760px) {
+/* a tablet held upright and narrower: the sections become a row of tabs above the page */
+@media (max-width: 900px) {
   .set-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .set-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; }
   .set-nav { flex-direction: row; overflow-x: auto; gap: 4px; scrollbar-width: none; }
@@ -4783,3 +4784,68 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .board-look.board-export { width: 400px; }
 .bl-actions { display: flex; gap: 6px; margin-top: 4px; }
 .bl-actions .btn[aria-busy='true'] { opacity: 0.7; }
+
+/* ------------------------------------------------------------------ tablet and phone (Tablet.tsx) */
+.lan-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; padding: 16px 0; }
+.lan-steps { margin: 0; padding-left: 20px; display: grid; gap: 12px; font-size: 13px; line-height: 20px; color: var(--t2); }
+.lan-steps li::marker { color: var(--t3); font: 500 12px var(--figs); }
+.lan-url { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 2px 2px 10px; border-radius: var(--r-ctl); background: var(--s-sunk, var(--accent-soft)); color: var(--t1); }
+.lan-url .mono { font-size: 13px; user-select: all; }
+.lan-code { display: grid; justify-items: center; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--s-card); min-width: 232px; text-align: center; }
+.lan-code.empty { color: var(--t3); padding: 28px 16px; }
+.lan-code.empty p { margin: 0 0 4px; font-size: 13px; color: var(--t2); max-width: 190px; }
+.lan-code .qr { border-radius: 10px; display: block; }
+.lan-digits { font: 600 30px/1 var(--figs); letter-spacing: 0.12em; color: var(--t1); margin-top: 6px; }
+.lan-digits span { margin-left: 0.4em; }
+.lan-left { font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.lan-alt { margin: 0 0 14px; font-size: 12px; color: var(--t3); }
+.lan-dev { display: inline-flex; align-items: center; gap: 8px; }
+.lan-dev svg { color: var(--t3); flex: none; }
+.lan-dev-acts { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 640px) { .lan-pair { grid-template-columns: minmax(0, 1fr); } .lan-code { justify-self: center; } }
+
+.pair-screen { min-height: 100dvh; display: grid; place-items: center; padding: 24px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.pair-card { width: min(440px, 100%); display: grid; justify-items: center; gap: 14px; text-align: center; padding: 40px 32px; border-radius: 20px; background: var(--s-card); border: 1px solid var(--line); box-shadow: var(--shadow-card); }
+.pair-card h1 { margin: 4px 0 0; font: 600 26px/1.2 var(--display); color: var(--t1); letter-spacing: -0.01em; }
+.pair-card p { margin: 0; font-size: 14px; line-height: 22px; color: var(--t2); }
+.pair-mark { width: 56px; height: 56px; fill: var(--t1); color: var(--t2); }
+.pair-card form { display: grid; gap: 12px; width: 100%; margin-top: 8px; }
+.pair-input { height: 64px; width: 100%; text-align: center; font: 600 34px/1 var(--figs); letter-spacing: 0.3em; padding: 0 0 0 0.3em; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--s-page, transparent); color: var(--t1); outline: none; }
+.pair-input:focus { border-color: var(--accent-edge); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pair-input::placeholder { color: var(--t3); opacity: 0.35; }
+.pair-err { color: var(--neg) !important; font-size: 13px !important; }
+.pair-foot { display: inline-flex; align-items: center; gap: 6px; font-size: 12px !important; color: var(--t3) !important; margin-top: 8px !important; }
+/* the app's own full-screen button is for touch screens (a tablet's browser bars); a computer has F11 */
+@media not (pointer: coarse) { .app-full { display: none; } }
+/* a board inside a document: a finger on its empty part scrolls the page (sideways it moves the board); on a card, or
+   with a drawing tool, the finger belongs to the board */
+.board.b-block:not(.b-full):not(.drawing) { touch-action: pan-y; }
+.board.b-block [data-item], .board.b-block [data-arrow], .board.b-block .rs-handle, .board.b-block .rs-rot { touch-action: none; }
+
+/* ------------------------------------------------------------------ touch screens: what a mouse finds by hovering
+   is shown outright (a finger can't hover), and quieter where showing all of it would crowd the page */
+@media (hover: none) {
+  .board.b-block .board-tools, .graph-zoom, .gx-del, .np-act, .wz-row-e, .paper-add, .paper-hint { opacity: 1; }
+  .shell:not(.nav-wide) .side-toggle { opacity: 1; }
+  /* between blocks: the + of the block being edited, not one between every pair */
+  .doc-row:focus-within > .doc-ins .doc-ins-btn, .doc-row:focus-within > .doc-ins::before { opacity: 1; }
+  .doc-line.cols > .col-split::after { opacity: 0.6; }
+  .note-row .convo-act { opacity: 1; }
+  /* the sidebar's recent chats: the open one shows rename and delete, beside its title rather than over it */
+  .side-recents .convo-row:not(.on) .convo-act { opacity: 0; pointer-events: none; }
+  .side-recents .convo-row.on .convo-act { opacity: 1; }
+  .side-recents .convo-row.on .convo-title { padding-right: 60px; }
+}
+
+/* narrow windows and a tablet held upright: the docked coach is a sheet over the whole screen (the panel's own
+   `position: relative` above would otherwise put it back in the grid, where it adds a column and squeezes the page) */
+@media (max-width: 860px) {
+  .shell .coach:not(.floating) { position: fixed; inset: 0; z-index: 41; border: 0; }
+  .shell .coach:not(.floating) .coach-head { cursor: default; touch-action: auto; }
+}
+@container setbody (max-width: 600px) { .layout-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .set-side { padding-top: max(10px, env(safe-area-inset-top)); } .set-back { flex: none; } }
+
+/* a touch screen: no grey flash on every tap, and pulling down at the top doesn't reload the app */
+html { -webkit-tap-highlight-color: transparent; }
+html, body { overscroll-behavior: none; }

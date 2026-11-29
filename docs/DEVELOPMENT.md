@@ -10,6 +10,8 @@ use them. Paths such as `~/quaimlres_road` below are that preset's defaults.
 
 It runs on this machine only: the server binds to `127.0.0.1` and has no login screen. Don't expose the port.
 
+The one exception is a tablet or phone (`backend/app/lan.py`, Settings → Tablet). Turned on, a second uvicorn server serves the same app on every interface, on its own port (8733, or the next free one, remembered), in the same event loop (`lifespan="off"`, no signal handlers). On that listener nothing but the page and pairing answers until a device is paired: the computer shows a 6-digit code and a QR link with a long secret, valid once for 10 minutes (five wrong codes spend it); a paired device gets a random token in an HttpOnly cookie, kept only as a hash, and is removed from the same page. The Host must be an IP address or this computer's own name (no DNS rebinding), and turning access on, installing an update and opening folders stay on the computer (`lan.LOCAL_ONLY`). Paired devices aren't put in backup files. While network access is on, the packaged program doesn't stop when its tabs close.
+
 Other web pages open in your browser can't drive it: the server only answers requests addressed to `127.0.0.1`/`localhost`, refuses state changes from other origins, and requires an `X-CTU: 1` header (sent by the UI) on every change.
 
 What it does:
@@ -441,6 +443,7 @@ The suite runs against throwaway copies (its own database, repo, `COACH.md`) and
 ```
 backend/app/
   main.py         HTTP API, request guard, SSE stream (FastAPI)
+  lan.py          network access for a tablet: the second listener, pairing, paired devices
   state.py        days, tasks, timers, scores, sticking points, day notes, math log
   planner.py      closing days (in steps), carry-over, new days, PROGRESS.md and COACH.md writes
   monitor.py      repo watcher (compile on save), git polling, idle/overtime, midnight close, retries

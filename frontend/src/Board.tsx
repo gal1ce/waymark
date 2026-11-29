@@ -1,4 +1,5 @@
 import { t as tr } from './i18n'
+import { isTouch } from './interact'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -187,6 +188,8 @@ type Drag =
   | { k: 'crop'; start: Board; id: string; dir: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'cropPan'; start: Board; id: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'marquee'; a: Pt; b: Pt }
+  /** two fingers: the board zooms about their middle and follows it */
+  | { k: 'pinch'; cam: Cam; mid: Pt; dist: number }
 
 /** An editable board: cards of text (Markdown + LaTeX), graphs and images, freehand ink, and arrows that stay
  *  attached to the cards they join. `page` fills its parent, `block` sits inside a document at a fixed height,
@@ -739,9 +742,55 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     return () => el.removeEventListener('wheel', wheel)
   }, [live])
 
+  /** a double click (or a finger's double tap): edit the text or graph under it, name an arrow, or on empty board a new
+   *  text card */
+  const dbl = (t: HTMLElement, cx: number, cy: number) => {
+    if (mode === 'scratch' || tool !== 'select') return
+    const aid = t.closest('[data-arrow]')?.getAttribute('data-arrow')
+    if (aid) { setLabelEdit(aid); return }
+    const id = t.closest('[data-item]')?.getAttribute('data-item')
+    if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph') setGraphEdit(id); return }
+    const p = toWorld(cx, cy)
+    const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
+    commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true)
+  }
+  /** the last finger tap (a touch that didn't move), to see a second one as a double tap */
+  const lastTap = useRef({ at: 0, x: 0, y: 0, dbl: 0 })
+  const tapStart = useRef<{ x: number; y: number; at: number } | null>(null)
+  const tapped = (e: React.PointerEvent) => {
+    const s0 = tapStart.current
+    tapStart.current = null
+    if ((e.target as HTMLElement).closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .board-look, input, textarea')) return
+    if (!s0 || Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 10 || performance.now() - s0.at > 350) return
+    const l = lastTap.current, now = performance.now()
+    if (now - l.at < 350 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 30) {
+      lastTap.current = { at: 0, x: 0, y: 0, dbl: now }
+      dbl(e.target as HTMLElement, e.clientX, e.clientY)
+    } else lastTap.current = { ...l, at: now, x: e.clientX, y: e.clientY }
+  }
+  /** the fingers on the board now (touch only), for pinching */
+  const fingers = useRef(new Map<number, Pt>())
+  const pinchOf = () => {
+    const [a, b2] = [...fingers.current.values()]
+    const r = box.current!.getBoundingClientRect(), k = zoomOf(box.current)
+    return { mid: { x: ((a.x + b2.x) / 2 - r.left) / k, y: ((a.y + b2.y) / 2 - r.top) / k }, dist: Math.max(1, Math.hypot(a.x - b2.x, a.y - b2.y)) }
+  }
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
+    if (e.pointerType === 'touch') {
+      if (e.isPrimary) fingers.current.clear()   // a new touch: nothing is left over from the last one
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      tapStart.current = fingers.current.size === 1 ? { x: e.clientX, y: e.clientY, at: performance.now() } : null
+      if (fingers.current.size >= 2) {
+        // a second finger: whatever the first one started is undone, and the two zoom and move the board
+        if (fingers.current.size > 2) return
+        if (drag && 'start' in drag) setB(drag.start)
+        ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+        setDrag({ k: 'pinch', cam, ...pinchOf() })
+        return
+      }
+    }
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
     setLookOpen(false); setInkOpen(false); setExportOpen(false)
     setPop(null)
@@ -810,7 +859,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       return
     }
     setSel([])
-    if (live === 'block') setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam })
+    if (live === 'block' || e.pointerType === 'touch') setDrag({ k: 'pan', sx: e.clientX, sy: e.clientY, cam })
     else setDrag({ k: 'marquee', a: p, b: p })
   }
 
@@ -834,7 +883,17 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
 
   const move = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch' && fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (!drag) return
+    if (drag.k === 'pinch') {
+      if (fingers.current.size < 2) return
+      const { mid, dist } = pinchOf(), c = drag.cam
+      const z = Math.min(3, Math.max(0.2, c.z * (dist / drag.dist)))
+      // the board point that was under the fingers' middle stays under it
+      setCam({ z, x: mid.x - ((drag.mid.x - c.x) / c.z) * z, y: mid.y - ((drag.mid.y - c.y) / c.z) * z })
+      return
+    }
+    if (e.pointerType === 'touch' && fingers.current.size > 1) return
     const p = toWorld(e.clientX, e.clientY)
     switch (drag.k) {
       case 'pan': { const k = zoomOf(box.current); setCam({ ...drag.cam, x: drag.cam.x + (e.clientX - drag.sx) / k, y: drag.cam.y + (e.clientY - drag.sy) / k }); break }
@@ -953,6 +1012,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     lastChar.current = { raw, out: neat.map((x) => x.id), at: Date.now() }
   }
   const up = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      fingers.current.delete(e.pointerId)
+      if (e.type === 'pointerup' && !fingers.current.size) tapped(e)
+      // lifting one of two pinching fingers ends the pinch; the other one does nothing until it is lifted too
+      if (drag?.k === 'pinch') { if (!fingers.current.size) setDrag(null); return }
+      if (fingers.current.size) return
+    }
     if (!drag) return
     const d = drag
     setDrag(null)
@@ -1068,7 +1134,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' ? 'crosshair' : 'default'
 
   return (
-    <div className={`board b-${mode}` + (full ? ' b-full' + (full === 'css' ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
+    <div className={`board b-${mode}` + (tool === 'pen' || tool === 'shape' || tool === 'eraser' || tool === 'arrow' ? ' drawing' : '') + (full ? ' b-full' + (full === 'css' ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
       style={{ height: mode === 'block' && !full ? height ?? 420 : undefined, ...(full && fullZoom !== 1 ? { zoom: fullZoom } : {}), cursor, ...(isHex(b.bg) ? { '--board-bg': b.bg } : {}), ...rulingVars(b, tone) } as CSSProperties}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onKeyDown={onKey} onKeyUp={(e) => { if (e.key === ' ') setSpace(false) }} onPaste={onPaste}
@@ -1088,15 +1154,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         setMenu({ x: e.clientX, y: e.clientY, at: p })
       }}
       onDoubleClick={(e) => {
-        if (mode === 'scratch' || tool !== 'select') return
-        const t = e.target as HTMLElement
-        const aid = t.closest('[data-arrow]')?.getAttribute('data-arrow')
-        if (aid) { setLabelEdit(aid); return }
-        const id = t.closest('[data-item]')?.getAttribute('data-item')
-        if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph') setGraphEdit(id); return }
-        const p = toWorld(e.clientX, e.clientY)
-        const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
-        commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true)
+        // a finger's double tap was handled already (see tapped): the browser may send its own dblclick too
+        if (performance.now() - lastTap.current.dbl < 600) return
+        dbl(e.target as HTMLElement, e.clientX, e.clientY)
       }}
       onDragOver={(e) => { if (mode !== 'scratch') e.preventDefault() }}
       onDrop={(e) => {
@@ -1104,6 +1164,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         if (!f || mode === 'scratch') return
         e.preventDefault(); addImage(f, toWorld(e.clientX, e.clientY))
       }}>
+      
       <svg className="board-defs" aria-hidden width="0" height="0">
         {/* chalk grain for text: the letters lose specks of their ink and their edges go a little rough */}
         <filter id="chalk-grain" x="-4%" y="-4%" width="108%" height="108%">
@@ -1736,7 +1797,7 @@ function BoardMenu({ x, y, onClose, children }: { x: number; y: number; onClose:
       <div className="menu-scrim" onPointerDown={onClose} />
       <CtxMenu x={x} y={y}>
         {children(onClose).filter(Boolean)}
-        <div className="ctx-foot">{tr('Shift + right click for the browser menu')}</div>
+        {!isTouch() && <div className="ctx-foot">{tr('Shift + right click for the browser menu')}</div>}
       </CtxMenu>
     </div>
   )

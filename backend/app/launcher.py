@@ -132,13 +132,19 @@ def idle_check(open_tabs: int, now: float, started: float, last_tab: float | Non
     return now - last_tab > IDLE_QUIT_S
 
 
+def _lan_on() -> bool:
+    from . import lan
+    return lan.running()
+
+
 def _watch_idle(server, open_tabs) -> None:
     started, last_tab = time.monotonic(), None
     while not server.should_exit:
         time.sleep(CHECK_EVERY_S)
         now = time.monotonic()
         n = open_tabs()
-        if n:
+        # with network access on, a tablet may come back at any time: stay up for it
+        if n or _lan_on():
             last_tab = now
         elif idle_check(n, now, started, last_tab):
             log.info("no Waymark tab open for a while: stopping (start it again to come back)")

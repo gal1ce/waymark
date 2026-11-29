@@ -43,3 +43,6 @@ export function useQuestionFocus(root: { current: HTMLElement | null }, cur: num
     el.querySelector<HTMLElement>('.q.solo input:not(:disabled), .q.solo textarea:not(:disabled)')?.focus({ preventScroll: true })
   }, [root, cur, on])
 }
+
+/** A touch screen (a tablet, a phone): no right click and no hover, so the words for them change. */
+export const isTouch = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches

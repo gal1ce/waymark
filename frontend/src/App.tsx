@@ -29,6 +29,8 @@ import { useLayout, useTheme, type Layout, type ThemePref } from './prefs'
 import { t, t as tApp, tx, useLang, type Lang } from './i18n'
 import { ConfirmDialog, NoticeBell, Toasts, type ConfirmOpts, type Toast } from './Notices'
 import CtxMenu from './CtxMenu'
+import { FullscreenButton } from './Tablet'
+import { isTouch } from './interact'
 
 export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
@@ -270,12 +272,22 @@ export default function App() {
   }, [notify, toast, refresh])
 
   useEffect(() => { const i = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(i) }, [])
+  // back from the background (a tablet woken up, another app in front): what changed meanwhile is fetched again
+  useEffect(() => {
+    let hidden = 0
+    const on = () => {
+      if (document.visibilityState === 'hidden') hidden = Date.now()
+      else if (hidden && Date.now() - hidden > 20000) { hidden = 0; refresh() }
+    }
+    document.addEventListener('visibilitychange', on)
+    return () => document.removeEventListener('visibilitychange', on)
+  }, [refresh])
 
   // activity heartbeat: tells the monitor the user is here
   useEffect(() => {
     let active = false
     const mark = () => { active = true }
-    const evs = ['keydown', 'mousemove', 'scroll', 'click']
+    const evs = ['keydown', 'mousemove', 'pointerdown', 'scroll', 'click']
     evs.forEach((e) => window.addEventListener(e, mark, { passive: true, capture: true }))
     // every 30 s: 'input' when the user did something; otherwise a plain ping that the app is still open, so a
     // running timer keeps counting while it is (and stops counting when the laptop sleeps)
@@ -389,6 +401,7 @@ export default function App() {
               <MessageSquareText size={15} strokeWidth={1.6} /><span className="ct-l">{meta?.coach_name || t('Coach')}</span>
             </button>
           )}
+          <FullscreenButton />
           <NoticeBell version={version} confirm={confirm} go={(link) => { location.hash = link }} />
           <AvatarMenu ctx={ctx} />
         </div>
@@ -484,7 +497,7 @@ export default function App() {
                 <Copy size={14} strokeWidth={1.5} />{t('Copy')}
               </button>
             )}
-            <div className="ctx-foot">{t('Shift + right click for the browser menu')}</div>
+            {!isTouch() && <div className="ctx-foot">{t('Shift + right click for the browser menu')}</div>}
           </CtxMenu>
         </>
       )}

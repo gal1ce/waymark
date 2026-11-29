@@ -15,6 +15,7 @@ import { GenLog } from './genlog'
 import { MD_CODE } from './codefmt'
 import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
+import { isTouch } from './interact'
 import { Scrollbar } from './Scrollbar'
 import { Slider } from './controls'
 import { Grid, Group, Row, useSaved } from './settingsui'
@@ -1060,7 +1061,9 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
               <CoachAvatar ctx={ctx} size="big" />
               <h3 className="ch-t">{tr('{hello}. What are we working on?', { hello: hello() })}</h3>
               {hasKey && !locked ? <>
-                <p className="ch-n">{tr('{name} sees your plan, scores, repo files and sticking points. Pick one, or right click anything on the page and choose “Ask {name}”.', { name })}</p>
+                <p className="ch-n">{isTouch()
+                  ? tr('{name} sees your plan, scores, repo files and sticking points. Pick one, or press and hold anything on the page and choose “Ask {name}”.', { name })
+                  : tr('{name} sees your plan, scores, repo files and sticking points. Pick one, or right click anything on the page and choose “Ask {name}”.', { name })}</p>
                 <div className="sugg">
                   {suggestions(ctx, current).map((x) => (
                     <button key={x.label} className="sugg-b" title={x.fill ? tr('Puts the start in the box for you to finish') : tr('Sends it now')} onClick={() => pick(x)}>
