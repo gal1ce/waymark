@@ -1218,7 +1218,7 @@ def put_goals(body: Goals):
 # ------------------------------------------------------------------ live
 @app.get("/api/stream")
 async def stream(request: Request):
-    q = bus.subscribe()
+    q = bus.subscribe((request.scope.get("server") or (None, None))[1])
 
     async def gen():
         try:
@@ -1228,6 +1228,8 @@ async def stream(request: Request):
                     break
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=20)
+                    if msg is None:      # the server is stopping
+                        break
                     yield f"data: {msg}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"

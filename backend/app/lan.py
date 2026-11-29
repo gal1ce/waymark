@@ -24,7 +24,7 @@ import socket
 import time
 from typing import Any
 
-from . import db
+from . import bus, db
 from .config import now
 
 log = logging.getLogger("ctu.lan")
@@ -216,7 +216,7 @@ async def start(app) -> None:
             db.kv_set(KEY, {**s, "port": p})
         # lifespan "off": the app's start-up already ran on the main listener
         cfg = uvicorn.Config(app, lifespan="off", log_config=None, timeout_graceful_shutdown=2)
-        server = uvicorn.Server(cfg)
+        server = bus.server(cfg, p)
         _server = server
         # Server.serve() would take over Ctrl+C from the main listener; _serve() is the same without the signal handlers
         _task = asyncio.create_task(server._serve(sockets=[sock]), name="lan")

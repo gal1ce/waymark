@@ -5,7 +5,7 @@ import asyncio
 import json
 from typing import Any
 
-_subs: set[asyncio.Queue] = set()
+_subs: dict[asyncio.Queue, int | None] = {}   # queue → the port of the listener its stream came in on
 _loop: asyncio.AbstractEventLoop | None = None
 
 
@@ -14,14 +14,40 @@ def bind_loop(loop: asyncio.AbstractEventLoop) -> None:
     _loop = loop
 
 
-def subscribe() -> asyncio.Queue:
+def subscribe(port: int | None = None) -> asyncio.Queue:
     q: asyncio.Queue = asyncio.Queue(maxsize=200)
-    _subs.add(q)
+    _subs[q] = port
     return q
 
 
 def unsubscribe(q: asyncio.Queue) -> None:
-    _subs.discard(q)
+    _subs.pop(q, None)
+
+
+def close(port: int | None = None) -> None:
+    """Ends the open streams (all, or those of one listener) so a server that is stopping isn't kept waiting for them:
+    each gets None, which its stream takes as the end. Call on the event loop."""
+    for q, p in list(_subs.items()):
+        if port is None or p == port:
+            while True:
+                try:
+                    q.put_nowait(None)
+                    break
+                except asyncio.QueueFull:
+                    q.get_nowait()
+
+
+def server(config, port: int):
+    """A uvicorn server that ends the open streams first when it stops, instead of waiting out its grace time on them
+    and then cutting them off (which logs a CancelledError)."""
+    import uvicorn
+
+    class _Server(uvicorn.Server):
+        async def shutdown(self, sockets=None):
+            close(port)
+            await super().shutdown(sockets)
+
+    return _Server(config)
 
 
 def publish(kind: str, data: Any = None) -> None:
