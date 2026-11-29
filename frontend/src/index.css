@@ -4919,3 +4919,18 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 /* a touch screen: no grey flash on every tap, and pulling down at the top doesn't reload the app */
 html { -webkit-tap-highlight-color: transparent; }
 html, body { overscroll-behavior: none; }
+
+/* ------------------------------------------------------------------ the right-click menu (AskMenu.tsx) */
+.ctxmenu:has(.am-head) { width: 292px; padding: 6px; }
+.am-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 8px; font-size: 13px; font-weight: 600; color: var(--t1); }
+.am-head .coach-av { width: 22px; height: 22px; font-size: 11px; box-shadow: none; }
+.am-quote { margin: 0 2px 6px; padding: 8px 10px; border-radius: var(--r-row); background: var(--s-hover); border-left: 2px solid var(--accent-line);
+  font-size: 12px; line-height: 17px; color: var(--t2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.am-quote-l { display: block; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t3); margin-bottom: 2px; }
+.ctxmenu button.am-item { grid-template-columns: 16px minmax(0, 1fr) auto; padding: 7px 8px 7px 10px; }
+.ctxmenu .am-item svg { color: var(--accent-text); }
+.ctxmenu .am-own svg, .ctxmenu .am-sep ~ .am-item svg { color: var(--t2); }
+.am-item kbd { font: 500 10.5px/1 var(--figs); color: var(--t3); padding: 3px 5px; border-radius: 5px; border: 1px solid var(--line); background: none; }
+.am-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+.ctxmenu:has(.am-head) .ctx-foot { border-top: 0; padding: 6px 10px 2px; font-size: 10.5px; opacity: 0.8; }
+@media (pointer: coarse) { .ctxmenu:has(.am-head) { width: 300px; } .ctxmenu button.am-item { padding: 11px 10px; } }

@@ -1087,7 +1087,8 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
 /** Small floating chat opened from the right-click menu, quoting what was clicked. Follow-ups stay in the same
  *  conversation; "Open in panel" continues it with the full history. */
 export function AskPopup({ at, ctx, page, current, hasKey, exam = false, onClose, onOpenPanel }: {
-  at: { x: number; y: number; context: string }; ctx: Ctx; page: string; current: Task | null; hasKey: boolean
+  /** preset: a question picked in the right-click menu (AskMenu), sent as soon as the popup opens */
+  at: { x: number; y: number; context: string; preset?: { label: string; prompt: string } }; ctx: Ctx; page: string; current: Task | null; hasKey: boolean
   /** a graded test is open: closed book, in a conversation of its own that the panel doesn't open */
   exam?: boolean
   onClose: () => void; onOpenPanel: () => void
@@ -1126,17 +1127,20 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, onClose
   }, [ax, ay])
   useEffect(() => { body.current?.scrollTo({ top: body.current.scrollHeight }) }, [ex.length, draft?.text, draft?.phase])
   useEffect(() => { if (!busy) input.current?.focus() }, [busy])
+  // a question picked in the menu goes at once (once: StrictMode runs effects twice)
+  const sentPreset = useRef(false)
+  useEffect(() => { if (at.preset && !sentPreset.current) { sentPreset.current = true; send(at.preset) } }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // closing the popup doesn't cancel: the reply still lands in the conversation
 
-  const send = async () => {
+  const send = async (preset?: { label: string; prompt: string }) => {
     if (busy || !hasKey) return
-    const typed = q.trim()
+    const typed = preset ? '' : q.trim()
     const blank = !typed && first && !!context && !exam  // empty question about a quote: "explain this" (not in a test)
     if (!typed && !blank) return
-    const question = typed || 'Explain this'
+    const question = preset?.label || typed || tr('Explain this')
     const quote = first && context ? context.slice(0, 600).split('\n').map((l) => `> ${l}`).join('\n') + '\n\n' : ''
     // the app's own lines are in [brackets] so the server's language detection ignores them
-    const text = (first ? `[from the ${page} page]\n` : '') + quote + (blank ? '[no question typed: explain the quoted part]' : typed)
+    const text = (first ? `[from the ${page} page]\n` : '') + quote + (preset ? preset.prompt : blank ? '[no question typed: explain the quoted part]' : typed)
     setEx((x) => [...x, { q: question, a: null }]); setQ('')
     const keep = (id: number) => { setConvo(id); if (!exam) storeConvo(ctx.meta?.today, id) }
     const r = await run(exam ? { text, convo_id: convo, new: convo == null, exam } : { text, convo_id: convo ?? storedConvo(ctx.meta?.today) }, null, keep)

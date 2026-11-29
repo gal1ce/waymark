@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ChevronRight, CircleAlert, Copy, Flame, House,
+  ChevronRight, CircleAlert, Flame, House,
   MessageSquareText, Monitor, Moon, Settings as SettingsIcon, Sun, UserRound, Zap,
 } from 'lucide-react'
 import {
@@ -28,9 +28,8 @@ import { Scrollbar } from './Scrollbar'
 import { useLayout, useTheme, type Layout, type ThemePref } from './prefs'
 import { t, t as tApp, tx, useLang, type Lang } from './i18n'
 import { ConfirmDialog, NoticeBell, Toasts, type ConfirmOpts, type Toast } from './Notices'
-import CtxMenu from './CtxMenu'
+import { AskMenu, type Preset } from './AskMenu'
 import { FullscreenButton } from './Tablet'
-import { isTouch } from './interact'
 
 export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
@@ -138,7 +137,7 @@ function Resizer({ edge, onDrag, onReset, onStep, label }: { edge: 'left' | 'rig
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.closest('input, textarea, select, [contenteditable="true"]') != null)
 
 type Menu = { x: number; y: number; context: string; selection: string }
-type Ask = { x: number; y: number; context: string }
+type Ask = { x: number; y: number; context: string; preset?: Preset }
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
@@ -487,18 +486,9 @@ export default function App() {
       {menu && (
         <>
           <div className="menu-scrim" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }} />
-          <CtxMenu x={menu.x} y={menu.y}>
-            <button role="menuitem" onClick={() => ask(menu.context, { x: menu.x, y: menu.y })}>
-              <MessageSquareText size={14} strokeWidth={1.5} />{t('Ask {name}', { name: meta?.coach_name || t('the coach') })}
-              {menu.context && <span className="ctx-peek">{menu.context.slice(0, 48)}</span>}
-            </button>
-            {menu.selection && (
-              <button role="menuitem" onClick={() => { navigator.clipboard?.writeText(menu.selection).catch(() => {}); setMenu(null) }}>
-                <Copy size={14} strokeWidth={1.5} />{t('Copy')}
-              </button>
-            )}
-            {!isTouch() && <div className="ctx-foot">{t('Shift + right click for the browser menu')}</div>}
-          </CtxMenu>
+          <AskMenu ctx={ctx} x={menu.x} y={menu.y} context={menu.context} selection={menu.selection} exam={exam}
+            onClose={() => setMenu(null)}
+            onAsk={(preset) => { setMenu(null); setAskAt({ x: menu.x, y: menu.y, context: menu.context, preset }) }} />
         </>
       )}
       {askAt && (

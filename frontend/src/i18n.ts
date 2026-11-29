@@ -1169,6 +1169,9 @@ const TR = {
   'Looking at {d}': '{d} gününe bakıyor', 'Reading the last {n} days': 'Son {n} günü okuyor', 'Re-planning {d}': '{d} gününü yeniden planlıyor',
   'Writing practice test {n}': 'Alıştırma testi {n} yazılıyor', 'Reading {f}': '{f} okunuyor', 'Browsing {f}': '{f} klasörüne bakıyor',
   "Streak {n} days, {x} XP": "{n} günlük seri, {x} XP",
+  // the right-click menu (AskMenu.tsx)
+  'Explain this': 'Açıkla', 'Explain it more simply': 'Daha basit anlat', 'Quiz me on this': 'Beni bununla sına',
+  'Selected text': 'Seçili metin', 'About this': 'Bunun hakkında', 'Ask something else…': 'Başka bir şey sor…', 'Ask {name}…': '{name} cevaplasın…',
   // tablet and phone (Tablet.tsx, backend app/lan.py)
   'Tablet': 'Tablet', 'Use Waymark on a tablet or phone at home, over Wi-Fi.': 'Waymark\'ı evde, Wi-Fi üzerinden tablette ya da telefonda kullan.',
   'Network access': 'Ağ erişimi', 'Pair a device': 'Cihaz eşleştir', 'Paired devices': 'Eşleştirilmiş cihazlar', 'Phone': 'Telefon',
