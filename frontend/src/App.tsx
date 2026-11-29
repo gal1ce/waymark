@@ -4,7 +4,7 @@ import {
   MessageSquareText, Monitor, Moon, Settings as SettingsIcon, Sun, UserRound, Zap,
 } from 'lucide-react'
 import {
-  CalendarBlank as PhCalendar, CalendarCheck as PhToday, ClipboardText as PhTests, House as PhHome, Notebook as PhNotes,
+  CalendarBlank as PhCalendar, CalendarCheck as PhToday, ClipboardText as PhTests, FolderSimple as PhProjects, House as PhHome, Notebook as PhNotes,
   NotePencil as PhNewChat, SidebarSimple as PhSidebar, TrendUp as PhProgress,
 } from '@phosphor-icons/react'
 import { api, ApiError, fmtDate, fmtDur, setWeekBase, type Day, type Meta, type Notice, type Overview, type UpdateInfo, type Xp } from './api'
@@ -17,7 +17,9 @@ import TestPage, { TestsList } from './TestPage'
 import { KhanTestPage } from './Khan'
 import Reader from './Reader'
 import BeejPage from './BeejPage'
-import { AskPopup, CoachAvatar, CoachPanel, CoachWindow, Recents, startNewChat, type Grab } from './Coach'
+import { AskPopup, CoachAvatar, CoachPanel, CoachWindow, startNewChat, type Grab } from './Coach'
+import { SideChats } from './SideChats'
+import { ProjectPage, ProjectsPage } from './Projects'
 import NixPage from './Nix'
 import Tip from './Tip'
 import Notes from './Notes'
@@ -30,11 +32,13 @@ import { t, t as tApp, tx, useLang, type Lang } from './i18n'
 import { ConfirmDialog, NoticeBell, Toasts, type ConfirmOpts, type Toast } from './Notices'
 import { AskMenu, type Preset } from './AskMenu'
 import { FullscreenButton } from './Tablet'
+import { PANEL_MS, useLeave } from './motion'
 
 export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
   | { kind: 'tests' } | { kind: 'test'; id: number } | { kind: 'profile' } | { kind: 'khanTest'; id: number }
   | { kind: 'notes'; id?: number } | { kind: 'settings'; section?: string; sub?: string } | { kind: 'setup' } | { kind: 'beej'; page: string; sec?: string }
+  | { kind: 'projects' } | { kind: 'project'; id: number }
 
 export type Ctx = {
   /** a toast; warnings and errors are also kept in the notification history */
@@ -81,6 +85,8 @@ const toHash = (v: View): string => {
     case 'settings': return v.section ? `#/settings/${v.section}` + (v.sub ? `/${v.sub}` : '') : '#/settings'
     case 'setup': return '#/setup'
     case 'beej': return `#/beej/${v.page}` + (v.sec ? `/${v.sec}` : '')
+    case 'projects': return '#/projects'
+    case 'project': return `#/projects/${v.id}`
   }
 }
 export const fromHash = (h: string): View => {
@@ -98,6 +104,7 @@ export const fromHash = (h: string): View => {
   if (a === 'settings') return { kind: 'settings', section: b, sub: c }
   if (a === 'setup') return { kind: 'setup' }
   if (a === 'beej' && b) return { kind: 'beej', page: b, sec: c }
+  if (a === 'projects') return b && Number(b) ? { kind: 'project', id: Number(b) } : { kind: 'projects' }
   // the app opens on the coach; #/overview is Home
   if (!a || a === 'nix') return { kind: 'nix', id: b ? Number(b) || undefined : undefined }
   return { kind: 'dash' }
@@ -113,6 +120,8 @@ const num = {
   set: (k: string, v: number) => { try { localStorage.setItem(k, String(Math.round(v))) } catch { /* private mode */ } },
 }
 const COACH_W = 400
+const NAV_W = 248
+const clampNav = (w: number) => Math.min(420, Math.max(200, Math.round(w)))
 const clampCoach = (w: number) => Math.min(Math.max(320, Math.min(820, window.innerWidth * 0.6)), Math.max(300, w))
 
 function Resizer({ edge, onDrag, onReset, onStep, label }: { edge: 'left' | 'right'; onDrag: (dx: number, phase: 'start' | 'move' | 'end') => void; onReset: () => void; onStep: (d: number) => void; label: string }) {
@@ -160,6 +169,10 @@ export default function App() {
   const roomy = useWide('(min-width: 1180px)')
   const [navPeek, setNavPeek] = useState(false)
   useEffect(() => store.set('ctu.navWide', navWide), [navWide])
+  // the wide sidebar's width, dragged at its edge (double-click resets it)
+  const [navW, setNavW] = useState(() => clampNav(num.get('ctu.navW', NAV_W)))
+  const navDrag0 = useRef(0)
+  useEffect(() => num.set('ctu.navW', navW), [navW])
   const [coachW, setCoachW] = useState(() => num.get('ctu.coachW', COACH_W))
   const [resizing, setResizing] = useState(false)
   const drag0 = useRef(0)
@@ -348,6 +361,11 @@ export default function App() {
   const sideCoach = coachOpen && !onNix && !coachFloat
   const navOpen = navWide && (roomy || !sideCoach || navPeek)
   const floatCoach = coachOpen && !onNix && coachFloat
+  // what closes stays a moment to animate out: the coach panel while its column folds, the menus and the dialog
+  const coachShown = useLeave(sideCoach, PANEL_MS)
+  const menuShown = useLeave(menu)
+  const askShown = useLeave(askAt)
+  const confirmShown = useLeave(asking)
 
   const ph = { size: 20 }
   const nav: { label: string; icon: ReactNode; v: View; on: boolean }[] = [
@@ -357,9 +375,10 @@ export default function App() {
     { label: t('Calendar'), icon: <PhCalendar {...ph} />, v: { kind: 'calendar' }, on: view.kind === 'calendar' || (view.kind === 'day' && !!view.date && view.date !== todayDate) },
     { label: t('Tests'), icon: <PhTests {...ph} />, v: { kind: 'tests' }, on: view.kind === 'tests' || view.kind === 'test' || view.kind === 'khanTest' },
     { label: t('Notes'), icon: <PhNotes {...ph} />, v: { kind: 'notes' }, on: view.kind === 'notes' },
+    { label: t('Projects'), icon: <PhProjects {...ph} />, v: { kind: 'projects' }, on: view.kind === 'projects' || view.kind === 'project' },
     { label: t('Progress'), icon: <PhProgress {...ph} />, v: { kind: 'progress' }, on: view.kind === 'progress' },
   ]
-  const extra: Record<string, string> = { profile: t('Profile'), settings: t('Settings'), setup: t('Plan setup'), beej: t("Beej's Guide to C") }
+  const extra: Record<string, string> = { project: t('Projects'), profile: t('Profile'), settings: t('Settings'), setup: t('Plan setup'), beej: t("Beej's Guide to C") }
   const page = nav.find((n) => n.on)?.label ?? extra[view.kind] ?? ''
   const sub = crumb ?? (view.kind === 'day' && view.date && view.date !== todayDate ? fmtDate(view.date)
     : view.kind === 'test' ? t('Test {n}', { n: view.id }) : view.kind === 'khanTest' ? t('Unit test') : null)
@@ -374,8 +393,8 @@ export default function App() {
   )
 
   return (
-    <div className={`shell nav-${layout.nav}${navOpen ? ' nav-wide' : ''} coach-${layout.coach}${sideCoach ? ' coach-on' : ''}${resizing ? ' resizing' : ''}`}
-      style={{ '--coach-w': `${sideCoach ? clampCoach(coachW) : coachW}px` } as React.CSSProperties}>
+    <div className={`shell nav-${layout.nav}${navOpen ? ' nav-wide' : ''} coach-${layout.coach}${sideCoach ? ' coach-on' : ''}${coachShown.leaving ? ' coach-leaving' : ''}${resizing ? ' resizing' : ''}`}
+      style={{ '--coach-w': `${sideCoach ? clampCoach(coachW) : coachW}px`, '--nav-w': `${navW}px` } as React.CSSProperties}>
       <header className="topbar">
         <button className="wordmark" onClick={() => go({ kind: 'dash' })} aria-label={t('Waymark, home')}>
           <BrandMark /><span className="wm-text">Way<em>mark</em></span>
@@ -429,7 +448,17 @@ export default function App() {
             </button>
           ))}
         </nav>
-        {!noPlan && <Recents ctx={ctx} active={view.kind === 'nix' ? view.id ?? null : null} onOpen={(id) => go({ kind: 'nix', id })} />}
+        {!noPlan && <SideChats ctx={ctx} active={view.kind === 'nix' ? view.id ?? null : null} activeProject={view.kind === 'project' ? view.id : null} onOpen={(id) => go({ kind: 'nix', id })} />}
+        {navOpen && wide && (
+          <Resizer edge={layout.nav === 'right' ? 'left' : 'right'} label={t('Resize the sidebar')}
+            onReset={() => setNavW(NAV_W)}
+            onStep={(d) => setNavW((w) => clampNav(w + (layout.nav === 'right' ? -d : d)))}
+            onDrag={(dx, ph) => {
+              if (ph === 'start') { navDrag0.current = navW; setResizing(true); return }
+              setNavW(clampNav(navDrag0.current + (layout.nav === 'right' ? -dx : dx)))
+              if (ph === 'end') setResizing(false)
+            }} />
+        )}
         {wide && (
           <div className="side-foot">
             {current && (
@@ -473,32 +502,35 @@ export default function App() {
           {view.kind === 'notes' && <Notes id={view.id} ctx={ctx} />}
           {view.kind === 'settings' && <SettingsView section={view.section} sub={view.sub} ctx={ctx} />}
           {view.kind === 'beej' && <BeejPage page={view.page} sec={view.sec} ctx={ctx} />}
+          {view.kind === 'projects' && <ProjectsPage ctx={ctx} />}
+          {view.kind === 'project' && <ProjectPage key={view.id} id={view.id} ctx={ctx} />}
         </main>
         <Scrollbar key={view.kind + ('id' in view ? String(view.id) : '')} target={mainRef} />
       </div>
 
-      {sideCoach && <CoachPanel ctx={ctx} current={current} hasKey={!!meta?.has_api_key} locked={exam} onClose={() => setCoachOpen(false)} onFloat={() => { setGrab(null); setCoachFloat(true) }}
+      {coachShown.item && <CoachPanel ctx={ctx} current={current} hasKey={!!meta?.has_api_key} locked={exam} onClose={() => setCoachOpen(false)} onFloat={() => { setGrab(null); setCoachFloat(true) }}
         onTearOff={(g) => { setGrab(g); setCoachFloat(true) }} />}
       {floatCoach && <CoachWindow ctx={ctx} current={current} hasKey={!!meta?.has_api_key} locked={exam} grab={grab}
         onClose={() => setCoachOpen(false)} onFloat={() => { setGrab(null); setCoachFloat(false) }}
         onDock={(side) => { setGrab(null); setCoachFloat(false); if (side !== layout.coach) setLayout({ coach: side }) }} />}
 
-      {menu && (
+      {menuShown.item && (
         <>
-          <div className="menu-scrim" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }} />
-          <AskMenu ctx={ctx} x={menu.x} y={menu.y} context={menu.context} selection={menu.selection} exam={exam}
-            onClose={() => setMenu(null)}
-            onAsk={(preset) => { setMenu(null); setAskAt({ x: menu.x, y: menu.y, context: menu.context, preset }) }} />
+          {!menuShown.leaving && <div className="menu-scrim" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }} />}
+          <AskMenu ctx={ctx} x={menuShown.item.x} y={menuShown.item.y} context={menuShown.item.context} selection={menuShown.item.selection} exam={exam}
+            leaving={menuShown.leaving} onClose={() => setMenu(null)}
+            onAsk={(preset) => { if (!menu) return; setMenu(null); setAskAt({ x: menu.x, y: menu.y, context: menu.context, preset }) }} />
         </>
       )}
-      {askAt && (
-        <AskPopup at={askAt} ctx={ctx} page={page} current={current} hasKey={!!meta?.has_api_key} exam={exam}
+      {askShown.item && (
+        <AskPopup at={askShown.item} leaving={askShown.leaving} ctx={ctx} page={page} current={current} hasKey={!!meta?.has_api_key} exam={exam}
           onClose={() => setAskAt(null)} onOpenPanel={() => { setAskAt(null); setCoachOpen(true) }} />
       )}
 
       {reader && <Reader path={reader} onClose={() => setReader(null)} />}
       <Toasts toasts={toasts} close={closeToast} open={(link) => { location.hash = link }} />
-      {asking && <ConfirmDialog opts={asking.opts} done={(ok) => { asking.resolve(ok); setAsking(null) }} />}
+      {confirmShown.item && <ConfirmDialog opts={confirmShown.item.opts} leaving={confirmShown.leaving}
+        done={(ok) => { if (!asking) return; asking.resolve(ok); setAsking(null) }} />}
       <Tip />
       {update?.latest && <UpdateScreen info={update} onClose={() => setUpdate(null)} />}
     </div>

@@ -137,17 +137,18 @@ export function NoticeBell({ version, go, confirm }: { version: number; go: (lin
 }
 
 /** The app's confirm dialog. Enter confirms, Esc cancels; a destructive action is red and not the default focus. */
-export function ConfirmDialog({ opts, done }: { opts: ConfirmOpts; done: (ok: boolean) => void }) {
+export function ConfirmDialog({ opts, done, leaving }: { opts: ConfirmOpts; done: (ok: boolean) => void; leaving?: boolean }) {
   const ok = useRef<HTMLButtonElement>(null)
   const no = useRef<HTMLButtonElement>(null)
   useEffect(() => {
+    if (leaving) return
     (opts.danger ? no : ok).current?.focus()
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(false) } }
     window.addEventListener('keydown', k, true)
     return () => window.removeEventListener('keydown', k, true)
-  }, [opts, done])
+  }, [opts, done, leaving])
   return createPortal(
-    <div className="modal-wrap" onPointerDown={(e) => { if (e.target === e.currentTarget) done(false) }}>
+    <div className={'modal-wrap' + (leaving ? ' leaving' : '')} onPointerDown={(e) => { if (e.target === e.currentTarget) done(false) }}>
       <div className="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="cf-t">
         <h2 id="cf-t" className="cf-t">{opts.title}</h2>
         {opts.body && <div className="cf-b">{opts.body}</div>}

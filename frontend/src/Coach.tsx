@@ -4,11 +4,11 @@ import Markdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkMath from 'remark-math'
 import {
-  ArrowUp, Brain, CalendarClock, CalendarDays, Check, ChevronRight, CircleAlert, ClipboardList, Copy, FileText, Flag, FolderOpen, Globe, History,
+  ArrowUp, Brain, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardList, Copy, FileText, Flag, FolderClosed, FolderOpen, Globe, History,
   ImageUp, Lock, NotebookPen, PanelRightOpen, PenLine, PictureInPicture2, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Square, StickyNote, Trash2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react'
-import { api, ApiError, fmtDate, streamChat, type ChatBody, type ChatMsg, type ChatResult, type ChatStep, type CoachSettings, type Convo, type Effort, type ReplyLanguage, type GenLive, type StreamEv, type Task } from './api'
+import { api, ApiError, fmtDate, streamChat, type AiModel, type ChatBody, type ChatMsg, type ChatResult, type ChatStep, type CoachSettings, type Convo, type Mascot, type Effort, type ReplyLanguage, type GenLive, type StreamEv, type Task } from './api'
 import type { Ctx } from './App'
 import { fixMathInMd, rehypeGluePunct } from './mathtex'
 import { GenLog } from './genlog'
@@ -17,9 +17,13 @@ import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
 import { isTouch } from './interact'
 import { Scrollbar } from './Scrollbar'
+import { reducedMotion } from './motion'
+import { Menu, type Item } from './menus'
+import { toModel } from './ModelPicker'
 import { Slider } from './controls'
-import { Grid, Group, Row, useSaved } from './settingsui'
+import { useSaved } from './settingsui'
 import { NixFly, Topo } from './Scenery'
+import { WayChan } from './WayChan'
 
 // ------------------------------------------------------------------ active conversation (per day, per browser)
 const CONVO_KEY = 'ctu.convo'
@@ -34,9 +38,20 @@ function storeConvo(today: string | undefined, id: number | null) {
   try { if (id && today) localStorage.setItem(CONVO_KEY, `${today}:${id}`); else localStorage.removeItem(CONVO_KEY) } catch { /* private mode */ }
 }
 const NEW_EV = 'ctu:newchat'
-const LIST_EV = 'ctu:convos'
+export const LIST_EV = 'ctu:convos'
 /** The sidebar's "New chat": the Nix page starts a fresh conversation. */
 export function startNewChat() { requestAnimationFrame(() => window.dispatchEvent(new Event(NEW_EV))) }
+
+/** A chat started from a project's page: the Nix page opens a new conversation inside the project and sends the first
+ *  message, so the reply streams where the conversation lives. */
+type Queued = { project: { id: number; name: string }; text: string }
+let queued: Queued | null = null
+const QUEUE_EV = 'ctu:projectchat'
+export function startProjectChat(project: Queued['project'], text: string, ctx: Ctx) {
+  queued = { project, text }
+  ctx.go({ kind: 'nix' })
+  requestAnimationFrame(() => window.dispatchEvent(new Event(QUEUE_EV)))
+}
 
 /** Tell an open panel to switch to this conversation (used by the right-click popup). */
 export function showConvo(today: string | undefined, id: number) {
@@ -49,10 +64,10 @@ export function showConvo(today: string | undefined, id: number) {
 /** On the Nix page, links to the app's own pages open beside the chat: the handler says whether it took the link. */
 export const AppLinkCtx = createContext<((href: string) => boolean) | null>(null)
 
-export function CoachMd({ text, ctx, onNav }: { text: string; ctx: Ctx; onNav?: () => void }) {
+export function CoachMd({ text, ctx, onNav, fade }: { text: string; ctx: Ctx; onNav?: () => void; fade?: FadePlugin }) {
   const take = useContext(AppLinkCtx)
   return (
-    <Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex, rehypeGluePunct]} components={{
+    <Markdown remarkPlugins={[remarkMath]} rehypePlugins={fade ? [rehypeKatex, rehypeGluePunct, fade] : [rehypeKatex, rehypeGluePunct]} components={{
       ...MD_CODE,
       a: ({ href = '', children }) => {
         if (href.startsWith('#/')) {
@@ -175,14 +190,18 @@ function useTurn(ctx: Ctx, key: string) {
   return { draft: t.draft, pending: t.pending, userId: t.userId, run, stop, end }
 }
 
-/** The coach's face: the picture set in its settings, or Nix the firefly on a night-blue disc. */
-export function CoachAvatar({ ctx, size, busy }: { ctx: Ctx; size?: 'xs' | 'sm' | 'nav' | 'big' | 'hero'; busy?: boolean }) {
-  const src = ctx.meta?.coach_avatar
+const MASCOT_AVATAR: Record<Mascot, string> = { waymark: '/girl/avatar.webp', nix: '/nix/avatar.webp' }
+
+/** The coach's face: the picture set in its settings, or the chosen mascot (Waymark-chan on a light disc, Nix the
+    firefly on a night-blue one). */
+export function CoachAvatar({ ctx, size, busy, mascot }: { ctx: Ctx; size?: 'xs' | 'sm' | 'nav' | 'big' | 'hero'; busy?: boolean; mascot?: Mascot }) {
+  const src = mascot ? null : ctx.meta?.coach_avatar
+  const m = mascot ?? ctx.meta?.coach_mascot ?? 'waymark'
   const [broken, setBroken] = useState<string | null>(null)
   const pic = src && broken !== src
   return (
-    <span className={'coach-av' + (size ? ' ' + size : '') + (busy ? ' busy' : '') + (pic ? ' pic' : ' mascot')} aria-hidden>
-      {pic ? <img src={src} alt="" draggable={false} onError={() => setBroken(src)} /> : <img src="/nix/avatar.webp" alt="" draggable={false} />}
+    <span className={'coach-av' + (size ? ' ' + size : '') + (busy ? ' busy' : '') + (pic ? ' pic' : ' mascot mascot-' + m)} aria-hidden>
+      {pic ? <img src={src} alt="" draggable={false} onError={() => setBroken(src)} /> : <img src={MASCOT_AVATAR[m]} alt="" draggable={false} />}
     </span>
   )
 }
@@ -273,10 +292,11 @@ function parts(text: string, steps: ChatStep[] | undefined): Part[] {
   return out
 }
 
-function Reply({ text, steps, ctx, live, onNav }: { text: string; steps?: ChatStep[]; ctx: Ctx; live?: boolean; onNav?: () => void }) {
-  if (!steps?.length) return text ? <div className="md"><CoachMd text={text} ctx={ctx} onNav={onNav} /></div> : null
+function Reply({ text, steps, ctx, live, onNav, fade }: { text: string; steps?: ChatStep[]; ctx: Ctx; live?: boolean; onNav?: () => void; fade?: (part: number) => FadePlugin | undefined }) {
+  if (!steps?.length) return text ? <div className="md"><CoachMd text={text} ctx={ctx} onNav={onNav} fade={fade?.(0)} /></div> : null
+  let k = 0
   return <>{parts(text, steps).map((p, i) => p.kind === 'text'
-    ? <div key={i} className="md"><CoachMd text={p.text} ctx={ctx} onNav={onNav} /></div>
+    ? <div key={i} className="md"><CoachMd text={p.text} ctx={ctx} onNav={onNav} fade={fade?.(k++)} /></div>
     : <Steps key={i} list={p.list} live={live} />)}</>
 }
 
@@ -293,21 +313,234 @@ function UserText({ text }: { text: string }) {
   )
 }
 
+// ------------------------------------------------------------------ a reply as it streams
+/** The reply as shown while it streams. Text comes off the network in bursts; shown as it lands it jumps a line at a
+ *  time and then stalls. Here what is shown follows what has arrived at an even pace: it drains the backlog over
+ *  about one gap between bursts (measured as they come), so the next burst lands before the last one has run out and
+ *  the text never stands still mid-reply. It shows whole words only: the half-word a burst ends on waits for the rest.
+ *  Opened mid-reply, it starts where the reply is instead of replaying it. `caught` is true when nothing is waiting. */
+function useFlow(target: string): { text: string; caught: boolean } {
+  const [n, setN] = useState(target.length)
+  const pos = useRef(target.length)
+  const shown = useRef(target)
+  const want = useRef(target)
+  const raf = useRef(0)
+  const gap = useRef(0.25)                 // seconds between bursts, smoothed
+  const lastIn = useRef(0)
+  want.current = target
+  useEffect(() => {
+    const now = performance.now()
+    if (lastIn.current) gap.current = gap.current * 0.7 + Math.min(1, (now - lastIn.current) / 1000) * 0.3
+    lastIn.current = now
+    // the text was rewritten (a "replace" event), not added to: go back to where the two still agree
+    const prev = shown.current
+    if (!target.startsWith(prev)) {
+      let i = 0
+      while (i < prev.length && i < target.length && prev[i] === target[i]) i++
+      pos.current = i
+      setN(i)
+    }
+    if (reducedMotion()) { pos.current = target.length; setN(target.length); return }
+    if (raf.current || pos.current >= target.length) return
+    let last = now
+    const tick = (t0: number) => {
+      const t = want.current
+      const dt = Math.min(64, t0 - last) / 1000
+      last = t0
+      // a trailing half-word (up to 24 letters) waits for its end, unless nothing more has come for a while
+      const half = t.search(/(?<=\s)\S{1,24}$/)
+      const end = half > 0 && performance.now() - lastIn.current < 700 ? half : t.length
+      const backlog = end - pos.current
+      if (backlog <= 0) {
+        // keep checking while a held-back half-word waits; stop once everything is out
+        if (end < t.length) { raf.current = requestAnimationFrame(tick); return }
+        raf.current = 0
+        return
+      }
+      const tau = Math.min(0.6, Math.max(0.12, gap.current * 1.25))
+      pos.current = Math.min(end, pos.current + Math.max(30, backlog / tau) * dt)
+      // to the end of the word the pace has reached, so a word never shows half-written
+      let cut = Math.floor(pos.current)
+      if (cut < end) {
+        const sp = t.slice(cut, end).search(/\s/)
+        cut = sp < 0 ? end : cut + sp
+        pos.current = Math.max(pos.current, cut)
+      }
+      setN((x) => (x === cut ? x : cut))
+      raf.current = requestAnimationFrame(tick)
+    }
+    raf.current = requestAnimationFrame(tick)
+  }, [target])
+  useEffect(() => () => { cancelAnimationFrame(raf.current); raf.current = 0 }, [])
+  const text = target.slice(0, n)
+  shown.current = text
+  return { text, caught: n >= target.length }
+}
+
+/** Each word of a streaming reply comes in on its own: from clear and a little soft to sharp, so new words wash in
+ *  one after another behind the caret instead of being stamped on. A rehype step (the last one, after KaTeX) wraps
+ *  the words that are still coming in a span with the fade; a word that is in wraps nothing, so the finished reply
+ *  is plain text again. Formulas and code come in as one piece.
+ *
+ *  Markdown is drawn afresh on every update, and a closing ** or a list taking shape redraws a stretch of it. So each
+ *  word remembers when it first showed (by its place in the drawn text), and a redrawn word picks its fade up where
+ *  it was (a negative animation-delay) instead of starting over. */
+const FADE_MS = 560
+type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] }
+export type FadePlugin = () => (tree: HNode) => void
+type FadeState = { total: number; batches: { from: number; t: number }[] }
+
+function fadeStep(st: FadeState): FadePlugin {
+  return () => (tree) => {
+    const now = performance.now()
+    const prev = st.total
+    st.batches = st.batches.filter((b) => now - b.t < FADE_MS)
+    const age = (i: number) => {
+      if (i >= prev) return 0
+      for (let j = st.batches.length - 1; j >= 0; j--) if (i >= st.batches[j].from) return now - st.batches[j].t
+      return Infinity
+    }
+    let i = 0
+    const len = (n: HNode): number => n.type === 'text' ? (n.value ?? '').length : (n.children ?? []).reduce((a, c) => a + len(c), 0)
+    const mark = (n: HNode, a: number) => {
+      const p = (n.properties ??= {})
+      const c = p.className
+      p.className = Array.isArray(c) ? [...c, 'fw'] : c ? [String(c), 'fw'] : ['fw']
+      p.style = `--fw:${-Math.round(a)}ms`
+    }
+    const walk = (n: HNode) => {
+      if (!n.children) return
+      const out: HNode[] = []
+      let plain = ''
+      const flush = () => { if (plain) { out.push({ type: 'text', value: plain }); plain = '' } }
+      for (const c of n.children) {
+        if (c.type === 'text') {
+          for (const w of (c.value ?? '').split(/(\s+)/)) {
+            if (!w) continue
+            const a = /^\s/.test(w) ? Infinity : age(i)
+            i += w.length
+            if (a < FADE_MS) { flush(); const sp: HNode = { type: 'element', tagName: 'span', properties: {}, children: [{ type: 'text', value: w }] }; mark(sp, a); out.push(sp) }
+            else plain += w
+          }
+          continue
+        }
+        flush()
+        const cls = c.properties?.className
+        const unit = c.type === 'element' && (c.tagName === 'pre' || c.tagName === 'code' || (Array.isArray(cls) && (cls.includes('katex') || cls.includes('katex-display'))))
+        if (unit) {
+          const a = age(i)
+          i += Math.max(1, len(c))
+          if (a < FADE_MS) mark(c, a)
+        } else walk(c)
+        out.push(c)
+      }
+      flush()
+      n.children = out
+    }
+    walk(tree)
+    if (i > prev) st.batches.push({ from: prev, t: now })
+    else if (i < prev) st.batches = st.batches.filter((b) => b.from < i)
+    st.total = i
+  }
+}
+
+/** The fade for each text part of a streaming reply (the parts between its steps count apart). */
+function useFade(): ((part: number) => FadePlugin | undefined) | undefined {
+  const states = useRef(new Map<number, FadeState>())
+  return useMemo(() => {
+    if (reducedMotion()) return undefined
+    return (part: number) => {
+      let st = states.current.get(part)
+      if (!st) { st = { total: 0, batches: [] }; states.current.set(part, st) }
+      return fadeStep(st)
+    }
+  }, [])
+}
+
+/** Where the last letter of the reply sits on screen: its box, from the end of the last text in the last block of
+ *  markdown (KaTeX's hidden MathML copy skipped). */
+function lastGlyph(host: HTMLElement): DOMRect | null {
+  const mds = host.querySelectorAll(':scope > .md')
+  const md = mds[mds.length - 1]
+  if (!md) return null
+  const ok = (n: Node) => !!n.nodeValue?.trim() && !n.parentElement?.closest('.katex-mathml')
+  const w = document.createTreeWalker(md, NodeFilter.SHOW_TEXT, { acceptNode: (n) => ok(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP })
+  let deep: Node = md
+  while (deep.lastChild) deep = deep.lastChild
+  w.currentNode = deep
+  const node = (deep.nodeType === 3 && ok(deep) ? deep : w.previousNode()) as Text | null
+  if (!node) return null
+  const v = node.nodeValue ?? ''
+  let end = v.length
+  while (end > 0 && /\s/.test(v[end - 1])) end--
+  if (!end) return null
+  const r = document.createRange()
+  r.setStart(node, end - 1)
+  r.setEnd(node, end)
+  const rects = r.getClientRects()
+  return rects[rects.length - 1] ?? r.getBoundingClientRect()
+}
+
+/** Keeps a reply in view as it grows, but only while the reader is at the bottom: scrolled up to read, they stay put.
+ *  Finds the box that scrolls (the panel's thread, the popup's body or the page) and remembers per box whether it was
+ *  at the bottom when last scrolled. */
+const pinned = new WeakMap<HTMLElement, boolean>()
+function scroller(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY
+    if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p
+  }
+  return null
+}
+function followBottom(el: HTMLElement) {
+  const box = scroller(el)
+  if (!box) return
+  if (!pinned.has(box)) {
+    pinned.set(box, true)
+    box.addEventListener('scroll', () => pinned.set(box, box.scrollHeight - box.scrollTop - box.clientHeight < 64), { passive: true })
+  }
+  if (pinned.get(box)) box.scrollTop = box.scrollHeight
+}
+
 function DraftView({ draft, name, ctx }: { draft: Draft; name: string; ctx: Ctx }) {
-  const shown = settle(draft.text)
+  const flow = useFlow(draft.text)
+  const fade = useFade()
+  const shown = settle(flow.text)
   const running = draft.steps?.some((x) => x.state === 'run')
   const lastIsStep = !!draft.steps?.length && draft.steps[draft.steps.length - 1].at >= shown.trimEnd().length
+  const writing = !running && draft.phase === 'writing' && !!shown && !lastIsStep
+  const body = useRef<HTMLDivElement>(null)
+  const caret = useRef<HTMLSpanElement>(null)
+  const lastAt = useRef<{ x: number; y: number } | null>(null)
+  // the caret sits right after the last letter and glides along the line as words come
+  useLayoutEffect(() => {
+    const host = body.current, c = caret.current
+    if (!host) return
+    followBottom(host)
+    if (!c) return
+    const g = lastGlyph(host)
+    if (!g) { c.style.opacity = '0'; lastAt.current = null; return }
+    const h = host.getBoundingClientRect()
+    const x = g.right - h.left + 2, y = g.top - h.top, lh = Math.max(14, Math.min(26, g.height))
+    // a new line, or a long piece at once (a formula, a code span): it jumps there instead of trailing behind
+    const was = lastAt.current
+    const jump = !was || Math.abs(y - was.y) > 2 || Math.abs(x - was.x) > 48
+    c.style.transition = jump ? 'none' : ''
+    c.style.translate = `${x}px ${y + (g.height - lh) / 2}px`
+    c.style.height = `${lh}px`
+    c.style.opacity = ''
+    lastAt.current = { x, y }
+  })
   return (
     <div className="msg assistant streaming">
       <CoachAvatar ctx={ctx} size="sm" busy />
-      <div className="msg-b">
+      <div className="msg-b" ref={body}>
         {draft.tests?.map((t) => <GenLog key={t.id} id={t.id} init={t.live} compact />)}
-        <Reply text={shown} steps={draft.steps} ctx={ctx} live />
+        <Reply text={shown} steps={draft.steps} ctx={ctx} live fade={fade} />
         {/* a running step is its own indicator; between steps and before the first word the thinking line shows */}
-        {running ? null
-          : draft.phase !== 'writing' || !shown || lastIsStep
-            ? <Thinking phase={draft.phase} label={draft.label} since={draft.since} name={name} />
-            : <span className="caret" aria-hidden="true" />}
+        {writing
+          ? <span ref={caret} className={'flow-caret' + (flow.caught ? ' idle' : '')} aria-hidden="true" />
+          : running ? null : <Thinking phase={draft.phase} label={draft.label} since={draft.since} name={name} />}
       </div>
     </div>
   )
@@ -375,29 +608,83 @@ function ModeChip({ current, locked, ctx }: { current: Task | null; locked: bool
   </>
 }
 
-/** The model the coach answers with and how hard it thinks, like a chat app's picker; effort changes right here. */
-function ModelEffort({ ctx }: { ctx: Ctx }) {
+/** The model the coach answers with, how hard it thinks and how long it answers: one button in the composer
+ *  ("gemini-3.5-flash-lite · Fast") that opens a menu like a chat app's. The models on top are the ones that make sense
+ *  for this provider (its fast chat model and its stronger one); "More models" lists everything it offers, with a
+ *  search. Changes are the same settings as Settings → AI providers and Coach settings, saved at once. */
+function ModelMenu({ ctx }: { ctx: Ctx }) {
   const [s, setS] = useState<CoachSettings | null>(null)
+  const [open, setOpen] = useState(false)
+  const [catalog, setCatalog] = useState<AiModel[] | null>(null)
+  const btn = useRef<HTMLButtonElement>(null)
   useEffect(() => { api.coach().then(setS).catch(() => {}) }, [ctx.version])
+  const pid = s?.provider_id ?? ''
+  useEffect(() => {
+    if (!open || !pid || catalog) return
+    api.aiModels(pid).then((r) => setCatalog(r.models.map(toModel).filter((m) => m.chat))).catch(() => setCatalog([]))
+  }, [open, pid, catalog])
+  useEffect(() => { setCatalog(null) }, [pid])
   if (!s) return null
-  const model = (s.model_active || '').replace(/^(anthropic|openai|google|meta-llama)\//, '').replace(/^claude-/, '').replace(/-\d{8}$/, '')
-  const pick = (effort: Effort) => {
-    const next = { ...s, effort }
+  const short = (id: string) => id.replace(/^(anthropic|openai|google|meta-llama|models)\//, '').replace(/^claude-/, '').replace(/-\d{8}$/, '')
+  const active = s.model_active
+  const effName = (e: Effort) => tx(s.effort_labels[e]?.split(':')[0] ?? e)
+  // the part after "Fast:" as the line's hint, starting with a capital
+  const after = (v: string | undefined) => { const x = (v ?? '').split(':').slice(1).join(':').trim(); return x ? x[0].toUpperCase() + x.slice(1) : '' }
+  const takesEffort = s.effort_levels.length > 0
+  const reload = () => api.coach().then(setS).catch(() => {})
+  const saveCoach = (b: Partial<Pick<CoachSettings, 'effort' | 'verbosity'>>) => {
+    const next = { ...s, ...b }
     setS(next)
-    ctx.run(api.saveCoach({ name: s.name, personality: s.personality, verbosity: s.verbosity, effort, model: s.model, language: s.language }))
+    ctx.run(api.saveCoach({ name: next.name, personality: next.personality, verbosity: next.verbosity, effort: next.effort, model: next.model, language: next.language }))
       .then((r) => { if (r) setS(r) })
   }
+  const pickModel = async (id: string) => {
+    if (!pid || id === active) return
+    setS({ ...s, model_active: id })
+    if (await ctx.run(api.aiPut({ models: { [pid]: { chat: id } } }))) { reload(); ctx.refresh() }
+  }
+  const pickProvider = async (id: string) => {
+    if (id === pid) return
+    const order = [id, ...s.ready.map((r) => r.id).filter((x) => x !== id)]
+    if (await ctx.run(api.aiPut({ order }))) { reload(); ctx.refresh() }
+  }
+  const k = s.models_known
+  const known = k ? [
+    { id: k.default_chat || k.chat, hint: tr('Fastest, for quick answers') },
+    { id: k.main || k.default_main, hint: tr('Stronger, for harder questions') },
+  ] : []
+  if (active && !known.some((m) => m.id === active)) known.unshift({ id: active, hint: tr('Chosen in Settings') })
+  const top = known.filter((m, i) => m.id && known.findIndex((x) => x.id === m.id) === i)
+  const items: Item[] = [
+    ...top.map((m) => ({ label: short(m.id), text: m.id, hint: m.hint, checked: m.id === active, onSelect: () => pickModel(m.id) })),
+    { sep: true },
+    { label: tr('Thinking'), value: takesEffort ? effName(s.effort) : tr('Model decides'), disabled: !takesEffort,
+      sub: s.effort_levels.map((e) => ({ label: effName(e), hint: after(tx(s.effort_labels[e])), checked: s.effort === e, onSelect: () => saveCoach({ effort: e }) })) },
+    { label: tr('Answer length'), value: tx(s.verbosity_labels[String(s.verbosity)] ?? '').split(':')[0].replace(/ \((default|varsayılan)\)/, ''),
+      sub: [1, 2, 3, 4, 5].map((v) => {
+        const full = tx(s.verbosity_labels[String(v)] ?? '')
+        return { label: full.split(':')[0].replace(/ \((default|varsayılan)\)/, ''), hint: after(full), checked: s.verbosity === v, onSelect: () => saveCoach({ verbosity: v }) }
+      }) },
+    { label: tr('More models'), value: catalog ? String(catalog.length) : undefined,
+      sub: catalog === null ? [{ label: tr('Loading the list…'), disabled: true }]
+        : catalog.length === 0 ? [{ label: tr('This provider gave no list'), disabled: true }]
+        : catalog.map((m) => ({ label: m.name && m.name !== m.id ? m.name : short(m.id), text: m.id + ' ' + m.name, hint: m.name && m.name !== m.id ? m.id : undefined,
+            value: m.free ? tr('free') : undefined, checked: m.id === active, onSelect: () => pickModel(m.id) })) },
+    ...(s.ready.length > 1 ? [{ label: tr('Provider'), value: s.provider,
+      sub: s.ready.map((r) => ({ label: r.label, checked: r.id === pid, onSelect: () => pickProvider(r.id) })) } as Item] : []),
+  ]
   return (
-    <span className="cbar-model" title={tr('Coach model and thinking effort (Coach settings has the rest)')}>
-      {model && <span className="cbar-name">{model}</span>}
-      <label className="cbar-eff">
-        <span className="sr-only">{tr('Thinking effort')}</span>
-        <select value={s.effort} onChange={(e) => pick(e.target.value as Effort)}>
-          {/* the name only ("Fast"); what it means is the option's tooltip and in Coach settings */}
-          {(Object.keys(s.effort_labels) as Effort[]).map((k) => <option key={k} value={k} title={tx(s.effort_labels[k])}>{tx(s.effort_labels[k].split(':')[0])}</option>)}
-        </select>
-      </label>
-    </span>
+    <>
+      <button ref={btn} type="button" className={'cbar-model' + (open ? ' open' : '')} onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu" aria-expanded={open} title={tr('Model, thinking and answer length')}>
+        {active && <span className="cbar-name">{short(active)}</span>}
+        {takesEffort && <span className="cbar-eff">{effName(s.effort)}</span>}
+        <ChevronDown size={13} strokeWidth={1.8} className="cbar-chev" />
+      </button>
+      <Menu anchor={btn} open={open} onClose={() => setOpen(false)} items={items} label={tr('Model and thinking')} className="model-menu" align="end"
+        foot={<>{s.provider && <span>{tr('Answering with {provider}.', { provider: s.provider })} </span>}
+          <a href="#/settings/ai" onClick={() => setOpen(false)}>{tr('All AI settings')}</a></>} />
+    </>
   )
 }
 
@@ -493,8 +780,30 @@ function ConvoList({ list, today, active, onOpen, onNew, ctx, reload, hideNew }:
 
 // ------------------------------------------------------------------ settings
 
-function AvatarField({ ctx }: { ctx: Ctx }) {
-  const name = ctx.meta?.coach_name || 'Coach'
+const MASCOTS: { id: Mascot; name: string; line: string }[] = [
+  { id: 'waymark', name: 'Waymark-chan', line: 'Hand-drawn; changes pose with what you do' },
+  { id: 'nix', name: 'Nix', line: 'The firefly that lights the trail' },
+]
+
+/** Who stands on the coach's page: a card per mascot with its picture. */
+function MascotTiles({ ctx }: { ctx: Ctx }) {
+  const cur = ctx.meta?.coach_mascot ?? 'waymark'
+  const pick = async (m: Mascot) => { if (m !== cur && await ctx.run(api.coachMascot(m))) ctx.refresh() }
+  return (
+    <div className="cs-mascots" role="radiogroup" aria-label={tr('Mascot')}>
+      {MASCOTS.map((m) => (
+        <button key={m.id} type="button" role="radio" aria-checked={cur === m.id} className={'cs-mascot' + (cur === m.id ? ' on' : '')} onClick={() => pick(m.id)}>
+          <CoachAvatar ctx={ctx} size="big" mascot={m.id} />
+          <span className="cs-mascot-b"><b>{m.name}</b><span>{tx(m.line)}</span></span>
+          {cur === m.id && <Check className="cs-mascot-ok" size={14} strokeWidth={2.2} />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A picture of one's own, used instead of the mascot's next to the coach's replies. */
+function PictureRow({ ctx }: { ctx: Ctx }) {
   const has = !!ctx.meta?.coach_avatar
   const [busy, setBusy] = useState(false)
   const choose = () => {
@@ -511,13 +820,17 @@ function AvatarField({ ctx }: { ctx: Ctx }) {
     inp.click()
   }
   return (
-    <Row label={tr('Picture')} hint={tr('Shown next to {name}\'s replies. Any image; it\'s cut to a circle', { name })}>
-      <span className="av-row">
-        <CoachAvatar ctx={ctx} size="big" busy={busy} />
+    <div className="cs-row cs-pic">
+      <div className="cs-rl">
+        <span className="cs-t">{tr('Your own picture')}</span>
+        <div className="cs-h">{tr('Optional. Shown next to the replies instead of the mascot; any image, cut to a circle')}</div>
+      </div>
+      <span className="cs-pic-a">
+        {has && <CoachAvatar ctx={ctx} size="sm" busy={busy} />}
         <button type="button" className="btn sm" onClick={choose} disabled={busy}><ImageUp size={14} strokeWidth={1.6} />{has ? tr('Change') : tr('Upload')}</button>
         {has && <button type="button" className="btn ghost sm" disabled={busy} onClick={async () => { if (await ctx.run(api.coachAvatarDelete())) ctx.refresh() }}>{tr('Remove')}</button>}
       </span>
-    </Row>
+    </div>
   )
 }
 
@@ -550,52 +863,72 @@ export function CoachSettingsView({ ctx, split }: { ctx: Ctx; split?: boolean })
   }
   const memo = async (p: Promise<CoachSettings>) => { const x = await ctx.run(p); if (x) setS(x); return x }
   const length = ['', 'terse', 'short', 'moderate', 'detailed', 'thorough']
-  const nameGroup = (
-      <Group title={tr('Name and picture')} saved={saved}>
-        <AvatarField ctx={ctx} />
-        <Row label={tr('Name')} htmlFor={ids + 'n'}>
-          <input id={ids + 'n'} className="input sr-in" value={form.name} maxLength={32} onChange={(e) => setForm({ ...form, name: e.target.value })}
-            onBlur={() => { if (!form.name.trim()) setForm({ ...form, name: s.name }); else if (form.name !== s.name) commit({}) }}
-            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
-        </Row>
-      </Group>
-  )
-  const repliesGroup = (
-      <Group title={tr('How it replies')}>
-        <Row label={<>{tr('Reply length')} <span className="t3">· {tx(length[form.verbosity])}</span></>} hint={s.verbosity_labels[String(form.verbosity)]} stack>
+  const model = s.provider ? `${s.provider} · ${s.model_active || tr('no model chosen')}` : tr('No AI provider is set up')
+  // Settings → Coach and the coach panel's own settings: the same cards, one under the other
+  return (
+    <div className={'cs' + (split ? ' wide' : '')}>
+      <section className="cs-card cs-hero" aria-label={tr('Name and picture')}>
+        <div className="cs-id">
+          <CoachAvatar ctx={ctx} size="hero" />
+          <div className="cs-id-b">
+            <input className="cs-name" value={form.name} maxLength={32} aria-label={tr('Name')} spellCheck={false}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              onBlur={() => { if (!form.name.trim()) setForm({ ...form, name: s.name }); else if (form.name !== s.name) commit({}) }}
+              onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+            <div className="cs-model">
+              <span className="mono" title={tr('Each provider has its own coach model; choose it under AI providers.')}>{model}</span>
+              <button type="button" className="cs-link" onClick={() => ctx.go({ kind: 'settings', section: 'ai' })}>{tr('Change')}</button>
+            </div>
+          </div>
+          {saved && <span className="sg-saved cs-saved" role="status"><Check size={13} strokeWidth={2.2} />{tr('Saved')}</span>}
+        </div>
+        <div className="cs-sec">
+          <span className="cs-t">{tr('Mascot')}</span>
+          <MascotTiles ctx={ctx} />
+        </div>
+        <PictureRow ctx={ctx} />
+      </section>
+
+      <section className="cs-card" aria-label={tr('How it replies')}>
+        <h2 className="cs-ct">{tr('How it replies')}</h2>
+        <div className="cs-row stack">
+          <div className="cs-rl"><span className="cs-t">{tr('Reply length')}</span><span className="cs-v">{tx(length[form.verbosity])}</span></div>
           <Slider label={tr('Reply length')} min={1} max={5} value={form.verbosity} valueText={length[form.verbosity]} onChange={(v) => later({ verbosity: v })} />
           <div className="range-ends t3"><span>{tr('Terse')}</span><span>{tr('Detailed')}</span></div>
-        </Row>
-        <Row label={tr('Reply language')} hint={tx(s.language_labels[form.language] ?? '')}>
+          <div className="cs-h">{s.verbosity_labels[String(form.verbosity)]}</div>
+        </div>
+        <div className="cs-row">
+          <div className="cs-rl"><span className="cs-t">{tr('Reply language')}</span><div className="cs-h">{tx(s.language_labels[form.language] ?? '')}</div></div>
           <div className="seg" role="radiogroup" aria-label={tr('Reply language')}>
             {(['auto', 'tr', 'en'] as ReplyLanguage[]).map((l) => (
               <button key={l} type="button" role="radio" aria-checked={form.language === l} className={form.language === l ? 'on' : ''}
                 onClick={() => commit({ language: l })}>{{ auto: tr('Auto'), tr: 'Türkçe', en: 'English' }[l]}</button>
             ))}
           </div>
-        </Row>
-        <Row label={tr('Thinking')} hint={tx(s.effort_labels[form.effort] ?? '')} stack>
+        </div>
+        <div className="cs-row stack">
+          <div className="cs-rl"><span className="cs-t">{tr('Thinking')}</span></div>
           <div className="seg" role="radiogroup" aria-label={tr('Thinking effort')}>
             {(['low', 'medium', 'high', 'xhigh', 'max'] as Effort[]).map((e) => (
               <button key={e} type="button" role="radio" aria-checked={form.effort === e} className={form.effort === e ? 'on' : ''}
                 onClick={() => commit({ effort: e })}>{{ low: tr('Fast'), medium: tr('Balanced'), high: tr('Deep'), xhigh: tr('Deeper'), max: tr('Max') }[e]}</button>
             ))}
           </div>
-        </Row>
-        <Row label={tr('Personality')} htmlFor={ids + 'p'} hint={tr('Tone only. The core rules always win: no code or solutions, the 30-minute hint rule, thresholds')} stack>
-          <textarea id={ids + 'p'} className="input" rows={3} maxLength={1200} value={form.personality}
-            placeholder={tr('e.g. Dry humour, calls me out when I procrastinate, uses football analogies')}
-            onChange={(e) => setForm({ ...form, personality: e.target.value })} onBlur={() => { if (form.personality !== s.personality) commit({}) }} />
-        </Row>
-        <Row label={tr('Model')} hint={tr('Each provider has its own coach model; choose it under AI providers.')}>
-          <span className="sr-v mono">{s.provider ? `${s.provider} · ${s.model_active || tr('no model chosen')}` : tr('No AI provider is set up')}</span>
-          <button type="button" className="btn ghost sm" onClick={() => ctx.go({ kind: 'settings', section: 'ai' })}>{tr('Change')}</button>
-        </Row>
-      </Group>
-  )
-  const memoryGroup = (
-      <Group title={<>{tr('Memory')} <span className="t3 mono sg-count">{s.memory.length}/50</span></>}
-        note={tr('Facts and preferences the coach keeps in mind in every conversation. You can also say "remember that…" in chat')}>
+          <div className="cs-h">{tx(s.effort_labels[form.effort] ?? '')}</div>
+        </div>
+      </section>
+
+      <section className="cs-card" aria-label={tr('Personality')}>
+        <h2 className="cs-ct"><label htmlFor={ids + 'p'}>{tr('Personality')}</label><span className="cs-n mono">{form.personality.length}/1200</span></h2>
+        <p className="cs-h cs-lead">{tr('Tone only. The core rules always win: no code or solutions, the 30-minute hint rule, thresholds')}</p>
+        <textarea id={ids + 'p'} className="input cs-text" rows={4} maxLength={1200} value={form.personality}
+          placeholder={tr('e.g. Dry humour, calls me out when I procrastinate, uses football analogies')}
+          onChange={(e) => setForm({ ...form, personality: e.target.value })} onBlur={() => { if (form.personality !== s.personality) commit({}) }} />
+      </section>
+
+      <section className="cs-card" aria-label={tr('Memory')}>
+        <h2 className="cs-ct">{tr('Memory')}<span className="cs-n mono">{s.memory.length}/50</span></h2>
+        <p className="cs-h cs-lead">{tr('Facts and preferences the coach keeps in mind in every conversation. You can also say "remember that…" in chat')}</p>
         {s.memory.length > 0 && (
           <div className="notes">
             {s.memory.map((n) => (
@@ -623,15 +956,13 @@ export function CoachSettingsView({ ctx, split }: { ctx: Ctx; split?: boolean })
             ))}
           </div>
         )}
-        <form className="inline-form sg-add" onSubmit={async (e) => { e.preventDefault(); if (note.trim() && await memo(api.addNote(note))) setNote('') }}>
+        <form className="inline-form cs-add" onSubmit={async (e) => { e.preventDefault(); if (note.trim() && await memo(api.addNote(note))) setNote('') }}>
           <input className="input" value={note} maxLength={400} placeholder={tr('Add a note, e.g. I learn faster with diagrams')} aria-label={tr('New memory note')} onChange={(e) => setNote(e.target.value)} />
           <button className="btn sm" disabled={!note.trim()}><Plus size={14} strokeWidth={1.5} />{tr('Add')}</button>
         </form>
-      </Group>
+      </section>
+    </div>
   )
-  // Settings → Coach: what it says and remembers wide, who it is beside; the coach panel: one under the other
-  if (split) return <Grid>{nameGroup}{repliesGroup}{memoryGroup}</Grid>
-  return <div className="settings">{nameGroup}{repliesGroup}{memoryGroup}</div>
 }
 
 // ------------------------------------------------------------------ suggestions
@@ -818,7 +1149,9 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   const busy = draft != null
   const savedId = useRef<number | null>(null) // server id of the message being sent, once stored
 
-  const open = useCallback((id: number | null) => { setCid(id); setFresh(id == null); storeConvo(today, id); setView('chat') }, [today])
+  // a new conversation about to start inside a project (startProjectChat)
+  const [freshProject, setFreshProject] = useState<Queued['project'] | null>(null)
+  const open = useCallback((id: number | null) => { setCid(id); setFresh(id == null); setFreshProject(null); storeConvo(today, id); setView('chat') }, [today])
 
   const reload = useCallback(() => {
     api.convos().then((x) => {
@@ -852,15 +1185,17 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     }
     wasBusy.current = busy
   }, [busy, today, reload])
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs.length, pending, draft?.text, draft?.phase, view])
+  // a new message (yours, or the reply starting or ending) brings the thread to its end; while the reply streams,
+  // DraftView keeps it there unless you scrolled up to read
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs.length, pending, !!draft, view])
 
-  const sendText = async (t: string) => {
+  const sendText = async (t: string, projectId?: number) => {
     if (!t || busy || locked) return
     const d = new Date(), ts = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
     const mine: ChatMsg = { id: -d.getTime(), ts, role: 'user', display: t }
     savedId.current = null
     let got: number | null = fresh ? null : cid
-    const r = await run({ text: t, convo_id: fresh ? null : cid, new: fresh }, mine,
+    const r = await run({ text: t, convo_id: fresh ? null : cid, new: fresh, project_id: fresh ? projectId ?? freshProject?.id ?? null : null }, mine,
       (id, uid) => { got = id; savedId.current = uid; setFresh(false); setCid(id); storeConvo(today, id) })
     // keep the finished reply on screen until the stored thread arrives, so nothing flickers
     if (r) setMsgs((m) => [...m.filter((x) => x.id !== mine.id), ...(m.some((x) => x.id === savedId.current) ? [] : [mine]), { id: -d.getTime() - 1, ts, role: 'assistant', display: r.reply, steps: r.steps, followups: r.followups }])
@@ -870,6 +1205,22 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     if (got != null) api.convo(got).then((c) => setMsgs(c.messages)).catch(() => {})
   }
   const send = () => { const t = text.trim(); if (!t) return; setText(''); sendText(t) }
+  const sendRef = useRef(sendText)
+  sendRef.current = sendText
+  useEffect(() => {
+    if (!page) return
+    const take = () => {
+      const q = queued
+      if (!q) return
+      queued = null
+      open(null)
+      setFreshProject(q.project)
+      requestAnimationFrame(() => sendRef.current(q.text, q.project.id))
+    }
+    take()
+    window.addEventListener(QUEUE_EV, take)
+    return () => window.removeEventListener(QUEUE_EV, take)
+  }, [page, open])
 
   const lastUser = [...msgs].reverse().find((m) => m.role === 'user')
   const lastAsst = msgs.length && msgs[msgs.length - 1].role === 'assistant' ? msgs[msgs.length - 1] : null
@@ -956,7 +1307,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       <div className="cbar">
         <ModeChip current={current} locked={locked} ctx={ctx} />
         <span className="cbar-gap" />
-        {hasKey && <ModelEffort ctx={ctx} />}
+        {hasKey && <ModelMenu ctx={ctx} />}
         {busy
           ? <button className="send stop" type="submit" aria-label={tr('Stop')} title={tr('Stop')}><Square size={12} strokeWidth={2.4} fill="currentColor" /></button>
           : <button className={'send' + (text.trim() && !off ? ' on' : '')} type="submit" disabled={off || !text.trim()} aria-label={tr('Send')} title={tr('Send  Enter')}><ArrowUp size={16} strokeWidth={2} /></button>}
@@ -964,7 +1315,10 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </div>
     </form>
   )
+  const proj = !fresh && conv?.project_id ? { id: conv.project_id, name: conv.project ?? '' } : fresh ? freshProject : null
   const thread = <>
+    {proj && <a className="convo-proj" href={`#/projects/${proj.id}`} title={tr('This chat is in the project {name}: its instructions, documents and memory apply', { name: proj.name })}>
+      <FolderClosed size={13} strokeWidth={1.7} /><span>{proj.name}</span></a>}
     {conv && conv.date !== today && !fresh && <div className="convo-old t3">{tr('From {date}. Messages you send now use today\'s status', { date: fmtDate(conv.date) })}</div>}
     {shown.map((m) => (
       <div key={m.id} className={'msg ' + m.role}>
@@ -1011,7 +1365,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
             {view === 'settings' ? <div className="msgs nix-scroll" ref={scroller}><div className="nix-col"><CoachSettingsView ctx={ctx} /></div></div>
               : empty ? (
                 <div className="nix-hello">
-                  <NixFly mood={busy ? 'think' : text ? 'look' : 'idle'} />
+                  {ctx.meta?.coach_mascot === 'nix' ? <NixFly mood={busy ? 'think' : text ? 'look' : 'idle'} /> : <WayChan mood={busy ? 'think' : text ? 'look' : 'idle'} />}
                   <h1 className="nix-hi">{me ? tr('{hello}, {name}', { hello: hello(), name: me }) : hello()}<span className="nix-hi-q">{tr('What are we working on?')}</span></h1>
                   {composer}
                   {hasKey && !locked
@@ -1086,11 +1440,13 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
 
 /** Small floating chat opened from the right-click menu, quoting what was clicked. Follow-ups stay in the same
  *  conversation; "Open in panel" continues it with the full history. */
-export function AskPopup({ at, ctx, page, current, hasKey, exam = false, onClose, onOpenPanel }: {
+export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving, onClose, onOpenPanel }: {
   /** preset: a question picked in the right-click menu (AskMenu), sent as soon as the popup opens */
   at: { x: number; y: number; context: string; preset?: { label: string; prompt: string } }; ctx: Ctx; page: string; current: Task | null; hasKey: boolean
   /** a graded test is open: closed book, in a conversation of its own that the panel doesn't open */
   exam?: boolean
+  /** closed, on its way out (motion.ts) */
+  leaving?: boolean
   onClose: () => void; onOpenPanel: () => void
 }) {
   const name = ctx.meta?.coach_name || 'Coach'
@@ -1125,7 +1481,7 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, onClose
     window.addEventListener('resize', place)
     return () => { ro.disconnect(); window.removeEventListener('resize', place) }
   }, [ax, ay])
-  useEffect(() => { body.current?.scrollTo({ top: body.current.scrollHeight }) }, [ex.length, draft?.text, draft?.phase])
+  useEffect(() => { body.current?.scrollTo({ top: body.current.scrollHeight }) }, [ex.length, !!draft])
   useEffect(() => { if (!busy) input.current?.focus() }, [busy])
   // a question picked in the menu goes at once (once: StrictMode runs effects twice)
   const sentPreset = useRef(false)
@@ -1161,7 +1517,7 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, onClose
   const closedWhy = tr('Graded test: rules, formulas and words, never the answer to this question')
 
   return (
-    <div className={'ask' + (exam ? ' closed' : '')} ref={box} role="dialog" aria-label={`Ask ${name}`} style={{ ...pos, transformOrigin: `${at.x - pos.left}px ${at.y - pos.top}px` }}>
+    <div className={'ask' + (exam ? ' closed' : '') + (leaving ? ' leaving' : '')} ref={box} role="dialog" aria-label={`Ask ${name}`} style={{ ...pos, transformOrigin: `${at.x - pos.left}px ${at.y - pos.top}px` }}>
       {/* the head is the handle: who answers, from where, and in a test that it's closed book */}
       <div className="ask-head" onPointerDown={(e) => drag.start(e, box.current)}>
         <CoachAvatar ctx={ctx} size="sm" busy={busy} />

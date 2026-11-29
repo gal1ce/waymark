@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import (account, agent, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices,
+from . import (account, agent, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices, projects,
                lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
@@ -151,7 +151,7 @@ async def refused(_: Request, e: state.Refused):
 @app.get("/api/meta")
 def meta():
     return {"has_api_key": has_api_key(), "model": _active_model(), "repo": str(STUDY_REPO), "start_date": config.start_date().isoformat(),
-            "coach_name": coach.settings()["name"], "coach_avatar": _avatar_url(), "today": today().isoformat(), "now": now().isoformat(timespec="seconds"),
+            "coach_name": coach.settings()["name"], "coach_avatar": _avatar_url(), "coach_mascot": coach.mascot(), "today": today().isoformat(), "now": now().isoformat(timespec="seconds"),
             "thresholds": profile.thresholds(), "warnings": health.warnings(), "fake_clock": FAKE_CLOCK,
             "plan": {"key": profile.key(), "ready": profile.ready(), "label": profile.active().get("label", ""),
                      "modules": profile.modules()}, "ai_primary": providers.primary()}
@@ -439,6 +439,7 @@ class ChatIn(BaseModel):
     convo_id: int | None = None
     new: bool = False
     exam: bool = False   # asked from a graded test that is open: closed book (see agent.closed_book)
+    project_id: int | None = None   # a new conversation starts inside this project
 
 
 def _chat_checks(body: ChatIn) -> tuple[str, int, bool]:
@@ -448,7 +449,7 @@ def _chat_checks(body: ChatIn) -> tuple[str, int, bool]:
     if not text:
         raise state.Refused("Empty message.")
     closed = agent.closed_book(body.exam)
-    return text[:4000], agent.prepare(body.convo_id, body.new, closed), closed
+    return text[:4000], agent.prepare(body.convo_id, body.new, closed, body.project_id), closed
 
 
 @app.post("/api/chat")
@@ -484,6 +485,14 @@ def chat_delete(mid: int):
 # ------------------------------------------------------------------ conversations
 class ConvoIn(BaseModel):
     title: str = ""
+    project_id: int | None = None
+
+
+class ConvoPatch(BaseModel):
+    title: str | None = None
+    pinned: bool | None = None
+    project_id: int | None = None    # 0 takes it out of its project
+    move: bool = False               # project_id is meant (None alone can't say "leave it")
 
 
 @app.get("/api/convos")
@@ -493,7 +502,7 @@ def convos_list():
 
 @app.post("/api/convos")
 def convos_create(body: ConvoIn):
-    return coach.convo(coach.create_convo(body.title))
+    return coach.convo(coach.create_convo(body.title, body.project_id))
 
 
 @app.get("/api/convos/{cid}")
@@ -505,9 +514,121 @@ def convo_get(cid: int):
 
 
 @app.patch("/api/convos/{cid}")
-def convo_rename(cid: int, body: ConvoIn):
-    coach.rename_convo(cid, body.title)
+def convo_patch(cid: int, body: ConvoPatch):
+    if body.title is not None:
+        coach.rename_convo(cid, body.title)
+    if body.pinned is not None:
+        coach.pin_convo(cid, body.pinned)
+    if body.move:
+        coach.move_convo(cid, body.project_id)
+    bus.publish("chat", {"state": "renamed"})
     return coach.convo(cid)
+
+
+# ------------------------------------------------------------------ projects
+class ProjectIn(BaseModel):
+    name: str
+    description: str = ""
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    instructions: str | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+    account_memory: bool | None = None
+
+
+class TextDocIn(BaseModel):
+    name: str = ""
+    text: str
+
+
+class ProjectNoteIn(BaseModel):
+    text: str
+
+
+def _project_view(pid: int) -> dict:
+    return {**projects.need(pid), "files": projects.files(pid), "memory": coach.memory(pid),
+            "convos": coach.convos(project_id=pid)}
+
+
+@app.get("/api/projects")
+def projects_list(archived: bool = False):
+    return {"projects": projects.all_projects(archived)}
+
+
+@app.post("/api/projects")
+def projects_create(body: ProjectIn):
+    pid = projects.create(body.name, body.description)
+    bus.publish("projects", {})
+    return _project_view(pid)
+
+
+@app.get("/api/projects/{pid}")
+def project_get(pid: int):
+    return _project_view(pid)
+
+
+@app.patch("/api/projects/{pid}")
+def project_patch(pid: int, body: ProjectPatch):
+    projects.update(pid, **body.model_dump())
+    bus.publish("projects", {})
+    return _project_view(pid)
+
+
+@app.delete("/api/projects/{pid}")
+def project_delete(pid: int):
+    projects.delete(pid)
+    bus.publish("projects", {})
+    bus.publish("chat", {"state": "deleted"})
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/files")
+async def project_upload(pid: int, request: Request):
+    """The file is the body; its name comes in the x-name header (URL-encoded)."""
+    from urllib.parse import unquote
+    if int(request.headers.get("content-length") or 0) > projects.MAX_FILE_BYTES:
+        raise state.Refused(f"The file is larger than {projects.MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    name = unquote(request.headers.get("x-name", "")) or "Document"
+    data = await request.body()
+    r = await asyncio.to_thread(projects.add_upload, pid, name, data, request.headers.get("content-type", ""))
+    bus.publish("projects", {})
+    return {**_project_view(pid), "added": r}
+
+
+@app.post("/api/projects/{pid}/texts")
+def project_text(pid: int, body: TextDocIn):
+    r = projects.add_text(pid, body.name, body.text)
+    bus.publish("projects", {})
+    return {**_project_view(pid), "added": r}
+
+
+@app.get("/api/projects/{pid}/files/{fid}")
+def project_file(pid: int, fid: int):
+    return projects.file_text(pid, fid)
+
+
+@app.delete("/api/projects/{pid}/files/{fid}")
+def project_file_delete(pid: int, fid: int):
+    projects.remove_file(pid, fid)
+    bus.publish("projects", {})
+    return _project_view(pid)
+
+
+@app.post("/api/projects/{pid}/memory")
+def project_memory_add(pid: int, body: ProjectNoteIn):
+    projects.need(pid)
+    coach.add_memory(body.text, pid)
+    return _project_view(pid)
+
+
+@app.delete("/api/projects/{pid}/memory/{mid}")
+def project_memory_delete(pid: int, mid: int):
+    db.ex("DELETE FROM coach_memory WHERE id=? AND project_id=?", (mid, pid))
+    return _project_view(pid)
 
 
 @app.delete("/api/convos/{cid}")
@@ -532,8 +653,17 @@ class NoteIn(BaseModel):
 
 
 def _coach_view():
+    pid = providers.primary()
+    s = providers.settings()
+    # for the composer's model menu: which provider answers, the models it would use, the efforts it takes, and the
+    # other providers that are ready (picking one puts it first)
     return {**coach.settings(), "memory": coach.memory(), "verbosity_labels": coach.VERBOSITY, "effort_labels": coach.EFFORTS,
-            "language_labels": coach.LANGUAGES, "model_active": coach.chat_model(), "provider": coach.provider()}
+            "language_labels": coach.LANGUAGES, "model_active": coach.chat_model(), "provider": coach.provider(),
+            "provider_id": pid or "", "effort_levels": providers.EFFORT_LEVELS.get(pid, []) if pid else [],
+            "models_known": ({"main": s["models"][pid]["main"], "chat": s["models"][pid]["chat"],
+                              "default_main": providers.PROVIDERS[pid].main, "default_chat": providers.PROVIDERS[pid].chat}
+                             if pid else None),
+            "ready": [{"id": p, "label": providers.PROVIDERS[p].label} for p in s["order"] if providers.ready(p, s)]}
 
 
 @app.get("/api/coach")
@@ -546,6 +676,17 @@ def coach_put(body: CoachIn):
     coach.save_settings(body.name, body.personality, body.verbosity, body.effort, body.model, body.language)
     bus.publish("coach", {})
     return _coach_view()
+
+
+class MascotIn(BaseModel):
+    mascot: str
+
+
+@app.put("/api/coach/mascot")
+def coach_mascot_put(body: MascotIn):
+    coach.save_mascot(body.mascot)
+    bus.publish("coach", {})
+    return {"coach_mascot": coach.mascot()}
 
 
 @app.post("/api/coach/avatar")
@@ -1218,7 +1359,7 @@ def put_goals(body: Goals):
 # ------------------------------------------------------------------ live
 @app.get("/api/stream")
 async def stream(request: Request):
-    q = bus.subscribe()
+    q = bus.subscribe((request.scope.get("server") or (None, None))[1])
 
     async def gen():
         try:
@@ -1228,6 +1369,8 @@ async def stream(request: Request):
                     break
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=20)
+                    if msg is None:      # the server is stopping
+                        break
                     yield f"data: {msg}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"

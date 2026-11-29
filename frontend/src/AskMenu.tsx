@@ -20,16 +20,18 @@ const QUICK: { key: string; label: Key; icon: ReactNode; prompt: string }[] = [
 
 /** The right-click (on a touch screen: press-and-hold) menu over the app: what was clicked, a few questions about it
  *  that go to the coach at once, a question of one's own, and Copy for selected text. Keys 1–4 pick a question. */
-export function AskMenu({ ctx, x, y, context, selection, exam, onAsk, onClose }: {
+export function AskMenu({ ctx, x, y, context, selection, exam, leaving, onAsk, onClose }: {
   ctx: Ctx; x: number; y: number; context: string; selection: string
   /** a graded test is open: only a question of one's own (the coach gives rules and words, not answers) */
   exam: boolean
+  leaving?: boolean
   onAsk: (preset?: Preset) => void; onClose: () => void
 }) {
   const name = ctx.meta?.coach_name || t('the coach')
   const quick = context && !exam ? QUICK : []
   const copy = () => { navigator.clipboard?.writeText(selection).catch(() => {}); onClose() }
   useEffect(() => {
+    if (leaving) return
     const k = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return
       const q = quick.find((x) => x.key === e.key)
@@ -38,9 +40,9 @@ export function AskMenu({ ctx, x, y, context, selection, exam, onAsk, onClose }:
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [quick, onAsk])
+  }, [quick, onAsk, leaving])
   return (
-    <CtxMenu x={x} y={y}>
+    <CtxMenu x={x} y={y} leaving={leaving}>
       <div className="am-head">
         <CoachAvatar ctx={ctx} size="xs" />
         <span>{t('Ask {name}', { name })}</span>

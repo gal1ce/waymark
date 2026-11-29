@@ -222,9 +222,10 @@ def _smoke(port: int) -> int:
     """Start, ask the API and the page, stop. Exit code 0 when both answered."""
     import uvicorn
 
+    from . import bus
     from .main import app
 
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, timeout_graceful_shutdown=3))
+    server = bus.server(uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, timeout_graceful_shutdown=3), port)
     result: dict[str, object] = {}
 
     def probe() -> None:
@@ -307,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     from .main import app
 
     updates.cleanup()
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, timeout_graceful_shutdown=3))
+    server = bus.server(uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, timeout_graceful_shutdown=3), port)
     updates.on_restart = lambda: setattr(server, "should_exit", True)
     updates.port = port
 
