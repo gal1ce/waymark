@@ -1176,33 +1176,35 @@ const TR = {
   'Remove “{name}”?': '“{name}” kaldırılsın mı?', 'It can no longer open Waymark until it is paired again.': 'Yeniden eşleştirilene kadar Waymark\'ı açamaz.',
   'Device name': 'Cihaz adı',
   'Use Waymark on a tablet or phone': 'Waymark\'ı tablette ya da telefonda kullan',
-  'This computer keeps running Waymark; a tablet on the same Wi-Fi opens it in its browser, with the same plan, notes and coach. Nothing is open to the network until a device is paired with a code from this page.':
-    'Waymark bu bilgisayarda çalışmaya devam eder; aynı Wi-Fi\'daki bir tablet onu tarayıcısında açar. Plan, notlar ve koç aynıdır. Bir cihaz bu sayfadaki kodla eşleştirilene kadar ağa hiçbir şey açılmaz.',
-  'On, port {p}. Turning it off cuts every tablet off at once.': 'Açık, port {p}. Kapatınca bütün tabletlerin bağlantısı hemen kesilir.',
-  'Off: Waymark only answers this computer.': 'Kapalı: Waymark yalnızca bu bilgisayara cevap verir.',
   'Network access couldn\'t start': 'Ağ erişimi başlatılamadı',
   'No network found': 'Ağ bulunamadı',
   'This computer isn\'t on a Wi-Fi or cable network right now. Connect it, then come back to this page.': 'Bu bilgisayar şu an bir Wi-Fi\'a ya da kablolu ağa bağlı değil. Bağladıktan sonra bu sayfaya dön.',
-  'Do this once on each tablet or phone. It has to be on the same Wi-Fi as this computer.': 'Her tablet ya da telefon için bir kez yapılır. Cihaz bu bilgisayarla aynı Wi-Fi\'da olmalı.',
-  'On the tablet, scan the code with the camera, or open this address in Chrome:': 'Tablette kodu kamerayla tara ya da bu adresi Chrome\'da aç:',
-  'If it asks for a code, type the 6 digits shown here.': 'Kod sorarsa buradaki 6 haneyi yaz.',
-  'In Chrome\'s menu (⋮), choose “Add to Home screen” for an icon of its own. The full-screen button at the top right hides the browser\'s bars, and stays on next time.': 'Kendi simgesi olsun diye Chrome menüsünden (⋮) “Ana ekrana ekle”yi seç. Sağ üstteki tam ekran düğmesi tarayıcının çubuklarını gizler ve bir dahaki sefere de açık kalır.',
   'Pairing code {c}': 'Eşleştirme kodu {c}', 'Works once, for {m}:{s} more': 'Bir kez geçerli, {m}:{s} daha',
   'New code': 'Yeni kod', 'A code works once and for 10 minutes.': 'Bir kod bir kez ve 10 dakika geçerlidir.', 'Show a pairing code': 'Eşleştirme kodu göster',
   'If that address doesn\'t open, try: {list}': 'O adres açılmazsa şunları dene: {list}', 'None yet.': 'Henüz yok.',
-  'Paired {a} · last seen {b}': 'Eşleşti: {a} · son görülme: {b}',
   'Good to know': 'Bilmekte fayda var', 'Keep this computer awake': 'Bilgisayarı uyanık tut',
-  'The tablet works only while Waymark runs here and the computer isn\'t asleep. While network access is on, Waymark doesn\'t stop by itself when its tabs are closed.':
-    'Tablet yalnızca Waymark burada çalışırken ve bilgisayar uykuda değilken çalışır. Ağ erişimi açıkken Waymark, sekmeleri kapansa da kendiliğinden durmaz.',
   'Firewall': 'Güvenlik duvarı',
-  'The first time, Windows or macOS may ask whether Waymark may use the network: allow it on private networks (home), not public ones.':
-    'İlk seferde Windows ya da macOS, Waymark\'ın ağı kullanıp kullanamayacağını sorabilir: özel ağlarda (ev) izin ver, ortak ağlarda verme.',
   'A new address': 'Yeni adres',
-  'If the router gives this computer a new address, the address above changes and each tablet is paired again. Giving the computer a fixed address in the router\'s settings avoids that.':
-    'Modem bu bilgisayara yeni bir adres verirse yukarıdaki adres değişir ve her tablet yeniden eşleştirilir. Modemin ayarlarından bilgisayara sabit bir adres vermek bunu önler.',
+  'Network access is on': 'Ağ erişimi açık', 'Network access is off': 'Ağ erişimi kapalı',
+  '{n} open now': 'şu an {n} cihaz açık', '{n} paired': '{n} cihaz eşleşti', 'No device paired yet': 'Henüz eşleşen cihaz yok',
+  'Turn it on to open Waymark from a tablet or phone on the same Wi-Fi, with the same plan, notes and coach. Nothing can reach it until a device is paired with a code from this page.':
+    'Açınca Waymark\'ı aynı Wi-Fi\'daki bir tablette ya da telefonda, aynı plan, notlar ve koçla açabilirsin. Bir cihaz bu sayfadaki kodla eşleşene kadar hiçbir şey ona ulaşamaz.',
+  'Once on each tablet or phone, on the same Wi-Fi as this computer.': 'Her tablet ya da telefon için bir kez; bu bilgisayarla aynı Wi-Fi\'da.',
+  'Open Waymark on the tablet': 'Tablette Waymark\'ı aç', 'Scan the QR code with the camera, or type this address into Chrome:': 'QR kodu kamerayla tara ya da bu adresi Chrome\'a yaz:',
+  'Type the code': 'Kodu yaz', 'If the tablet asks for one, the 6 digits beside these steps. Scanning the QR code skips this.': 'Tablet kod sorarsa yandaki 6 haneyi yaz. QR kodu taradıysan bu adım atlanır.',
+  'Keep it on the home screen': 'Ana ekrana ekle', 'Chrome’s menu (⋮) → “Add to Home screen”. In the app, the full-screen button at the top right hides the browser’s bars.':
+    'Chrome menüsü (⋮) → “Ana ekrana ekle”. Uygulamada sağ üstteki tam ekran düğmesi tarayıcının çubuklarını gizler.',
+  'Paired just now': 'Az önce eşleşti', 'Open now': 'Şu an açık', 'Last seen {b}': 'Son görülme: {b}', 'paired {a}': 'eşleşme: {a}',
+  'None yet. A device shows up here as soon as it is paired.': 'Henüz yok. Bir cihaz eşleşir eşleşmez burada görünür.',
+  'The tablet works while Waymark runs here and the computer isn\'t asleep. While this is on, Waymark doesn\'t stop when its tabs close.':
+    'Tablet, Waymark burada çalışırken ve bilgisayar uykuda değilken çalışır. Bu açıkken Waymark, sekmeleri kapansa da durmaz.',
+  'Windows or macOS may ask once whether Waymark may use the network: allow it on private (home) networks only.':
+    'Windows ya da macOS bir kez Waymark\'ın ağı kullanmasına izin isteyebilir: yalnızca özel (ev) ağlarda izin ver.',
+  'If the router gives this computer a new address, tablets are paired again. A fixed address in the router\'s settings avoids that.':
+    'Modem bu bilgisayara yeni bir adres verirse tabletler yeniden eşleştirilir. Modem ayarlarından sabit adres vermek bunu önler.',
+  'The connection isn\'t encrypted, like most home devices. Use it on a Wi-Fi you trust, not in a café.':
+    'Bağlantı, çoğu ev cihazı gibi şifrelenmez. Güvendiğin bir Wi-Fi\'da kullan, kafede değil.',
   'Only at home': 'Yalnızca evde',
-  'The connection isn\'t encrypted, like most devices on a home network. Use it on a Wi-Fi you trust, not in a café.':
-    'Bağlantı, ev ağındaki çoğu cihaz gibi şifrelenmez. Güvendiğin bir Wi-Fi\'da kullan, kafede değil.',
   'That pairing link ran out or was used already. Show a new code on the computer: Settings → Tablet.': 'Bu eşleştirme bağlantısının süresi dolmuş ya da kullanılmış. Bilgisayarda yeni bir kod göster: Ayarlar → Tablet.',
   'Pair this device': 'Bu cihazı eşleştir', 'The computer can\'t be reached. Is Waymark running on it?': 'Bilgisayara ulaşılamıyor. Waymark üzerinde çalışıyor mu?',
   'On the computer that runs Waymark, open Settings → Tablet and turn on network access. Then scan the QR code shown there, or type its 6-digit code:':

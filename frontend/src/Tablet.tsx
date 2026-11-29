@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { encode } from 'uqr'
-import { Check, Copy, KeyRound, Maximize, Minimize, PencilLine, RefreshCw, TabletSmartphone, Trash2, Wifi, WifiOff } from 'lucide-react'
+import { Check, Copy, House, Laptop, Maximize, Minimize, Monitor, MoonStar, Smartphone, Tablet as TabletIcon, PencilLine, QrCode, RefreshCw, Router, ShieldCheck, TabletSmartphone, Trash2, Wifi, WifiOff } from 'lucide-react'
 import type { Ctx } from './App'
 import { BrandMark } from './App'
 import { api, ApiError, type LanStatus } from './api'
 import { t, tx } from './i18n'
 import { Switch } from './controls'
 import { busyProps, useBusy } from './interact'
-import { Grid, Group, Row } from './settingsui'
+import { Grid, Group } from './settingsui'
 import { longDate } from './dates'
 
 /* Waymark on a tablet or phone (backend app/lan.py). The computer runs the app; the tablet reaches it over the home
@@ -48,14 +48,43 @@ const ago = (iso: string) => {
   return longDate(iso.slice(0, 10))
 }
 
+/** the device's icon, from the kind its name starts with (lan.device_name; a renamed one keeps the tablet) */
+const DevIcon = ({ name }: { name: string }) => /\b(PC|Mac)\b/.test(name) ? <Monitor size={20} strokeWidth={1.5} />
+  : /phone|iPhone/i.test(name) ? <Smartphone size={20} strokeWidth={1.5} /> : <TabletIcon size={20} strokeWidth={1.5} />
+
+/** a device that sent anything in the last two and a half minutes is open on it now (the app pings every 30 s) */
+const online = (iso: string) => Date.now() - new Date(iso).getTime() < 150_000
+
+/** The computer and the tablet, joined by a line that moves while network access is on. */
+function LinkArt({ on }: { on: boolean }) {
+  return (
+    <div className={'lan-art' + (on ? ' on' : '')} aria-hidden>
+      <span className="lan-art-d"><Laptop size={26} strokeWidth={1.4} /></span>
+      <span className="lan-art-l"><i /><i /><i /><i /><i /></span>
+      <span className="lan-art-d"><TabletSmartphone size={26} strokeWidth={1.4} /></span>
+    </div>
+  )
+}
+
 /** Settings → Tablet, on the computer. */
 export function TabletSection({ ctx }: { ctx: Ctx }) {
   const [s, setS] = useState<LanStatus | null>(null)
   const [busy, run] = useBusy()
   const [left, setLeft] = useState(0)
   const [naming, setNaming] = useState<{ id: string; name: string } | null>(null)
-  const load = () => api.lan().then(setS).catch((e) => setS((x) => x ?? { on: false, port: 0, running: false, error: e instanceof ApiError ? e.message : String(e), addresses: [], pairing: null, devices: [], local: false }))
+  /** a device that paired while this page was open: its card says so for a while */
+  const [fresh, setFresh] = useState<string | null>(null)
+  const known = useRef<Set<string> | null>(null)
+  const take = (r: LanStatus) => {
+    const ids = new Set(r.devices.map((d) => d.id))
+    if (known.current) { const n = r.devices.find((d) => !known.current!.has(d.id)); if (n) { setFresh(n.id); setTimeout(() => setFresh((f) => (f === n.id ? null : f)), 8000) } }
+    known.current = ids
+    setS(r)
+  }
+  const load = () => api.lan().then(take).catch((e) => setS((x) => x ?? { on: false, port: 0, running: false, error: e instanceof ApiError ? e.message : String(e), addresses: [], pairing: null, devices: [], local: false }))
   useEffect(() => { load() }, [ctx.version])
+  // "online" goes stale: look again every half minute while the page is open
+  useEffect(() => { const i = setInterval(load, 30000); return () => clearInterval(i) }, [])
   // a device that pairs while this page is open shows up at once (the server sends "lan" on the stream: ctx.version)
   useEffect(() => { if (s?.pairing) setLeft(s.pairing.left) }, [s?.pairing?.code])
   useEffect(() => {
@@ -69,52 +98,74 @@ export function TabletSection({ ctx }: { ctx: Ctx }) {
   const host = s.addresses[0]
   const base = host ? `http://${host}:${s.port}` : null
   const link = base && s.pairing ? `${base}/pair?s=${encodeURIComponent(s.pairing.secret)}` : null
-  const toggle = (on: boolean) => run(async () => { const r = await ctx.run(api.lanSet(on)); if (r) setS(r) })
-  const code = () => run(async () => { const r = await ctx.run(api.lanCode()); if (r) setS(r) })
+  const toggle = (on: boolean) => run(async () => { const r = await ctx.run(api.lanSet(on)); if (r) take(r) })
+  const code = () => run(async () => { const r = await ctx.run(api.lanCode()); if (r) take(r) })
   const forget = async (id: string, name: string) => {
     const ok = await ctx.confirm({ title: t('Remove “{name}”?', { name }), body: t('It can no longer open Waymark until it is paired again.'), action: t('Remove'), danger: true })
-    if (ok) { const r = await ctx.run(api.lanForget(id)); if (r) setS(r) }
+    if (ok) { const r = await ctx.run(api.lanForget(id)); if (r) take(r) }
   }
   const rename = async () => {
     if (!naming) return
     const r = await ctx.run(api.lanRename(naming.id, naming.name))
-    if (r) setS(r)
+    if (r) take(r)
     setNaming(null)
   }
+  const live = s.devices.filter((d) => online(d.seen)).length
+  const failed = s.on && !s.running
 
   return (
-    <Grid>
-      <Group wide title={t('Use Waymark on a tablet or phone')}
-        note={t('This computer keeps running Waymark; a tablet on the same Wi-Fi opens it in its browser, with the same plan, notes and coach. Nothing is open to the network until a device is paired with a code from this page.')}>
-        <Row label={t('Network access')} hint={s.running ? t('On, port {p}. Turning it off cuts every tablet off at once.', { p: s.port }) : t('Off: Waymark only answers this computer.')}>
-          <Switch checked={s.on} onChange={toggle} disabled={busy} label={t('Network access')} />
-        </Row>
-        {s.on && !s.running && <Row tone="warn" label={t('Network access couldn\'t start')} hint={s.error ? tx(s.error) : undefined}>
-          <button type="button" className="btn sm" {...busyProps(busy)} onClick={() => toggle(true)}><RefreshCw size={14} strokeWidth={1.6} /><span>{t('Try again')}</span></button>
-        </Row>}
-        {s.running && !host && <Row tone="warn" label={t('No network found')} hint={t('This computer isn\'t on a Wi-Fi or cable network right now. Connect it, then come back to this page.')} />}
-      </Group>
+    <div className="lan">
+      <section className={'lan-hero' + (s.running ? ' on' : '') + (failed ? ' bad' : '')}>
+        <LinkArt on={s.running} />
+        <div className="lan-hero-b">
+          <h2>{s.running ? t('Network access is on') : failed ? t('Network access couldn\'t start') : t('Network access is off')}</h2>
+          {s.running ? (
+            <p className="lan-hero-s">
+              {base ? <CopyText text={base} /> : <span className="lan-warn">{t('No network found')}</span>}
+              <span className="lan-pill">{live ? <><i className="lan-dot" />{t('{n} open now', { n: live })}</> : s.devices.length ? t('{n} paired', { n: s.devices.length }) : t('No device paired yet')}</span>
+            </p>
+          ) : (
+            <p>{failed ? (s.error ? tx(s.error) : '') : t('Turn it on to open Waymark from a tablet or phone on the same Wi-Fi, with the same plan, notes and coach. Nothing can reach it until a device is paired with a code from this page.')}</p>
+          )}
+          {s.running && !host && <p className="lan-warn">{t('This computer isn\'t on a Wi-Fi or cable network right now. Connect it, then come back to this page.')}</p>}
+        </div>
+        <div className="lan-hero-c">
+          {failed
+            ? <button type="button" className="btn sm" {...busyProps(busy)} onClick={() => toggle(true)}><RefreshCw size={14} strokeWidth={1.6} /><span>{t('Try again')}</span></button>
+            : <Switch checked={s.on} onChange={toggle} disabled={busy} label={t('Network access')} />}
+        </div>
+      </section>
 
       {s.running && base && (
-        <Group wide title={t('Pair a device')} note={t('Do this once on each tablet or phone. It has to be on the same Wi-Fi as this computer.')}>
+        <Group title={t('Pair a device')} note={t('Once on each tablet or phone, on the same Wi-Fi as this computer.')}>
           <div className="lan-pair">
             <ol className="lan-steps">
-              <li>{t('On the tablet, scan the code with the camera, or open this address in Chrome:')} <CopyText text={base} /></li>
-              <li>{t('If it asks for a code, type the 6 digits shown here.')}</li>
-              <li>{t('In Chrome\'s menu (⋮), choose “Add to Home screen” for an icon of its own. The full-screen button at the top right hides the browser\'s bars, and stays on next time.')}</li>
+              <li>
+                <span className="lan-step-n">1</span>
+                <div><b>{t('Open Waymark on the tablet')}</b><p>{t('Scan the QR code with the camera, or type this address into Chrome:')}</p><CopyText text={base} /></div>
+              </li>
+              <li>
+                <span className="lan-step-n">2</span>
+                <div><b>{t('Type the code')}</b><p>{t('If the tablet asks for one, the 6 digits beside these steps. Scanning the QR code skips this.')}</p></div>
+              </li>
+              <li>
+                <span className="lan-step-n">3</span>
+                <div><b>{t('Keep it on the home screen')}</b><p>{t('Chrome’s menu (⋮) → “Add to Home screen”. In the app, the full-screen button at the top right hides the browser’s bars.')}</p></div>
+              </li>
             </ol>
             {s.pairing && link ? (
               <div className="lan-code">
-                <Qr text={link} />
+                <div className="lan-qr"><Qr text={link} size={176} /></div>
                 <div className="lan-digits mono" aria-label={t('Pairing code {c}', { c: s.pairing.code.split('').join(' ') })}>
                   {s.pairing.code.slice(0, 3)}<span>{s.pairing.code.slice(3)}</span>
                 </div>
+                <div className="lan-time" aria-hidden><span style={{ width: `${(100 * left) / 600}%` }} /></div>
                 <div className="lan-left">{t('Works once, for {m}:{s} more', { m: Math.floor(left / 60), s: String(left % 60).padStart(2, '0') })}</div>
                 <button type="button" className="btn ghost sm" {...busyProps(busy)} onClick={code}><RefreshCw size={14} strokeWidth={1.6} /><span>{t('New code')}</span></button>
               </div>
             ) : (
               <div className="lan-code empty">
-                <KeyRound size={22} strokeWidth={1.5} />
+                <div className="lan-qr ghost"><QrCode size={40} strokeWidth={1.2} /></div>
                 <p>{t('A code works once and for 10 minutes.')}</p>
                 <button type="button" className="btn primary sm" {...busyProps(busy)} onClick={code}><span>{t('Show a pairing code')}</span></button>
               </div>
@@ -125,32 +176,50 @@ export function TabletSection({ ctx }: { ctx: Ctx }) {
       )}
 
       {s.on && (
-        <Group wide title={t('Paired devices')} note={s.devices.length ? undefined : t('None yet.')}>
-          {s.devices.map((d) => (
-            <Row key={d.id} label={naming?.id === d.id
-              ? <input className="input sm" autoFocus value={naming.name} maxLength={60} aria-label={t('Device name')}
-                  onChange={(e) => setNaming({ id: d.id, name: e.target.value })} onBlur={rename}
-                  onKeyDown={(e) => { if (e.key === 'Enter') rename(); if (e.key === 'Escape') setNaming(null) }} />
-              : <span className="lan-dev"><TabletSmartphone size={16} strokeWidth={1.6} />{d.name}</span>}
-              hint={t('Paired {a} · last seen {b}', { a: longDate(d.paired.slice(0, 10)), b: ago(d.seen) })}>
-              <span className="lan-dev-acts">
-                <button type="button" className="icon-btn sm" aria-label={t('Rename')} title={t('Rename')} onClick={() => setNaming({ id: d.id, name: d.name })}><PencilLine size={15} strokeWidth={1.6} /></button>
-                <button type="button" className="btn danger sm" onClick={() => forget(d.id, d.name)}><Trash2 size={14} strokeWidth={1.6} /><span>{t('Remove')}</span></button>
-              </span>
-            </Row>
-          ))}
+        <Group title={t('Paired devices')}>
+          {s.devices.length ? (
+            <ul className="lan-devs">
+              {s.devices.map((d) => {
+                const on = online(d.seen)
+                return (
+                  <li key={d.id} className={'lan-dev' + (fresh === d.id ? ' fresh' : '')}>
+                    <span className={'lan-dev-i' + (on ? ' on' : '')}><DevIcon name={d.name} /></span>
+                    <div className="lan-dev-b">
+                      {naming?.id === d.id
+                        ? <input className="input sm" autoFocus value={naming.name} maxLength={60} aria-label={t('Device name')}
+                            onChange={(e) => setNaming({ id: d.id, name: e.target.value })} onBlur={rename}
+                            onKeyDown={(e) => { if (e.key === 'Enter') rename(); if (e.key === 'Escape') setNaming(null) }} />
+                        : <b>{d.name}</b>}
+                      <span className="lan-dev-s">
+                        {fresh === d.id ? <span className="lan-new"><Check size={12} strokeWidth={2.4} />{t('Paired just now')}</span>
+                          : on ? <span className="lan-on"><i className="lan-dot" />{t('Open now')}</span>
+                          : t('Last seen {b}', { b: ago(d.seen) })}
+                        <span className="lan-sep">·</span>{t('paired {a}', { a: longDate(d.paired.slice(0, 10)) })}
+                      </span>
+                    </div>
+                    <span className="lan-dev-acts">
+                      <button type="button" className="icon-btn sm" aria-label={t('Rename')} title={t('Rename')} onClick={() => setNaming({ id: d.id, name: d.name })}><PencilLine size={15} strokeWidth={1.6} /></button>
+                      <button type="button" className="icon-btn sm lan-rm" aria-label={t('Remove')} title={t('Remove')} onClick={() => forget(d.id, d.name)}><Trash2 size={15} strokeWidth={1.6} /></button>
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : <p className="lan-none">{t('None yet. A device shows up here as soon as it is paired.')}</p>}
         </Group>
       )}
 
       {s.on && (
-        <Group wide title={t('Good to know')}>
-          <Row label={t('Keep this computer awake')} hint={t('The tablet works only while Waymark runs here and the computer isn\'t asleep. While network access is on, Waymark doesn\'t stop by itself when its tabs are closed.')} />
-          <Row label={t('Firewall')} hint={t('The first time, Windows or macOS may ask whether Waymark may use the network: allow it on private networks (home), not public ones.')} />
-          <Row label={t('A new address')} hint={t('If the router gives this computer a new address, the address above changes and each tablet is paired again. Giving the computer a fixed address in the router\'s settings avoids that.')} />
-          <Row label={t('Only at home')} hint={t('The connection isn\'t encrypted, like most devices on a home network. Use it on a Wi-Fi you trust, not in a café.')} />
+        <Group title={t('Good to know')}>
+          <div className="lan-tips">
+            <div><span><MoonStar size={17} strokeWidth={1.6} /></span><b>{t('Keep this computer awake')}</b><p>{t('The tablet works while Waymark runs here and the computer isn\'t asleep. While this is on, Waymark doesn\'t stop when its tabs close.')}</p></div>
+            <div><span><ShieldCheck size={17} strokeWidth={1.6} /></span><b>{t('Firewall')}</b><p>{t('Windows or macOS may ask once whether Waymark may use the network: allow it on private (home) networks only.')}</p></div>
+            <div><span><Router size={17} strokeWidth={1.6} /></span><b>{t('A new address')}</b><p>{t('If the router gives this computer a new address, tablets are paired again. A fixed address in the router\'s settings avoids that.')}</p></div>
+            <div><span><House size={17} strokeWidth={1.6} /></span><b>{t('Only at home')}</b><p>{t('The connection isn\'t encrypted, like most home devices. Use it on a Wi-Fi you trust, not in a café.')}</p></div>
+          </div>
         </Group>
       )}
-    </Grid>
+    </div>
   )
 }
 
