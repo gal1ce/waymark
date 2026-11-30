@@ -332,11 +332,19 @@ TASK = {"type": "object", "properties": {
                                         "c_quiz", "review", "rewrite", "other"]},
     "est_min": {"type": "integer"}, "detail": {"type": "string"},
     "resources": {"type": "array", "items": RES}, "files": {"type": "array", "items": {"type": "string"}},
-    "learning": {"type": "boolean"}, "unit_idx": {"type": "integer"}, "chapter": {"type": "integer"}}}
+    "learning": {"type": "boolean"}, "unit_idx": {"type": "integer"}, "chapter": {"type": "integer"},
+    "steps": {"type": "array", "items": {"type": "string"}}, "tip": {"type": "string"}}}
 PLAN_SCHEMA = llm.strict({"type": "object", "properties": {
     "adapt_note": {"type": "string"},
     "math": {"type": "array", "items": TASK}, "math2": {"type": "array", "items": TASK},
     "eng": {"type": "array", "items": TASK}, "evening": {"type": "array", "items": TASK}}})
+
+def steps_meta(t: dict) -> dict:
+    """A task's steps (what to tick off, in order) and its one-line tip, from the planner's answer, for the task's meta."""
+    steps = [" ".join(str(x).split())[:200] for x in (t.get("steps") or []) if str(x).strip()][:8]
+    tip = " ".join(str(t.get("tip") or "").split())[:240]
+    return {k: v for k, v in (("steps", steps if len(steps) >= 2 else []), ("tip", tip)) if v}
+
 
 def _to_internal(t: dict) -> dict:
     res = []
@@ -352,6 +360,7 @@ def _to_internal(t: dict) -> dict:
             meta["score_kind"] = "khan_unit"
     if t.get("chapter"):
         meta["chapter"] = t["chapter"]
+    meta.update(steps_meta(t))
     if t["kind"] == "c_quiz":
         m = re.search(r"(\d+)\s*[–-]\s*(\d+)", t["title"])
         if m:
@@ -508,8 +517,6 @@ def _move(task: dict, block: dict, ord_: int, carried_from: str | None) -> None:
     if carried_from:
         meta["carried_from"] = carried_from
         meta.setdefault("orig_id", task["id"])
-        if not detail.startswith("**"):
-            detail = f"**Carried over from {carried_from}.**\n\n" + detail
     db.ex("INSERT INTO tasks(date,block_id,ord,title,detail,kind,learning,resources,files,est_min,meta) "
           "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
           (block["date"], block["id"], ord_, task["title"], detail, task["kind"], task["learning"],

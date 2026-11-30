@@ -456,6 +456,7 @@ export const api = {
   send: (body: ChatBody) => req<{ reply: string; convo_id: number }>('POST', '/chat', body),
   delMsg: (id: number) => req('DELETE', `/chat/${id}`),
   rateMsg: (id: number, rating: number) => req('PUT', `/chat/${id}/rating`, { rating }),
+  taskSteps: (id: number, done: number[]) => req<{ ok: boolean; steps_done: number[] }>('PUT', `/tasks/${id}/steps`, { done }),
   convos: () => req<{ convos: Convo[]; default: number | null; today: string }>('GET', '/convos'),
   convo: (id: number) => req<Convo & { messages: ChatMsg[] }>('GET', `/convos/${id}`),
   renameConvo: (id: number, title: string) => req<Convo>('PATCH', `/convos/${id}`, { title }),

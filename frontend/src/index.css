@@ -5242,3 +5242,49 @@ html, body { overscroll-behavior: none; }
 .follow { padding: 2px 0 12px 34px; justify-content: flex-start; align-content: flex-start; }
 .nix-main .follow { padding: 4px 0 20px; }
 .ask .follow { padding-left: 0; }
+
+/* ------------------------------------------------------------------ a task row, opened (taskparts.tsx) */
+/* the ring: fills as the steps (or the time) go; a filled disc with a tick once done */
+.tring { width: 22px; height: 22px; flex: none; display: block; }
+.tring .tr-bg { fill: none; stroke: var(--line-mark); stroke-width: 2; }
+.tring .tr-fg { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray var(--d-panel) var(--ease-out); }
+.tring .tr-dot { fill: var(--accent); }
+.tring.done { display: grid; place-items: center; border-radius: 50%; background: var(--t2); color: var(--s-page); }
+.tring.done svg { animation: pop var(--d-menu) var(--spring-pop); }
+.task-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
+.task-meta .steps-n { color: var(--accent-text); }
+/* opened, the task is a card of its own */
+.task.open { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--s-card); box-shadow: var(--shadow-card); margin: 8px 0; }
+.task.open + .task { border-top-color: transparent; }
+.task.open > .task-row { border-radius: 16px 16px 0 0; padding-top: 14px; }
+.task.open > .task-row .task-title { font-weight: 600; white-space: normal; }
+.task.open .task-body { padding: 2px 20px 18px 50px; gap: 14px; }
+.carried-tag { align-self: flex-start; font-size: 12px; line-height: 18px; padding: 2px 9px; border-radius: 999px; color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
+/* the steps: numbers that turn into ticks; the first one left is lit */
+.tsteps { list-style: none; margin: 0 0 0 -10px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.tsteps label { display: flex; gap: 12px; align-items: flex-start; padding: 7px 10px; border-radius: 10px; cursor: pointer; transition: background-color var(--d-hover) var(--ease-out); }
+.tsteps label:hover { background: var(--s-hover); }
+.tsteps input:disabled + .tstep-n { cursor: default; }
+.tsteps input:focus-visible + .tstep-n { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tstep-n { flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--line-mark); display: grid; place-items: center; font: 500 11.5px var(--figs); color: var(--t3); }
+.tstep-t { font-size: 14px; line-height: 22px; color: var(--t1); }
+.tsteps li.now label { background: var(--accent-soft); }
+.tsteps li.now .tstep-n { border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.tsteps li.ok .tstep-n { border: 0; background: var(--accent-soft); color: var(--accent-text); }
+.tsteps li.ok .tstep-n svg { animation: pop var(--d-menu) var(--spring-pop); }
+.tsteps li.ok .tstep-t { color: var(--t3); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.ttip { margin: 0; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--s-deep); font-size: 13px; line-height: 20px; color: var(--t2); }
+.ttip svg { flex: none; margin-top: 2px; color: var(--warn); }
+/* the sources as cards: the name on top, the part to read under it */
+.res.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.res.cards a, .res.cards button { height: auto; min-height: 44px; padding: 8px 12px; gap: 10px; border-radius: 10px; border-color: var(--line); background: var(--s-deep); text-align: left; }
+.res.cards a:hover, .res.cards button:hover { background: var(--s-hover); border-color: var(--line-strong); }
+.res.cards svg { color: var(--accent-text); flex: none; }
+.res-tx { display: flex; flex-direction: column; min-width: 0; }
+.res-m { font-size: 13px; font-weight: 500; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-s { font-size: 12px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res.cards .res-ref { height: auto; min-height: 44px; padding: 8px 12px; border-radius: 10px; }
+/* notes on the left, the actions on the right, one line under a rule */
+.task-foot { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
+.task-foot .task-acts { margin-left: auto; padding-top: 0; border-top: 0; }
+.task-foot .topic-notes { gap: 6px; }
