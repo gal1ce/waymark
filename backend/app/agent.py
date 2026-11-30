@@ -394,16 +394,18 @@ async def _follow_tests(ids: list[int]):
 CODE_FENCE = re.compile(r"```[a-zA-Z0-9+]*\n(.*?)```", re.S)
 
 
-def _guard(text: str, learning: bool) -> str:
-    """Last line of defence for rule 1: drop multi-line code from replies while a learning task is open."""
-    if not learning:
+def _guard(text: str, closed: bool) -> str:
+    """Closed book only (a graded test is open): multi-line code is dropped from the reply whatever the model wrote.
+    On a learning task code is allowed (examples that teach); the prompt keeps it off the user's own exercise.
+    A graph or diagram block is a picture and stays."""
+    if not closed:
         return text
 
     def repl(m: re.Match) -> str:
         body = m.group(1).strip("\n")
-        if len(body.splitlines()) <= 2 and len(body) < 120:
+        if m.group(0)[3:].split("\n", 1)[0] in ("graph", "diagram") or (len(body.splitlines()) <= 2 and len(body) < 120):
             return m.group(0)
-        return "_[code removed: no code during a graded test or a learning task]_"
+        return "_[code removed: a graded test is open]_"
 
     return CODE_FENCE.sub(repl, text)
 
@@ -457,7 +459,7 @@ def _status_block(task: dict | None) -> tuple[str, bool]:
         f"Active task #{task['id']}: {task['title']} (kind: {task['kind']}, estimated {task['est_min']} min)",
         f"Time spent on this task: {mins} min",
         f"Hints/concept explanations open: {'YES' if hint_ok else f'NO ({NO_HINT_BEFORE_MIN - mins} more min of own attempts)'}",
-        f"Learning task (code/solutions forbidden): {'YES' if learning else 'NO'}",
+        f"Learning task (never the solution to their own work; example code that teaches is fine): {'YES' if learning else 'NO'}",
     ]
     if early is not None and learning and mins < NO_HINT_BEFORE_MIN:
         lines.append(f"The user pressed \"Explain now\" at {early} min: explain the concept fully (definitions, why it works, a "
@@ -659,14 +661,14 @@ def chat_log(ds: str) -> list[dict]:
     return coach.messages(cid) if cid else []
 
 
-def _visible(text: str, learning: bool) -> str:
-    """What can be shown of a partial reply: in learning mode hold back an unclosed code fence
-    (it might be a solution) and trailing backticks that may start one."""
-    if learning:
+def _visible(text: str, closed: bool) -> str:
+    """What can be shown of a partial reply: closed book, hold back an unclosed code fence (_guard can only judge it
+    once it is closed) and trailing backticks that may start one."""
+    if closed:
         if text.count("```") % 2:
             text = text[: text.rfind("```")]
         text = text.rstrip("`")
-    return _guard(_hide_followups(text), learning)
+    return _guard(_hide_followups(text), closed)
 
 
 def closed_book(asked: bool = False) -> bool:
@@ -711,17 +713,16 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
     start · status {phase: thinking|tool|running, label} · test {id, live} (a practice test being written; its progress
     arrives on the app's event stream) · delta {text} · replace {text} · done {reply, id} · error {message}
     Closed book (a graded test is running): a reference page only. No [TODAY] block (it holds past tests' right
-    answers), no tools, no practice tests; the rules in prompts.CLOSED_BOOK. Code is held back as on a learning task:
-    the prompt's rules are not the only line.
+    answers), no tools, no practice tests; the rules in prompts.CLOSED_BOOK. Code is held back (_guard): the prompt's
+    rules are not the only line.
     files: what the user attached (attach.resolve); the row keeps references, the model gets the files themselves."""
     from . import coach
     task = state.current_task()
     tid = task and task["id"]
-    status, learning = _status_block(task)
+    status, _ = _status_block(task)
     files = files or []
     if closed:
         status += "\n\n" + prompts.CLOSED_BOOK
-        learning = True
         from .tests_eod import active_exam, paused_exam
         if not active_exam() and (p := paused_exam()):
             status += (f"\n[PAUSED TEST] {_test_title(p)} was left part way today and can still be resumed, so it stays "
@@ -808,7 +809,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
                     if kind == "restart":
                         # the provider broke off mid-reply; the next key or provider writes it again from the start
                         buf = ""
-                        vis = _visible(joined(), learning)
+                        vis = _visible(joined(), closed)
                         yield {"type": "replace", "text": vis}
                         yield {"type": "status", "phase": "thinking", "label": val}
                         shown = vis
@@ -818,7 +819,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
                         for ev in open_steps():   # a web search ends when the reply goes on
                             yield ev
                         buf += val
-                        vis = _visible(joined(buf), learning)
+                        vis = _visible(joined(buf), closed)
                         if vis.startswith(shown):
                             if len(vis) > len(shown):
                                 yield {"type": "delta", "text": vis[len(shown):]}
@@ -846,7 +847,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
             if resp.stop_reason != "tool_use" or not uses:
                 texts.append(step_text)
                 body, followups = split_followups(joined())
-                final = _guard(body, learning) or "(empty reply)"
+                final = _guard(body, closed) or "(empty reply)"
                 # whatever the model said, the link to every test it was asked for is always there
                 miss = [i for i in links() if f"#/test/{i}" not in final]
                 if miss:
@@ -896,7 +897,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
     except (asyncio.CancelledError, GeneratorExit):
         # Stopped by the user (stream closed): keep what was already shown.
         if not finished:
-            part = _guard(split_followups(joined())[0], learning).strip()
+            part = _guard(split_followups(joined())[0], closed).strip()
             if links():
                 part = (part + "\n\n" if part else "") + " · ".join(f"[Practice test #{i}](#/test/{i})" for i in links())
             _save(cid, "assistant", [{"type": "text", "text": part or "(stopped)"}],

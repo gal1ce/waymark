@@ -581,7 +581,7 @@ function RuleLine({ current, locked, short, ctx }: { current: Task | null; locke
   const mins = current ? Math.floor(current.spent_sec_live / 60) : 0
   const early = current?.meta?.explain_early != null
   const hintLeft = current && current.learning && !early ? Math.max(0, 30 - mins) : 0
-  const why = tr('While a learning task runs, the coach spends its first 30 minutes on guiding questions and points you to the right part of the source, so you try it yourself first; then it also explains the concept. "Explain now" opens explanations early. With no task running it explains directly. It never writes the solution to your own exercise or the code for you.')
+  const why = tr('While a learning task runs, the coach spends its first 30 minutes on guiding questions and points you to the right part of the source, so you try it yourself first; then it also explains the concept. "Explain now" opens explanations early. With no task running it explains directly. It never writes the solution to your own exercise; example code that teaches an idea is fine.')
   const explainNow = () => {
     if (!current || !ctx) return
     setAsking(true)
@@ -604,7 +604,7 @@ function RuleLine({ current, locked, short, ctx }: { current: Task | null; locke
       <ShieldCheck size={14} strokeWidth={1.5} />
       <span>
         {locked ? <>{tr('Test in progress: closed book. Ask from the test for a rule or formula')}</> : <>
-          {tr("The coach doesn't write exercise solutions or code.")}{' '}
+          {tr("The coach doesn't write your exercise solutions; it can show example code.")}{' '}
           {current
             ? hintLeft ? tr('Right now it asks guiding questions and points you to the source; concept explanations open in {n} min.', { n: hintLeft }) : tr('Concept explanations are open for this task')
             : tr('With no task running it explains directly; during a task, explanations open 30 min in.')}
@@ -621,7 +621,7 @@ function ModeChip({ current, locked, ctx }: { current: Task | null; locked: bool
   const mins = current ? Math.floor(current.spent_sec_live / 60) : 0
   const early = current?.meta?.explain_early != null
   const hintLeft = current && current.learning && !early ? Math.max(0, 30 - mins) : 0
-  const why = tr('While a learning task runs, the coach spends its first 30 minutes on guiding questions and points you to the right part of the source, so you try it yourself first; then it also explains the concept. "Explain now" opens explanations early. With no task running it explains directly. It never writes the solution to your own exercise or the code for you.')
+  const why = tr('While a learning task runs, the coach spends its first 30 minutes on guiding questions and points you to the right part of the source, so you try it yourself first; then it also explains the concept. "Explain now" opens explanations early. With no task running it explains directly. It never writes the solution to your own exercise; example code that teaches an idea is fine.')
   const label = locked ? tr('Closed book')
     : !current ? tr('Explains')
     : hintLeft ? tr('Guiding · {n} min', { n: hintLeft })
