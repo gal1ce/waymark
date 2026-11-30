@@ -1335,6 +1335,7 @@ const TR = {
   'Upload or add files': 'Dosya yükle ya da ekle', 'Take a screenshot': 'Ekran görüntüsü al', 'Take a photo': 'Fotoğraf çek', 'Web search': 'Web araması',
   'Add files and more': 'Dosya ekle ve daha fazlası', "The screenshot couldn't be taken": 'Ekran görüntüsü alınamadı',
   'Read aloud': 'Sesli oku', 'Stop reading': 'Okumayı durdur', 'Good reply': 'İyi cevap', 'Not helpful': 'İşe yaramadı',
+  'Show {n} more': '{n} tane daha göster', 'Show fewer': 'Daha azını göster',
   'Steps: {d} of {n} done': 'Adımlar: {n} adımın {d} tanesi bitti', 'Carried over from {d}': '{d} gününden devredildi',
   'Adding the files…': 'Dosyalar ekleniyor…', 'Screenshot': 'Ekran görüntüsü',   '{n} lines could not be drawn': '{n} satır çizilemedi', 'Drag to turn it': 'Döndürmek için sürükle',
   'Resize the sidebar': 'Kenar çubuğunu yeniden boyutlandır',

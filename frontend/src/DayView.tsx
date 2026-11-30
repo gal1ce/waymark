@@ -767,6 +767,12 @@ export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (
   const [text, setText] = useState('')
   const [busy, run] = useBusy()
   const [shaking, shake] = useShake()
+  // open ones first, newest first within each; past a handful the rest wait behind a button, so the list never
+  // outgrows the tasks it sits beside
+  const [all, setAll] = useState(false)
+  const sorted = [...items].sort((a, b) => a.resolved - b.resolved || (b.date ?? '').localeCompare(a.date ?? '') || b.ts.localeCompare(a.ts))
+  const shown = all ? sorted : sorted.slice(0, STUCK_SHOWN)
+  const more = sorted.length - shown.length
   return (
     <>
       {canEdit && current && (
@@ -780,10 +786,10 @@ export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (
       )}
       {items.length === 0 && <div className="empty">{tr('None for now. Long idle stretches, repeated compile errors, overtime and wrong test answers land here on their own')}</div>}
       <div className="stuck-list">
-        {items.map((s) => (
+        {shown.map((s) => (
           <div key={s.id} className={'stuck-item res-' + s.resolved} data-ask={`Sticking point: ${s.summary}${s.detail ? `\n${s.detail}` : ''}`}>
             <div>
-              <div>{stuckSummary(s)}</div>
+              <div className="stuck-sum">{stuckSummary(s)}</div>
               <div className="src">{SOURCE_LABEL[s.source] ?? s.source} · {showDate && s.date ? `${fmtDate(s.date)} ` : ''}{s.ts.slice(11, 16)}{s.detail && ` · ${stuckDetail(s.detail).slice(0, 120)}`}</div>
             </div>
             {!s.resolved && canEdit && (
@@ -792,9 +798,16 @@ export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (
           </div>
         ))}
       </div>
+      {(more > 0 || all) && sorted.length > STUCK_SHOWN && (
+        <button className="stuck-more" onClick={() => setAll((x) => !x)} aria-expanded={all}>
+          {all ? tr('Show fewer') : tr('Show {n} more', { n: more })}
+          {all ? <ChevronDown size={14} strokeWidth={1.5} style={{ transform: 'rotate(180deg)' }} /> : <ChevronDown size={14} strokeWidth={1.5} />}
+        </button>
+      )}
     </>
   )
 }
+const STUCK_SHOWN = 5
 
 function CloseDay({ day, ctx }: { day: Day; ctx: Ctx }) {
   const [sure, setSure] = useState(false)
