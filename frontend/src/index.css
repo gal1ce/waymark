@@ -5192,7 +5192,7 @@ html, body { overscroll-behavior: none; }
 
 /* ------------------------------------------------------------------ the coach's tables and pictures (coachviz.tsx) */
 .md .md-table { overflow-x: auto; margin: 4px 0 10px; max-width: 100%; }
-.md table { border-collapse: collapse; font-size: 13.5px; line-height: 20px; }
+.md table { border-collapse: collapse; font-size: 13.5px; line-height: 20px; width: 100%; }
 .md th, .md td { border: 1px solid var(--line-strong); padding: 5px 10px; text-align: left; vertical-align: top; }
 .md th { background: var(--s-deep); color: var(--t1); font-weight: 600; }
 .md tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--s-deep) 45%, transparent); }
