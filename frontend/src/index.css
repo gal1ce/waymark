@@ -4302,9 +4302,10 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .tile-add:hover { border-color: var(--line-hover); color: var(--t1); }
 
 /* the week: one track per day (its plan), filled from the bottom (what was studied); a day off is a base line */
-.wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-.wk-d { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
-.wk-c { position: relative; height: 80px; }
+/* the bars take the height the tile has (it stretches to its row's tallest tile), so no gap opens under them */
+.wk { flex: 1 1 auto; min-height: 104px; max-height: 260px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.wk-d { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; min-height: 0; }
+.wk-c { position: relative; flex: 1 1 auto; min-height: 80px; }
 .wk-t { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 6px; background: var(--s-raised-2); overflow: hidden; }
 .wk-t i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); }
 .wk-t.extra i { opacity: 0.6; }
