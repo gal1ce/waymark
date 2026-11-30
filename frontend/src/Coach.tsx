@@ -1563,7 +1563,6 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </div>
     ))}
     {draft && <DraftView draft={draft} name={name} ctx={ctx} turn={own.draft ? 'panel' : otherK ?? 'panel'} />}
-    {follow}
     <div ref={end} />
   </>
   if (page) {
@@ -1594,7 +1593,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
                 </div>
               ) : <>
                 <div className="msgs nix-scroll" ref={scroller}><div className="nix-col">{thread}</div></div>
-                <div className="nix-col nix-foot">{composer}</div>
+                <div className="nix-col nix-foot">{follow}{composer}</div>
               </>}
             <Scrollbar key={view + String(cid)} target={scroller} />
           </section>
@@ -1649,6 +1648,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
           )}
           {thread}
         </div>
+        {follow}
         {composer}
       </>}
       <Scrollbar key={view + String(cid)} target={scroller} />

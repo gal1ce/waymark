@@ -5240,9 +5240,11 @@ html, body { overscroll-behavior: none; }
 .msg.assistant .msg-act .mini:hover, .msg.assistant .msg-act .mini.on { color: var(--t1); }
 .msg-act .mini.on { color: var(--accent-text); }
 /* the suggested replies sit under the last reply, lined up with its text, not on the box */
-.follow { padding: 2px 0 12px 34px; justify-content: flex-start; align-content: flex-start; }
-.nix-main .follow { padding: 4px 0 20px; }
-.ask .follow { padding-left: 0; }
+/* suggestions sit over the composer with room under them, from the left edge, wrapping onto a second line */
+.follow { padding: 10px 12px 12px; justify-content: flex-start; align-content: flex-start; }
+.nix-main .follow { padding: 8px 0 14px; }
+/* the time of a reply sits at the right end of its action line */
+.msg.assistant .msg-foot .ts { order: 9; margin-left: auto; padding-left: 8px; }
 
 /* ------------------------------------------------------------------ a task row, opened (taskparts.tsx) */
 /* the ring: fills as the steps (or the time) go; a filled disc with a tick once done */
