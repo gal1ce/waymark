@@ -710,6 +710,11 @@ button.cell:focus-visible { outline-offset: 1px; position: relative; z-index: 1;
 .stuck-item:first-child { border-top: 0; padding-top: 0; }
 .stuck-item .src { font: 11px/16px var(--figs); color: var(--t3); margin-top: 4px; }
 .stuck-item.res-1 { opacity: 0.5; }
+.stuck-sum { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.stuck-item .src { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.stuck-more { display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 0 -6px; padding: 4px 6px; border: 0; border-radius: var(--r-row); background: none; color: var(--t2); font-size: 12.5px; cursor: pointer; }
+.stuck-more:hover { background: var(--s-hover); color: var(--t1); }
+.stuck-more svg { color: var(--t3); }
 .close-note { font-size: 13px; line-height: 20px; color: var(--t2); margin: 0 0 12px; }
 
 /* blocks + tasks */
