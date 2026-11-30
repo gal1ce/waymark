@@ -4302,9 +4302,10 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .tile-add:hover { border-color: var(--line-hover); color: var(--t1); }
 
 /* the week: one track per day (its plan), filled from the bottom (what was studied); a day off is a base line */
-.wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-.wk-d { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
-.wk-c { position: relative; height: 80px; }
+/* the bars take the height the tile has (it stretches to its row's tallest tile), so no gap opens under them */
+.wk { flex: 1 1 auto; min-height: 104px; max-height: 260px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.wk-d { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; min-height: 0; }
+.wk-c { position: relative; flex: 1 1 auto; min-height: 80px; }
 .wk-t { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 6px; background: var(--s-raised-2); overflow: hidden; }
 .wk-t i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); }
 .wk-t.extra i { opacity: 0.6; }
@@ -5239,9 +5240,11 @@ html, body { overscroll-behavior: none; }
 .msg.assistant .msg-act .mini:hover, .msg.assistant .msg-act .mini.on { color: var(--t1); }
 .msg-act .mini.on { color: var(--accent-text); }
 /* the suggested replies sit under the last reply, lined up with its text, not on the box */
-.follow { padding: 2px 0 12px 34px; justify-content: flex-start; align-content: flex-start; }
-.nix-main .follow { padding: 4px 0 20px; }
-.ask .follow { padding-left: 0; }
+/* suggestions sit over the composer with room under them, from the left edge, wrapping onto a second line */
+.follow { padding: 10px 12px 12px; justify-content: flex-start; align-content: flex-start; }
+.nix-main .follow { padding: 8px 0 14px; }
+/* the time of a reply sits at the right end of its action line */
+.msg.assistant .msg-foot .ts { order: 9; margin-left: auto; padding-left: 8px; }
 
 /* ------------------------------------------------------------------ a task row, opened (taskparts.tsx) */
 /* the ring: fills as the steps (or the time) go; a filled disc with a tick once done */
