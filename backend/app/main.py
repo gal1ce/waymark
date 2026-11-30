@@ -550,6 +550,16 @@ async def chat_stream(body: ChatIn):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+class RateIn(BaseModel):
+    rating: int   # 1 up, -1 down, 0 neither
+
+
+@app.put("/api/chat/{mid}/rating")
+def chat_rate(mid: int, body: RateIn):
+    coach.rate_message(mid, body.rating)
+    return {"ok": True}
+
+
 @app.delete("/api/chat/{mid}")
 def chat_delete(mid: int):
     coach.delete_message(mid)

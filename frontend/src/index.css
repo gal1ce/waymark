@@ -5203,11 +5203,14 @@ html, body { overscroll-behavior: none; }
 .chat-fig-note { font-size: 12px; color: var(--t3); padding: 4px 8px; }
 
 /* ------------------------------------------------------------------ files on chat messages (chatfiles.tsx) */
-.cbar-attach { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: -6px; border: 0; border-radius: 10px;
-  background: none; color: var(--t3); cursor: pointer; flex: none; transition: background-color var(--d-hover) var(--ease-out), color var(--d-hover) var(--ease-out); }
-.cbar-attach:hover:not(:disabled) { background: var(--s-hover, var(--s-deep)); color: var(--t1); }
-.cbar-attach:disabled { opacity: 0.4; cursor: not-allowed; }
-.cbar-attach + .cbar-chip { margin-left: 0; }
+.cbar-plus { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: -4px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: none; color: var(--t2); cursor: pointer; flex: none; transition: background-color var(--d-hover) var(--ease-out), color var(--d-hover) var(--ease-out), border-color var(--d-hover) var(--ease-out); }
+.cbar-plus:hover:not(:disabled), .cbar-plus.open { background: var(--s-deep); color: var(--t1); border-color: var(--line-hover); }
+.cbar-plus.open svg { rotate: 45deg; }
+.cbar-plus svg { transition: rotate var(--d-hover) var(--ease-out); }
+.cbar-plus:disabled { opacity: 0.4; cursor: not-allowed; }
+.cbar-plus + .cbar-chip { margin-left: 2px; }
+.plus-k { font: 11px var(--figs, var(--sans)); color: var(--t3); }
 .composer.dropping .cbox { border-color: var(--accent-line); border-style: dashed; background: color-mix(in srgb, var(--accent) 6%, var(--s-raised)); }
 .att-tray { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0; cursor: default; }
 .att { position: relative; display: flex; align-items: center; gap: 6px; height: 56px; min-width: 56px; max-width: 200px; border-radius: 10px;
@@ -5229,3 +5232,13 @@ html, body { overscroll-behavior: none; }
 .msg-file { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 9px; border: 1px solid var(--line);
   background: var(--s-deep); color: var(--t1); font-size: 12.5px; text-decoration: none; max-width: 240px; }
 .msg-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* a reply's actions (copy, read aloud, rate, again) are always there; your own message's show on hover */
+.msg.assistant .msg-act { opacity: 1; }
+.msg.assistant .msg-act .mini { color: var(--t3); }
+.msg.assistant .msg-act .mini:hover, .msg.assistant .msg-act .mini.on { color: var(--t1); }
+.msg-act .mini.on { color: var(--accent-text); }
+/* the suggested replies sit under the last reply, lined up with its text, not on the box */
+.follow { padding: 2px 0 12px 34px; justify-content: flex-start; align-content: flex-start; }
+.nix-main .follow { padding: 4px 0 20px; }
+.ask .follow { padding-left: 0; }

@@ -88,7 +88,7 @@ export type ChatStep = { tool: string; label: string; at: number; state: 'run' |
 /** A file on a chat message: a screenshot or photo, a PDF, or a text or code file (served at fileUrl(id)). */
 export type ChatFile = { id: string; name: string; mime: string; kind: 'image' | 'pdf' | 'text'; size: number }
 export const fileUrl = (id: string) => `/api/chat/files/${id}`
-export type ChatMsg = { id: number; ts: string; role: 'user' | 'assistant'; display: string; steps?: ChatStep[]; followups?: string[]; files?: ChatFile[] }
+export type ChatMsg = { id: number; ts: string; role: 'user' | 'assistant'; display: string; steps?: ChatStep[]; followups?: string[]; files?: ChatFile[]; rating?: number }
 export type Convo = { id: number; date: string; title: string; created_at: string; updated_at: string; count: number; project_id: number | null; project: string | null; pinned: boolean; temporary?: boolean; auto_title?: boolean }
 /** A project (backend app/projects.py): its chats see its instructions, documents and memory. */
 export type Project = { id: number; name: string; description: string; instructions: string; pinned: boolean; archived: boolean; account_memory: boolean; created_at: string; updated_at: string; chats?: number; files?: number; active_at?: string }
@@ -455,6 +455,7 @@ export const api = {
   chatFile: (name: string, mime: string, data: string) => req<ChatFile>('POST', '/chat/files', { name, mime, data }),
   send: (body: ChatBody) => req<{ reply: string; convo_id: number }>('POST', '/chat', body),
   delMsg: (id: number) => req('DELETE', `/chat/${id}`),
+  rateMsg: (id: number, rating: number) => req('PUT', `/chat/${id}/rating`, { rating }),
   convos: () => req<{ convos: Convo[]; default: number | null; today: string }>('GET', '/convos'),
   convo: (id: number) => req<Convo & { messages: ChatMsg[] }>('GET', `/convos/${id}`),
   renameConvo: (id: number, title: string) => req<Convo>('PATCH', `/convos/${id}`, { title }),

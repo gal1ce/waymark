@@ -7,7 +7,7 @@ import remarkMath from 'remark-math'
 import remarkGfm from 'remark-gfm'
 import {
   ArrowUp, Brain, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardList, Copy, FileText, Flag, FolderClosed, FolderOpen, Globe, History,
-  ImageUp, Lock, NotebookPen, PanelRightOpen, PenLine, PictureInPicture2, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Square, StickyNote, Trash2, Wrench, X,
+  ImageUp, Lock, NotebookPen, PanelRightOpen, PenLine, PictureInPicture2, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Square, StickyNote, Trash2, ThumbsDown, ThumbsUp, Volume2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react'
 import { api, ApiError, fmtDate, streamChat, type AiModel, type ChatBody, type ChatFile, type ChatMsg, type ChatResult, type ChatStep, type CoachSettings, type Convo, type Mascot, type Effort, type ReplyLanguage, type GenLive, type StreamEv, type Task } from './api'
@@ -15,7 +15,7 @@ import type { Ctx } from './App'
 import { fixMathInMd, rehypeGluePunct } from './mathtex'
 import { GenLog } from './genlog'
 import { codeWithPictures } from './coachviz'
-import { AttachBtn, AttTray, MsgFiles, onlyFiles, useChatFiles } from './chatfiles'
+import { AttTray, MsgFiles, onlyFiles, PlusMenu, useChatFiles } from './chatfiles'
 import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
 import { isTouch } from './interact'
@@ -116,11 +116,10 @@ function useReducedMotion() {
 
 export type Draft = { text: string; phase: 'thinking' | 'tool' | 'running' | 'writing'; label?: string; since: number; tests?: { id: number; live: GenLive | null }[]; steps?: ChatStep[]; done?: boolean }
 
-export function Thinking({ phase, label, since, name }: { phase: Draft['phase']; label?: string; since: number; name: string }) {
+export function Thinking({ phase, label, name }: { phase: Draft['phase']; label?: string; since: number; name: string }) {
   const reduce = useReducedMotion()
   const [f, setF] = useState(0)
   const [v, setV] = useState(() => Math.floor(Math.random() * VERBS.length))
-  const [, setNow] = useState(0)
   useEffect(() => {
     if (reduce) return
     const i = setInterval(() => setF((x) => (x + 1) % FRAMES.length), 120)
@@ -131,8 +130,6 @@ export function Thinking({ phase, label, since, name }: { phase: Draft['phase'];
     const i = setInterval(() => setV((x) => (x + 1 + Math.floor(Math.random() * (VERBS.length - 1))) % VERBS.length), 2600)
     return () => clearInterval(i)
   }, [reduce, phase])
-  useEffect(() => { const i = setInterval(() => setNow((x) => x + 1), 1000); return () => clearInterval(i) }, [])
-  const secs = Math.max(0, Math.floor((Date.now() - since) / 1000))
   const text = phase === 'thinking' || phase === 'writing' ? (reduce ? tx('Thinking') : tx(VERBS[v])) : (label ? tx(label) : tx('Working'))
   const real = phase === 'tool' || phase === 'running'
   return (
@@ -140,7 +137,6 @@ export function Thinking({ phase, label, since, name }: { phase: Draft['phase'];
       <span className="sr-only">{name} is {real ? label : 'thinking'}</span>
       <span className="spin" aria-hidden="true">{reduce ? '✻' : FRAMES[f]}</span>
       <span key={text} className="thinking-l" aria-hidden="true">{text}…</span>
-      <span className="thinking-t mono" aria-hidden="true">{secs}s</span>
     </div>
   )
 }
@@ -727,6 +723,55 @@ function Confirm({ onYes, label, icon }: { onYes: () => void; label: string; ico
     : <button className="mini" onClick={() => setAsk(true)} title={label} aria-label={label}>{icon ?? <Trash2 size={13} strokeWidth={1.5} />}</button>
 }
 
+/** Reads a reply aloud with the browser's own voices, in Turkish when it is written in Turkish. One at a time: starting
+ *  another stops this one. The text is read without Markdown marks, code and formulas. */
+let speaking: { stop: () => void } | null = null
+function speakable(md: string): string {
+  return md.replace(/```[\s\S]*?```/g, ' ').replace(/\$\$[\s\S]*?\$\$/g, ' ').replace(/\$[^$\n]+\$/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*\|?[-:| ]+\|?\s*$/gm, ' ').replace(/[*_`#>|~]/g, ' ')
+    .replace(/\s+/g, ' ').trim()
+}
+function SpeakBtn({ text }: { text: string }) {
+  const [on, setOn] = useState(false)
+  useEffect(() => () => { if (on) speechSynthesis.cancel() }, [on])
+  if (typeof speechSynthesis === 'undefined') return null
+  const toggle = () => {
+    if (on) { speechSynthesis.cancel(); return }
+    speaking?.stop()
+    const u = new SpeechSynthesisUtterance(speakable(text))
+    u.lang = /[çğıöşüÇĞİÖŞÜ]/.test(text) ? 'tr-TR' : 'en-US'
+    const v = speechSynthesis.getVoices().find((x) => x.lang.toLowerCase().startsWith(u.lang.slice(0, 2)))
+    if (v) u.voice = v
+    u.onend = u.onerror = () => { setOn(false); if (speaking?.stop === stop) speaking = null }
+    const stop = () => { speechSynthesis.cancel(); setOn(false) }
+    speaking = { stop }
+    setOn(true)
+    speechSynthesis.speak(u)
+  }
+  return (
+    <button className={'mini' + (on ? ' on' : '')} onClick={toggle} aria-pressed={on}
+      title={on ? tr('Stop reading') : tr('Read aloud')} aria-label={on ? tr('Stop reading') : tr('Read aloud')}>
+      {on ? <Square size={12} strokeWidth={1.8} /> : <Volume2 size={14} strokeWidth={1.5} />}
+    </button>
+  )
+}
+
+/** Thumbs up or down on a reply; pressing the lit one takes it back. A reply marked down is named to the coach in the
+ *  next turn, so it tries another way. */
+function RateBtns({ m, onRated, ctx }: { m: ChatMsg; onRated: (r: number) => void; ctx: Ctx }) {
+  const set = (r: number) => {
+    const next = m.rating === r ? 0 : r
+    onRated(next)
+    ctx.run(api.rateMsg(m.id, next)).then((ok) => { if (ok === undefined) onRated(m.rating ?? 0) })
+  }
+  return <>
+    <button className={'mini' + (m.rating === 1 ? ' on' : '')} onClick={() => set(1)} aria-pressed={m.rating === 1}
+      title={tr('Good reply')} aria-label={tr('Good reply')}><ThumbsUp size={13} strokeWidth={1.5} /></button>
+    <button className={'mini' + (m.rating === -1 ? ' on' : '')} onClick={() => set(-1)} aria-pressed={m.rating === -1}
+      title={tr('Not helpful')} aria-label={tr('Not helpful')}><ThumbsDown size={13} strokeWidth={1.5} /></button>
+  </>
+}
+
 function CopyBtn({ text }: { text: string }) {
   const [ok, setOk] = useState(false)
   return (
@@ -1272,7 +1317,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   }, [busy, today, reload])
   // a new message (yours, or the reply starting or ending) brings the thread to its end; while the reply streams,
   // DraftView keeps it there unless you scrolled up to read
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs.length, pending, !!draft, view])
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs.length, pending, !!draft, view, msgs[msgs.length - 1]?.followups?.length])
 
   const sendText = async (t: string, projectId?: number, files: ChatFile[] = []) => {
     if ((!t && !files.length) || busy || locked) return
@@ -1367,6 +1412,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
 
   const off = !hasKey || locked
   const att = useChatFiles(off)
+  const pickFiles = useRef<(() => void) | null>(null)
   const [dropping, setDropping] = useState(false)
   const conv = list.find((c) => c.id === cid)
   // While a reply is on its way, the thread ends at the question: the app reloads the stored thread when the server
@@ -1435,6 +1481,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
         onPaste={(e) => { const f = e.clipboardData.files; if (f.length) { e.preventDefault(); att.add(f) } }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+          else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u' && pickFiles.current) { e.preventDefault(); pickFiles.current() }
           // Tab with an empty box takes what is suggested: the example being typed out, or the coach's first suggestion
           else if (e.key === 'Tab' && !e.shiftKey && !text && !e.nativeEvent.isComposing) {
             const take = (page && empty ? hintNow.current : '') || followups[0]
@@ -1443,7 +1490,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
         }} />
       <AttTray atts={att.atts} remove={att.remove} />
       <div className="cbar">
-        <AttachBtn add={att.add} disabled={off || att.full || busy} />
+        <PlusMenu add={att.add} disabled={off || att.full || busy} pickRef={pickFiles} ctx={ctx} />
         <ModeChip current={current} locked={locked} ctx={ctx} />
         <span className="cbar-gap" />
         {hasKey && <ModelMenu ctx={ctx} />}
@@ -1472,6 +1519,18 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     </div>
   )
   const proj = !fresh && conv?.project_id ? { id: conv.project_id, name: conv.project ?? '' } : fresh ? freshProject : null
+  // keyed by the reply, so a new set comes in with its own entrance instead of swapping words in place
+  const follow = followups.length > 0 && (
+    <div key={lastAsst ? keyOf(lastAsst) : 0} className="follow" role="group" aria-label={tr('Suggested replies')}>
+      {followups.map((f, i) => (
+        <button key={f} className="follow-b" style={{ '--i': i } as React.CSSProperties} onClick={() => sendText(f)}
+          title={f + '\n' + (i === 0 && !text ? tr('Click to send · Tab puts it in the box') : tr('Click to send'))}>
+          <span>{f}</span>{i === 0 && !text && <kbd className="follow-k" aria-hidden="true">Tab</kbd>}
+        </button>
+      ))}
+    </div>
+  )
+
   const thread = <>
     {temp && !empty && tempNote}
     {proj && <a className="convo-proj" href={`#/projects/${proj.id}`} title={tr('This chat is in the project {name}: its instructions, documents and memory apply', { name: proj.name })}>
@@ -1492,6 +1551,10 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
           {m.id > 0 && (
             <span className={'msg-act' + (busy ? ' off' : '')} inert={busy || undefined}>
               <CopyBtn text={m.display} />
+              {m.role === 'assistant' && <>
+                <SpeakBtn text={m.display} />
+                <RateBtns m={m} onRated={(r) => setMsgs((ms) => ms.map((x) => x.id === m.id ? { ...x, rating: r || undefined } : x))} ctx={ctx} />
+              </>}
               {m === lastAsst && !locked && hasKey && <button className="mini" title={tr('Regenerate reply')} aria-label={tr('Regenerate reply')} onClick={retry}><RotateCcw size={13} strokeWidth={1.5} /></button>}
               <Confirm label={m.role === 'user' ? tr('Delete message and its reply') : tr('Delete reply')} onYes={() => del(m)} />
             </span>
@@ -1500,20 +1563,9 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </div>
     ))}
     {draft && <DraftView draft={draft} name={name} ctx={ctx} turn={own.draft ? 'panel' : otherK ?? 'panel'} />}
+    {follow}
     <div ref={end} />
   </>
-  // keyed by the reply, so a new set comes in with its own entrance instead of swapping words in place
-  const follow = followups.length > 0 && (
-    <div key={lastAsst ? keyOf(lastAsst) : 0} className="follow" role="group" aria-label={tr('Suggested replies')}>
-      {followups.map((f, i) => (
-        <button key={f} className="follow-b" style={{ '--i': i } as React.CSSProperties} onClick={() => sendText(f)}
-          title={f + '\n' + (i === 0 && !text ? tr('Click to send · Tab puts it in the box') : tr('Click to send'))}>
-          <span>{f}</span>{i === 0 && !text && <kbd className="follow-k" aria-hidden="true">Tab</kbd>}
-        </button>
-      ))}
-    </div>
-  )
-
   if (page) {
     return (
       <AppLinkCtx.Provider value={take}>
@@ -1542,7 +1594,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
                 </div>
               ) : <>
                 <div className="msgs nix-scroll" ref={scroller}><div className="nix-col">{thread}</div></div>
-                <div className="nix-col nix-foot">{follow}{composer}</div>
+                <div className="nix-col nix-foot">{composer}</div>
               </>}
             <Scrollbar key={view + String(cid)} target={scroller} />
           </section>
@@ -1597,7 +1649,6 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
           )}
           {thread}
         </div>
-        {follow}
         {composer}
       </>}
       <Scrollbar key={view + String(cid)} target={scroller} />
