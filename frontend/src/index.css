@@ -2365,6 +2365,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
   body.coach-on[data-coach="left"] .sheet { left: var(--sheet-coach, 0px); border-left: 1px solid var(--line); }
 }
 @media (max-width: 860px) { body.coach-on .coach { z-index: 41; } }
+/* the update screen is the whole window, over everything, open coach panel or not */
+body .sheet.upd, body.coach-on[data-coach] .sheet.upd { inset: 0; border: 0; z-index: 80; }
 .toast {
   position: relative; pointer-events: auto; overflow: hidden; display: grid; grid-template-columns: 34px minmax(0, 1fr) 24px; gap: 10px; align-items: start;
   padding: 12px 10px 12px 12px; max-width: none; border-radius: 14px; background: var(--s-raised); border: 1px solid var(--line-strong);
