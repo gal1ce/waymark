@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -11,8 +11,9 @@ import { rehypeGluePunct, texDelims } from './mathtex'
 const REMARK = [remarkGfm, remarkMath]
 const REHYPE: never[] = [[rehypeKatex, { throwOnError: false, strict: false }] as never, rehypeGluePunct as never]
 
-/** Markdown with LaTeX: $inline$ and $$display$$, tables, lists, code. */
-export function NoteMd({ text, className = '' }: { text: string; className?: string }) {
+/** Markdown with LaTeX: $inline$ and $$display$$, tables, lists, code. Memoised: parsing and KaTeX are slow, and a
+ *  board re-renders its cards whenever the view moves. */
+export const NoteMd = memo(function NoteMd({ text, className = '' }: { text: string; className?: string }) {
   return (
     <div className={'note-md ' + className}>
       <Markdown remarkPlugins={REMARK} rehypePlugins={REHYPE}
@@ -21,7 +22,7 @@ export function NoteMd({ text, className = '' }: { text: string; className?: str
       </Markdown>
     </div>
   )
-}
+})
 
 type Snip = { label: Key; icon: React.ReactNode; wrap?: [string, string]; line?: string; placeholder?: string }
 const SNIPS: Snip[] = [

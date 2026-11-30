@@ -11,7 +11,7 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import bus, db, llm, practice, profile, prompts, providers, state
+from . import attach, bus, db, llm, practice, profile, prompts, providers, state
 from .config import (COACH_MD, KINTSUGI, NO_HINT_BEFORE_MIN, PLAN_PDF_TEXT, STUDY_REPO, now, today)
 
 log = logging.getLogger(__name__)
@@ -255,6 +255,10 @@ def test_detail(tid: int) -> str:
     lines = [head, f"Link: [Test #{tid}](#/test/{tid})"]
     for n, q in enumerate(t["questions"] or [], 1):
         r, tr = res.get(q["id"]), trace.get(q["id"]) or {}
+        if t["status"] != "submitted" and t.get("kind") != "practice":
+            # a graded test not handed in yet: what it covers, never the question itself
+            lines.append(f"Q{n} [{q.get('topic', '')}, {q['type']}] (graded test not submitted: question hidden)")
+            continue
         line = f"Q{n} [{q.get('topic', '')}, {q['type']}] {_q_text(q, 400)}"
         if q.get("choices"):
             line += " | choices: " + " / ".join(q["choices"])
@@ -399,7 +403,7 @@ def _guard(text: str, learning: bool) -> str:
         body = m.group(1).strip("\n")
         if len(body.splitlines()) <= 2 and len(body) < 120:
             return m.group(0)
-        return "_[code removed: the coach doesn't write code on learning tasks]_"
+        return "_[code removed: no code during a graded test or a learning task]_"
 
     return CODE_FENCE.sub(repl, text)
 
@@ -580,7 +584,14 @@ def _sanitize(msgs: list[dict]) -> list[dict]:
     """Make stored rows a valid API conversation: status rows become user text, every tool_use has its
     tool_result (unpaired ones dropped), roles alternate, and a turn without a reply gets a placeholder."""
     rows = [{"role": "user" if m["role"] == "system" else m["role"], "content": m["content"],
-             "_start": _is_turn_start(m)} for m in msgs]
+             "_start": _is_turn_start(m), "_files": m.get("files") or []} for m in msgs]
+    # the files of a message become content blocks here, after the turn structure is worked out from the plain text:
+    # pictures and PDFs as they are in the last few turns that have them, a line of text in older ones
+    with_files = [i for i, m in enumerate(rows) if m["_files"] and any(f.get("kind") != "text" for f in m["_files"])]
+    full = set(with_files[-attach.FULL_TURNS:])
+    for i, m in enumerate(rows):
+        if m["_files"]:
+            m["content"] = _blocks(m["content"]) + attach.blocks(m["_files"], i in full)
     fixed: list[dict] = []
     for i, m in enumerate(rows):
         c = m["content"]
@@ -611,11 +622,26 @@ def _sanitize(msgs: list[dict]) -> list[dict]:
     return out
 
 
+def _files_of(meta: str | None) -> list[dict]:
+    try:
+        return (json.loads(meta) if meta else {}).get("files") or []
+    except ValueError:
+        return []
+
+
 def _history_messages(cid: int) -> list[dict]:
-    rows = db.q("SELECT id, role, content, hidden, display FROM chat WHERE convo_id=? ORDER BY id", (cid,))
+    rows = db.q("SELECT id, role, content, hidden, display, meta FROM chat WHERE convo_id=? ORDER BY id", (cid,))
     starts = [r["id"] for r in rows if r["role"] == "user" and not r["hidden"] and r["display"]]
     first = starts[-MAX_TURNS] if len(starts) > MAX_TURNS else (starts[0] if starts else None)
-    return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows if first is not None and r["id"] >= first]
+    out = []
+    for r in rows:
+        if first is None or r["id"] < first:
+            continue
+        m = {"role": r["role"], "content": json.loads(r["content"])}
+        if r["role"] == "user" and (files := _files_of(r["meta"])):
+            m["files"] = files
+        out.append(m)
+    return out
 
 
 def _save(cid: int, role: str, content, display: str = "", task_id: int | None = None, hidden: bool = False,
@@ -644,9 +670,10 @@ def _visible(text: str, learning: bool) -> str:
 
 
 def closed_book(asked: bool = False) -> bool:
-    """A graded test is running: the client says so (a Khan unit test is open), or an end-of-day test is in its time."""
-    from .tests_eod import active_exam
-    return asked or bool(active_exam())
+    """A graded test is running: the client says so (a Khan unit test is open), an end-of-day test is in its time, or
+    one was left part way today and can be resumed."""
+    from .tests_eod import active_exam, paused_exam
+    return asked or bool(active_exam()) or bool(paused_exam())
 
 
 # conversations with a turn running now, and temporary ones left while theirs ran: deleted once it ends, so a turn
@@ -675,28 +702,39 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: i
 
 def _system(cid: int | None = None) -> list[dict]:
     from . import coach
-    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": coach.style_block(cid)}]
+    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": prompts.VISUALS},
+            {"type": "text", "text": coach.style_block(cid)}]
 
 
-async def chat_events(user_text: str, cid: int, closed: bool = False):
+async def chat_events(user_text: str, cid: int, closed: bool = False, files: list[dict] | None = None):
     """One coach turn as a stream of events:
     start · status {phase: thinking|tool|running, label} · test {id, live} (a practice test being written; its progress
     arrives on the app's event stream) · delta {text} · replace {text} · done {reply, id} · error {message}
     Closed book (a graded test is running): a reference page only. No [TODAY] block (it holds past tests' right
-    answers), no tools, no practice tests; the rules in prompts.CLOSED_BOOK."""
+    answers), no tools, no practice tests; the rules in prompts.CLOSED_BOOK. Code is held back as on a learning task:
+    the prompt's rules are not the only line.
+    files: what the user attached (attach.resolve); the row keeps references, the model gets the files themselves."""
     from . import coach
     task = state.current_task()
     tid = task and task["id"]
     status, learning = _status_block(task)
+    files = files or []
     if closed:
         status += "\n\n" + prompts.CLOSED_BOOK
+        learning = True
+        from .tests_eod import active_exam, paused_exam
+        if not active_exam() and (p := paused_exam()):
+            status += (f"\n[PAUSED TEST] {_test_title(p)} was left part way today and can still be resumed, so it stays "
+                       "closed book until it is submitted. If the user asks why, say so in one sentence.")
     temp = bool((coach.convo(cid) or {}).get("temporary"))
     if temp:
         status += ("\n\n[TEMPORARY CHAT] The user opened a temporary chat: it is not saved and is deleted when they "
                    "leave it. Memory notes can't be saved here (the remember tool is off); if they ask you to remember "
                    "something, say it only works in a normal chat.")
     history = _history_messages(cid)
-    uid = _save(cid, "user", user_text, user_text, tid)
+    shown_text = user_text or "📎 " + ", ".join(f["name"] for f in files)
+    user_text = user_text or "(The user sent only the attached file" + ("s" if len(files) > 1 else "") + ", with no message.)"
+    uid = _save(cid, "user", user_text, shown_text, tid, meta={"files": files})
     _save(cid, "system", status, "", tid, hidden=True)
     coach.touch(cid, user_text)
     try:
@@ -758,7 +796,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
             status += f"\n[ACTION] Creating {'another ' if made else 'a '}practice test failed: {fail}. Tell the user briefly."
         earlier = [m["content"] for m in history if _is_turn_start(m)]
         lang = coach.language_line(user_text, earlier)
-        messages = _sanitize(history + [{"role": "user", "content": user_text},
+        messages = _sanitize(history + [{"role": "user", "content": user_text, "files": files},
                                         {"role": "system", "content": "\n\n".join(x for x in (status, snapshot, lang) if x)}])
         yield {"type": "status", "phase": "thinking"}
         for _ in range(8):
@@ -882,9 +920,9 @@ async def chat_events(user_text: str, cid: int, closed: bool = False):
         bus.publish("chat", {"state": "idle", "convo": cid})
 
 
-async def chat(user_text: str, cid: int, closed: bool = False) -> str:
+async def chat(user_text: str, cid: int, closed: bool = False, files: list[dict] | None = None) -> str:
     """Non-streaming fallback: run the same turn and return the final reply."""
-    async for ev in chat_events(user_text, cid, closed):
+    async for ev in chat_events(user_text, cid, closed, files):
         if ev["type"] == "done":
             return ev["reply"]
         if ev["type"] == "error":

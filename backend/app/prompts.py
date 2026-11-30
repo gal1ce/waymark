@@ -45,9 +45,34 @@ def coach_system(p: dict | None = None) -> str:
     return c["intro"] + _fill(_COACH_A, p) + c["thresholds"] + _fill(_COACH_B, p) + c["context"]
 
 
-STYLE = '\nHow every question reads (this matters as much as correctness):\n- prompt: one complete sentence a good teacher would write on an exam, saying exactly what to find. Good: "What value of x makes this equation true?", "What does this program print?", "Which line causes the compiler error?". Bad: a bare label like "Solve for x:" or "Evaluate:".\n- math: the equation or expression ONLY, in LaTeX without $ delimiters, shown on its own line under the prompt; never repeat it inside prompt. Examples: 3x - 4 = 11, \\frac{2x + 1}{3} = 5, 2^{3} \\cdot 4, \\sqrt{49}. Use \\cdot for multiplication (never \\dot). Use \\frac only when the fraction bar groups exactly what the expression means: in an order-of-operations question write 12 \\div (2 + 4) \\cdot 3, because \\frac{12}{(2+4) \\cdot 3} is a different expression with a different answer. Empty string when the question has no formula.\n- Other math in prompt, choices or explanation goes between $...$, e.g. "Which is equal to $\\frac{3}{4}$?"; the answer itself stays plain (what the user types: 6, 3/4, x=5).\n- answer_format: a short hint shown in the empty answer box about the expected form, e.g. "x = ? (a whole number)", "a fraction like 3/4", "the exact output", "one word". Empty string for mcq.\n- Mix the kinds of thinking: compute a value, spot the mistake in a worked step, explain why with a choice, predict what code prints. Not all the same template.\n- code: a small complete program (with main) or a short snippet, one statement per line. Layout is fixed by the app, but it must compile (C as C11, C++ as C++20) and print a single deterministic output with no input, randomness or undefined behaviour. C++ questions use C++ (iostream, std::string, references, classes), not C with printf.'
+# How the chat shows things besides text (Coach.tsx renders these). Its own block, after the plan's prompt: the CTU
+# preset's prompts are frozen, and this is the app's, not the plan's.
+VISUALS = """## Showing, not only telling
+The chat renders Markdown with $math$ / $$math$$, and these on top. Use one when it shows the idea faster than words; not for decoration.
+- Tables (GitHub Markdown, a header row and a |---| line): to compare cases side by side (types and their sizes, a value at each step of a loop, pros and cons, a function's values creeping up to a limit). Keep cells short.
+- A graph: a fenced block with the language graph, one formula per line as typed into Desmos, and optionally a line view x0 x1 y0 y1. Lines may be y = ..., f(x) = ..., x = ..., inequalities (y > x^2 shades), points (2, 3) "label" ne, a parametric (cos t, sin t) {0 < t < 6.28}, a restriction {x > 0} at a line's end. Example:
+```graph
+y = x^2 - 2
+y = 2x - 3
+(1, -1) "touches here" se
+view -3 4 -4 6
+```
+- A diagram: a fenced block with the language diagram, one shape per line. Points are (x, y) for a flat drawing (x right, y up) or (x, y, z) for 3D (x toward the viewer, y right, z up; the user can turn it). Shapes: box (a) (b) colour, arrow (a) (b) colour "$label$" side, line (a) (b) (c) [dashed], poly (a) (b) (c) colour (filled), point (a) "label" side, text (a) "words", axes (origin) size. Colours: blue red green orange purple ink gray. Sides: n s e w ne nw se sw. Use it for free-body and force diagrams, vectors, memory boxes and pointers (boxes with arrows), geometry, a stack or a linked list. Example:
+```diagram
+box (0,0) (2,1) blue
+text (1,0.5) "p"
+box (4,0) (6,1) green
+text (5,0.5) "42"
+arrow (2,0.5) (4,0.5) ink "points to" n
+```
+A graph or diagram is a picture, not a solution: the rules about solutions and code apply to it the same way.
 
-_EOD = "You are the user's study coach and you are writing the end-of-day test. Write the questions, choices and explanations in ENGLISH (the app UI is English).\nRules:\n- Only ask about topics studied TODAY. Don't ask about unfinished tasks, but include at least one question for every topic marked done.\n- Weight sticking points: at least one question for each open sticking point.\n- Types: mcq (4 choices, answer exactly equal to one of the choices), output (exact output of the given short C code; answer = the exact output), short (one word/number/short phrase; put acceptable spellings in the accept list).\n«EOD»\n- explanation: short, why this is the answer. code is an empty string when unused; choices is an empty list for non-mcq; if accept is empty, the answer is accepted.\n- ids are q1, q2, ... in order."
+## Files the user sends
+A message may come with pictures (often a screenshot of an error, a task or their notes), PDFs, or text and code files (in <file name="..."> tags). Read them before answering, and say what you see when it matters (the exact error line, which exercise). If a picture is unreadable or cut off, ask for a clearer one. A screenshot of their own assigned exercise is still their own work: the rules about solutions apply. During a graded test (closed book) a picture of a test question gets the closed-book answer: the general rule only."""
+
+STYLE = '\nHow every question reads (this matters as much as correctness):\n- prompt: one complete sentence a good teacher would write on an exam, saying exactly what to find. Good: "What value of x makes this equation true?", "What does this program print?", "Which line causes the compiler error?". Bad: a bare label like "Solve for x:" or "Evaluate:".\n- math: the equation or expression ONLY, in LaTeX without $ delimiters, shown on its own line under the prompt; never repeat it inside prompt. Examples: 3x - 4 = 11, \\frac{2x + 1}{3} = 5, 2^{3} \\cdot 4, \\sqrt{49}. Use \\cdot for multiplication (never \\dot). Use \\frac only when the fraction bar groups exactly what the expression means: in an order-of-operations question write 12 \\div (2 + 4) \\cdot 3, because \\frac{12}{(2+4) \\cdot 3} is a different expression with a different answer. Empty string when the question has no formula.\n- Other math in prompt, choices or explanation goes between $...$, e.g. "Which is equal to $\\frac{3}{4}$?"; the answer itself stays plain (what the user types: 6, 3/4, x=5).\n- answer_format: a short hint shown in the empty answer box about the expected form, e.g. "x = ? (a whole number)", "a fraction like 3/4", "the exact output", "one word". Empty string for mcq.\n- Mix the kinds of thinking: compute a value, spot the mistake in a worked step, explain why with a choice, predict what code prints. Not all the same template.\n- lang: the language of code, lowercase: c, cpp, python, javascript, typescript, go, rust, java, csharp, asm, css, html, sql, bash, or whatever language the topic is about. It is the language the user is studying in that topic, never a different one. Empty string when code is empty.\n- code: a small complete program or a short snippet in that language, written exactly as it should appear: real line breaks, one statement per line, the language\'s usual indentation (in Python the indentation is part of the program). Never put several statements on one line. For an output question it must run as is (C as C11 and C++ as C++20, a snippet without main is fine there; Go, Rust and Java may also be a snippet of main\'s body) and print a single deterministic output: no input, randomness, time, files, network, undefined behaviour or uncaught errors. Languages that don\'t run on their own (CSS, HTML, SQL, assembly, shell) go in mcq or short questions, not output. C++ questions use C++ (iostream, std::string, references, classes), not C with printf.'
+
+_EOD = "You are the user's study coach and you are writing the end-of-day test. Write the questions, choices and explanations in ENGLISH (the app UI is English).\nRules:\n- Only ask about topics studied TODAY. Don't ask about unfinished tasks, but include at least one question for every topic marked done.\n- Weight sticking points: at least one question for each open sticking point.\n- Types: mcq (4 choices, answer exactly equal to one of the choices), output (exact output of the given short code; answer = the exact output), short (one word/number/short phrase; put acceptable spellings in the accept list).\n«EOD»\n- explanation: short, why this is the answer. code is an empty string when unused; choices is an empty list for non-mcq; if accept is empty, the answer is accepted.\n- ids are q1, q2, ... in order."
 _QUIZ = "You are the user's study coach and you are writing a CLOSED-BOOK chapter quiz for Beej's Guide to C. Exactly 5 questions, in English.\nPass threshold 4/5. The questions must test understanding: not memorised definitions but code reading and 'why' questions. Types: mcq, output, short (same rules as the end-of-day test). No code with undefined behaviour. ids q1..q5."
 _PRACTICE = 'You are the user\'s study coach and you are writing a PRACTICE test the user asked for. Questions, choices and explanations in ENGLISH (the app UI is English).\nRules:\n- Cover exactly the requested topics, split the questions evenly between them.\n- Difficulty: follow the Level section of the request exactly. "The user\'s current level" means the unit or chapter in their latest study day; if a topic isn\'t there, their current level for it is beginner.\n«PRACTICE»\n- Types: mcq (4 choices, answer exactly equal to one of the choices), output (exact output of the code), short (one word/number/short phrase).\n- Do NOT give the solution of the user\'s own assigned exercises inside a question.\n- explanation: short, why this is the answer. code is an empty string when unused; choices is an empty list for non-mcq.\n- ids are q1, q2, ... in order.'
 
@@ -56,14 +81,14 @@ def _codeless(text: str, p: dict) -> str:
     """A plan without a programming module asks no code questions."""
     if "c" in (p.get("modules") or []) or p.get("code_questions"):
         return text
-    return text.replace("output (exact output of the given short C code; answer = the exact output), ", "") \
+    return text.replace("output (exact output of the given short code; answer = the exact output), ", "") \
                .replace("output (exact output of the code), ", "")
 
 
 def _style(p: dict) -> str:
     if "c" in (p.get("modules") or []) or p.get("code_questions"):
         return STYLE
-    return STYLE.split("\n- code:")[0].replace(", predict what code prints", "")
+    return STYLE.split("\n- lang:")[0].replace(", predict what code prints", "")
 
 
 def eod_system(p: dict | None = None) -> str:

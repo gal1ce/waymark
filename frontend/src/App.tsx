@@ -268,6 +268,11 @@ export default function App() {
         const msg = JSON.parse(ev.data)
         // generation progress is frequent and only the test page cares: hand it over, don't refetch everything
         if (msg.kind === 'test_progress') { window.dispatchEvent(new CustomEvent('ctu:test-progress', { detail: msg.data })); return }
+        // a lesson arriving: only its task row cares, until it is ready (then the day refetches to show it saved)
+        if (msg.kind === 'lesson_progress') {
+          window.dispatchEvent(new CustomEvent('ctu:lesson-progress', { detail: msg.data }))
+          if (msg.data?.phase !== 'ready') return
+        }
         // the server's notices: a toast for the ones it raised (the page's own were already shown), and the bell refreshes
         if (msg.kind === 'notice') {
           const n = msg.data as Notice

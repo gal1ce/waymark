@@ -194,7 +194,7 @@ type Drag =
   | { k: 'pan'; sx: number; sy: number; cam: Cam }
   | { k: 'move'; sx: number; sy: number; start: Board; ids: string[]; moved: boolean }
   | { k: 'resize'; sx: number; sy: number; start: Board; id: string; w: number; h: number; dir: 'e' | 's' | 'se' }
-  | { k: 'pen'; pts: number[] }
+  | { k: 'pen' }   // its points live in penPts, drawn by LivePen: the board doesn't re-render while ink flows
   | { k: 'shape'; kind: ShapeKind; a: Pt; b: Pt }
   | { k: 'erase'; start: Board; hit: boolean }
   | { k: 'arrow'; from: End; to: Pt }
@@ -228,6 +228,26 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [labelEdit, setLabelEdit] = useState<string | null>(null)
   const [graphEdit, setGraphEdit] = useState<string | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
+  // the stroke being drawn: points in a ref, shown by LivePen, so a pen move redraws one path instead of the board
+  const penPts = useRef<number[]>([])
+  const penListeners = useRef(new Set<() => void>())
+  const penTick = () => penListeners.current.forEach((f) => f())
+  // panning and pinching move the view at most once a frame, however often the pointer reports
+  const viewFrame = useRef<{ id: number; cam?: Cam; turn?: number } | null>(null)
+  const viewSoon = (c: Cam, t?: number) => {
+    const f = viewFrame.current ?? (viewFrame.current = { id: 0 })
+    f.cam = c
+    if (t !== undefined) f.turn = t
+    if (f.id) return
+    f.id = requestAnimationFrame(() => {
+      const v = viewFrame.current
+      viewFrame.current = null
+      if (!v) return
+      if (v.turn !== undefined) setTurn(v.turn)
+      if (v.cam) setCam(v.cam)
+    })
+  }
+  useEffect(() => () => { if (viewFrame.current?.id) cancelAnimationFrame(viewFrame.current.id) }, [])
   const [penColor, setPenColor] = useState<string>('ink')
   const [penSize, setPenSize] = useState(4)
   /** how the pen and the shapes draw (dashes, glow, chalk, see-through, filled), kept between visits */
@@ -857,7 +877,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     if (pan) { setDrag({ k: 'pan', sx: fp.x, sy: fp.y, cam }); return }
     if (tool === 'shape' || (tool === 'pen' && e.shiftKey)) { setDrag({ k: 'shape', kind: tool === 'shape' ? shapeKind : 'line', a: p, b: p }); return }
-    if (tool === 'pen') { setDrag({ k: 'pen', pts: [Math.round(p.x * 2) / 2, Math.round(p.y * 2) / 2] }); return }
+    if (tool === 'pen') { penPts.current = [Math.round(p.x * 2) / 2, Math.round(p.y * 2) / 2]; setDrag({ k: 'pen' }); return }
     if (tool === 'eraser') { erased.current = false; setDrag({ k: 'erase', start: b, hit: false }); erase(p); return }
     if (tool === 'arrow') {
       const id = itemAt(e.clientX, e.clientY)
@@ -953,24 +973,27 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         // square angles hold on a little: upright, sideways, upside down
         const sq = Math.round(t / 90) * 90
         if (Math.abs(t - sq) < 5) t = sq
-        setTurn(t)
       }
       // the board point that was under the fingers' middle stays under it
       const q = unturn(mid.x, mid.y, t)
-      setCam({ z, x: q.x - drag.w.x * z, y: q.y - drag.w.y * z })
+      viewSoon({ z, x: q.x - drag.w.x * z, y: q.y - drag.w.y * z }, pt.on ? t : undefined)
       return
     }
     if (e.pointerType === 'touch' && fingers.current.size > 1) return
     const p = toWorld(e.clientX, e.clientY), fm = flat(e.clientX, e.clientY)
     switch (drag.k) {
-      case 'pan': { const k = zoomOf(box.current); setCam({ ...drag.cam, x: drag.cam.x + (fm.x - drag.sx) / k, y: drag.cam.y + (fm.y - drag.sy) / k }); break }
+      case 'pan': { const k = zoomOf(box.current); viewSoon({ ...drag.cam, x: drag.cam.x + (fm.x - drag.sx) / k, y: drag.cam.y + (fm.y - drag.sy) / k }); break }
       case 'pen': {
-        const x = Math.round(p.x * 2) / 2, y = Math.round(p.y * 2) / 2
-        setDrag((d) => {
-          if (!d || d.k !== 'pen') return d
-          const n = d.pts.length
-          return Math.hypot(x - d.pts[n - 2], y - d.pts[n - 1]) > 1.5 / cam.z ? { ...d, pts: [...d.pts, x, y] } : d
-        })
+        // every point the pointer saw since the last event (a pen reports more often than events arrive)
+        const evs = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? []
+        const pts = penPts.current
+        let added = false
+        for (const ev of evs.length ? evs : [e.nativeEvent as PointerEvent]) {
+          const q = evs.length ? toWorld(ev.clientX, ev.clientY) : p
+          const x = Math.round(q.x * 2) / 2, y = Math.round(q.y * 2) / 2, n = pts.length
+          if (Math.hypot(x - pts[n - 2], y - pts[n - 1]) > 1.5 / cam.z) { pts.push(x, y); added = true }
+        }
+        if (added) penTick()
         break
       }
       case 'shape': {
@@ -1091,7 +1114,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     setDrag(null)
     switch (d.k) {
       case 'pen': {
-        const s: Stroke = { id: uid(), pts: d.pts, color: penColor, size: penSize, ...penLook }
+        const s: Stroke = { id: uid(), pts: penPts.current, color: penColor, size: penSize, ...penLook }
+        penPts.current = []
         const drawn = { ...b, strokes: [...b.strokes, s] }
         commit(drawn)
         // tidying redraws digits and signs: only for plain handwriting
@@ -1278,7 +1302,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           <g className="strokes">
             {b.strokes.map((s) => <StrokeView key={s.id} s={s} color={ink(s.color)} hidden={flow?.hide.has(s.id)} />)}
             {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
-            {drag?.k === 'pen' && <StrokeView s={{ id: '_', pts: drag.pts, color: penColor, size: penSize, ...penLook }} color={ink(penColor)} />}
+            {drag?.k === 'pen' && <LivePen pts={penPts} listeners={penListeners} look={{ color: penColor, size: penSize, ...penLook }} color={ink(penColor)} />}
             {drag?.k === 'shape' && <StrokeView s={{ id: '_', pts: [drag.a.x, drag.a.y, drag.b.x, drag.b.y], color: penColor, size: penSize, shape: drag.kind, ...penLook, ...(drag.kind === 'line' ? { fill: undefined } : {}) }} color={ink(penColor)} />}
           </g>
           {selStrokes.map((s) => { const r = strokeBox(s); return <rect key={'sel' + s.id} className="stroke-sel" x={r.x} y={r.y} width={r.w} height={r.h} rx={4} /> })}
@@ -1853,13 +1877,17 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
   onFns: (f: Extract<CanvasItem, { type: 'graph' }>['fns']) => void; onView: (v: NonNullable<Extract<CanvasItem, { type: 'graph' }>['view']>) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  // one observer for the card's life (not one per render: the board re-renders on every view change, and each new
+  // observer reported the size again); it calls the latest onSize
+  const sizeCb = useRef(onSize)
+  sizeCb.current = onSize
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const ro = new ResizeObserver(() => onSize(el.offsetWidth, el.offsetHeight))
+    const ro = new ResizeObserver(() => sizeCb.current(el.offsetWidth, el.offsetHeight))
     ro.observe(el)
     return () => ro.disconnect()
-  })
+  }, [])
   const cardFont: FontKey = it.type === 'text' ? it.font ?? font : font
   const math = it.type === 'text' ? it.math ?? (mathFollows ? 'same' : 'tex') : 'tex'
   const code = it.type === 'text' ? it.code : undefined
@@ -1906,6 +1934,22 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
 }
 
 
+
+/** The stroke being drawn. It re-renders itself, at most once a frame, when the pen adds points; the board around
+ *  it (every other stroke, card and arrow) stays as it is until the pen lifts. */
+function LivePen({ pts, listeners, look, color }: {
+  pts: { current: number[] }; listeners: { current: Set<() => void> }; look: Omit<Stroke, 'id' | 'pts'>; color: string
+}) {
+  const [, setN] = useState(0)
+  useEffect(() => {
+    let raf = 0
+    const on = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; setN((n) => n + 1) }) }
+    const set = listeners.current
+    set.add(on)
+    return () => { set.delete(on); if (raf) cancelAnimationFrame(raf) }
+  }, [listeners])
+  return <StrokeView s={{ id: '_', ...look, pts: pts.current.slice() }} color={color} />
+}
 
 /** The board's right-click menu (and the toolbar's "More"): over everything, closed by a click outside, Esc or a choice.
  *  It lives in <body> (a board inside a page is scaled), so its events are kept from reaching the board. */

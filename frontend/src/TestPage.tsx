@@ -5,7 +5,7 @@ import { api, fmtDate, fmtDur, fmtMin, type QTrace, type Test } from './api'
 import type { Ctx } from './App'
 import { Empty, PageHead } from './ui'
 import { busyProps, useBusy, useQuestionFocus } from './interact'
-import { highlightC } from './codefmt'
+import { highlightCode } from './codefmt'
 import { MathText, TexBlock } from './mathtex'
 import { GenLog } from './genlog'
 import { bumpXp } from './prefs'
@@ -164,6 +164,24 @@ export default function TestPage({ id, ctx, version }: { id: number; ctx: Ctx; v
   const paused = t.status === 'ready' && (t.used_sec ?? 0) > 0
   const answeredN = Object.values(ans).filter((v) => v.trim()).length
   const startTest = () => run(async () => { const x = await ctx.run(api.startTest(t.id)); if (x) { setT(x); setLeft(x.remaining_sec ?? null) } })
+  // new questions for a test not yet submitted: the old ones, the answers and the time used are thrown away
+  const rewrite = async () => {
+    const ok = await ctx.confirm({
+      title: tr('Write new questions?'),
+      body: answeredN
+        ? tr('These {n} questions and your {a} answers are thrown away, and the clock starts over. The new version avoids the old questions.', { n: t.questions.length, a: answeredN })
+        : tr('These {n} questions are thrown away and the coach writes new ones, avoiding the old questions.', { n: t.questions.length }),
+      action: tr('Write new questions'), danger: answeredN > 0,
+    })
+    if (!ok) return
+    await run(async () => {
+      if (!(await ctx.run(api.rewriteTest(t.id)))) return
+      setAns({}); loaded.current = false; setCur(0); setLeft(null)
+      const x = await api.test(t.id).catch(() => null)
+      if (x) setT(x)
+      ctx.refresh()
+    })
+  }
 
   const close = () => ctx.go({ kind: 'day', date: t.date })
   const title = `${kindName(t.kind)} · ${fmtDate(t.date)}`
@@ -189,7 +207,7 @@ export default function TestPage({ id, ctx, version }: { id: number; ctx: Ctx; v
           <div className="sheet-q">
             <div className="perseus"><MathText text={q.prompt} /></div>
             {q.math && <TexBlock src={q.math} className="q-math" />}
-            {q.code && <pre className="code"><code>{highlightC(q.code)}</code></pre>}
+            {q.code && <pre className="code"><code>{highlightCode(q.code, q.lang ?? '')}</code></pre>}
             {q.type === 'mcq' ? (
               <div className="pw-radio">
                 {q.choices?.map((c) => (
@@ -311,7 +329,13 @@ export default function TestPage({ id, ctx, version }: { id: number; ctx: Ctx; v
           </div>
           {!last && !confirm && <button className="link sheet-submit-early" onClick={submit}>{tr('Submit now ({a}/{b} answered)', { a: done, b: n })}</button>}
         </div>
-        {scratch && <Scratch id={`eod-${t.id}-${q.id}`} onClose={() => setScratch(false)} question={<div className="perseus"><MathText text={q.prompt} /></div>} />}
+        {scratch && <Scratch id={`eod-${t.id}-${q.id}`} onClose={() => setScratch(false)} question={<>
+          {/* everything the question shows: its formula, code and choices too, not only the sentence */}
+          <div className="perseus"><MathText text={q.prompt} /></div>
+          {q.math && <TexBlock src={q.math} className="q-math" />}
+          {q.code && <pre className="code"><code>{highlightCode(q.code, q.lang ?? '')}</code></pre>}
+          {q.type === 'mcq' && !!q.choices?.length && <ol className="scratch-q-choices">{q.choices.map((c) => <li key={c}><MathText text={c} /></li>)}</ol>}
+        </>} />}
       </SheetFrame>
     )
   }
@@ -345,7 +369,11 @@ export default function TestPage({ id, ctx, version }: { id: number; ctx: Ctx; v
               ? tr('{t} left · {a}/{b} answered. Nothing is graded until you submit; the clock runs again when you resume.', { t: fmtDur(t.remaining_sec ?? 0), a: answeredN, b: t.questions.length })
               : tr('{n} questions, {m} minutes. The clock runs once you start. No books, notes or AI.', { n: t.questions.length, m: t.time_limit_min })}</div>
           </div>
-          <button className="btn primary lg" autoFocus {...busyProps(busy)} onClick={startTest}>{paused ? tr('Resume') : tr('Start')}<kbd>↵</kbd></button>
+          <div className="ready-acts">
+            <button className="btn primary lg" autoFocus {...busyProps(busy)} onClick={startTest}>{paused ? tr('Resume') : tr('Start')}<kbd>↵</kbd></button>
+            <button className="btn ghost sm" disabled={busy || undefined} onClick={rewrite}
+              title={tr('Throw these questions away and have the coach write new ones')}><RefreshCw size={13} strokeWidth={1.5} />{tr('New questions')}</button>
+          </div>
         </div>
       )}
       {t.status === 'ready' && t.live && (

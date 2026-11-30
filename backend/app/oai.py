@@ -40,6 +40,23 @@ def _text(content) -> str:
     return "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
 
 
+def _parts(c: list) -> list:
+    """A user message with pictures in the OpenAI shape: text parts and image_url parts (as data: URLs). A PDF has no
+    common shape across these providers: the model is told it was sent and can't be read here."""
+    out = []
+    for b in c:
+        t = b.get("type")
+        if t == "text" and b.get("text"):
+            out.append({"type": "text", "text": b["text"]})
+        elif t == "image":
+            src = b.get("source") or {}
+            out.append({"type": "image_url", "image_url": {"url": f"data:{src.get('media_type')};base64,{src.get('data')}"}})
+        elif t == "document":
+            out.append({"type": "text", "text": f"[{b.get('title') or 'a PDF'}: a PDF the user sent; this model can't read PDFs here. "
+                                                "Say so and ask for a screenshot of the page instead.]"})
+    return out
+
+
 def to_openai(system, messages: list) -> list:
     out = [{"role": "system", "content": system if isinstance(system, str) else _text(system)}]
     for m in messages:
@@ -55,6 +72,9 @@ def to_openai(system, messages: list) -> list:
                     rc = b.get("content")
                     out.append({"role": "tool", "tool_call_id": b["tool_use_id"],
                                 "content": rc if isinstance(rc, str) else json.dumps(rc, ensure_ascii=False)})
+            if any(b.get("type") in ("image", "document") for b in c):
+                out.append({"role": "user", "content": _parts(c)})
+                continue
             t = _text(c)
             if t:
                 out.append({"role": "user", "content": t})

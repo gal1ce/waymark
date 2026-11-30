@@ -56,8 +56,47 @@ def _text(content) -> str:
             err = ' error="true"' if b.get("is_error") else ""
             out.append(f'<tool_result id="{b.get("tool_use_id", "")}"{err}>\n{rc}\n</tool_result>')
         elif t == "image":
-            out.append("[a picture the user sent; it can't be shown here]")
+            out.append("[a picture the user sent; this program can't be shown it: say so and ask what it shows]")
+        elif t == "document":
+            out.append(f"[{b.get('title') or 'a PDF'}: a PDF the user sent; this program can't be shown it: say so]")
     return "\n".join(x for x in out if x)
+
+
+def _media(content) -> bool:
+    return isinstance(content, list) and any(b.get("type") in ("image", "document") for b in content)
+
+
+def prompt_blocks(messages: list, head_text: str = "") -> list[dict]:
+    """The prompt as content blocks, for Claude Code's stream-json input: the transcript as text, with each picture or
+    PDF placed where it was sent (Claude Code passes these to the model as they are)."""
+    out: list[dict] = []
+
+    def text(s: str):
+        if out and out[-1]["type"] == "text":
+            out[-1]["text"] += s
+        else:
+            out.append({"type": "text", "text": s})
+    if head_text:
+        text(head_text)
+    one = len(messages) == 1 and messages[0]["role"] == "user"
+    if not one:
+        text("The conversation so far is below. Write only your next reply as the assistant: no heading, and don't "
+             "repeat what was already said.\n\n")
+    head = {"user": "### User", "assistant": "### Assistant (you)", "system": "### Note from the app (not the user)"}
+    for m in messages:
+        if not one:
+            text(head.get(m["role"], "### " + m["role"]) + "\n")
+        c = m["content"]
+        for b in ([{"type": "text", "text": c}] if isinstance(c, str) else c or []):
+            if b.get("type") in ("image", "document"):
+                out.append({k: v for k, v in b.items() if k in ("type", "source", "title")})
+                text("\n")
+            else:
+                s = _text([b])
+                if s:
+                    text(s + "\n")
+        text("\n")
+    return out
 
 
 def tool_guide(tools: list | None) -> str:
@@ -254,9 +293,14 @@ async def _claude(exe, model, system, messages, tools, effort, schema, stall, we
     page (what it wrote before that is not part of the reply), then ("final", (text, stop, refusal))."""
     sys_text = "\n\n".join(x for x in (system_text(system, tools), web_note(schema) if web else "") if x)
     argv, on_line = _claude_argv(exe, model, sys_text, effort, schema, web)
-    body = prompt(messages)
-    if sys_text and not on_line:
-        body = f"<instructions>\n{sys_text}\n</instructions>\n\n{body}"
+    lead = f"<instructions>\n{sys_text}\n</instructions>\n\n" if sys_text and not on_line else ""
+    if any(_media(m["content"]) for m in messages):
+        # pictures go in as content blocks: one user message on stdin as a JSON line
+        argv = [*argv[:2], "--input-format", "stream-json", *argv[2:]]
+        body = json.dumps({"type": "user", "message": {"role": "user", "content": prompt_blocks(messages, lead)}},
+                          ensure_ascii=False) + "\n"
+    else:
+        body = lead + prompt(messages)
     run = _Run(argv, _env(_API_AUTH), body, stall)
     text, stop, limit, result, block = "", None, None, None, ""
     async for ev in run.events():
