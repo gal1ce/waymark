@@ -1,4 +1,4 @@
-"""End-of-day tests and closed-book C quizzes: generation, timing, grading."""
+"""End-of-day tests, practice tests and closed-book quizzes: generation, timing, grading."""
 from __future__ import annotations
 
 import asyncio
@@ -26,6 +26,7 @@ Q_SCHEMA = llm.strict({
                 "topic": {"type": "string"},
                 "prompt": {"type": "string"},
                 "math": {"type": "string"},
+                "lang": {"type": "string"},
                 "code": {"type": "string"},
                 "choices": {"type": "array", "items": {"type": "string"}},
                 "answer": {"type": "string"},
@@ -145,26 +146,31 @@ class _Live:
             self.push()
 
 
-def _polish(qs: list[dict], lv: "_Live") -> list[dict]:
-    """Same result whatever model wrote it: code laid out by clang-format, 'what does it print' answers
-    checked by actually running the code with gcc. Broken code is dropped instead of shown."""
+def _polish(qs: list[dict], lv: "_Live", dropped: list[tuple[dict, str]] | None = None) -> list[dict]:
+    """Same result whatever model wrote it: code laid out by its own language's formatter, 'what does it print'
+    answers checked by actually running the code (C, C++, Python, JS/TS, Go, Rust, Java, where the machine has them).
+    Broken code is dropped instead of shown; code the app can't run is kept as written."""
     out = []
     for n, q in enumerate(qs, 1):
         code = q.get("code") or ""
         if code.strip():
-            q["code"] = codecheck.fmt(code)
+            lang = q["lang"] = codecheck.lang_of(q.get("lang"), code)
+            q["code"] = codecheck.fmt(code, lang)
             if q["type"] == "output":
-                st, val = codecheck.run(q["code"])
+                st, val = codecheck.run(q["code"], lang)
                 if st == "ok":
                     if _norm(val) == _norm(q["answer"]):
-                        lv.log(f"Question {n}: compiled and ran it with gcc, the expected output matches")
+                        lv.log(f"Question {n}: ran the {lang} code, the expected output matches")
                     else:
-                        lv.log(f"Question {n}: the model expected {q['answer']!r}, gcc printed {val.strip()!r}. Using gcc's output", "warn")
+                        lv.log(f"Question {n}: the model expected {q['answer']!r}, the {lang} code printed {val.strip()!r}. Using the real output", "warn")
                         q["answer"], q["accept"] = val.rstrip("\n"), []
                 elif st == "skip":
                     lv.log(f"Question {n}: not run ({val}), kept as written")
                 else:
-                    lv.log(f"Question {n}: dropped, the code {'does not compile' if st == 'compile' else 'fails when run'} ({val})", "warn")
+                    why = f"its {lang} code {'does not compile' if st == 'compile' else 'fails when run'} ({val})"
+                    lv.log(f"Question {n}: dropped, {why}", "warn")
+                    if dropped is not None:
+                        dropped.append((q, why))
                     continue
         if not q.get("math") and q["type"] != "mcq":
             # older/lazier output: "Solve for x: 3x - 4 = 11" → prompt + formula on its own line
@@ -174,28 +180,29 @@ def _polish(qs: list[dict], lv: "_Live") -> list[dict]:
         out.append(q)
     for n, q in enumerate(out, 1):
         q["id"] = f"q{n}"
-    if not out:
-        raise RuntimeError("Every question had broken code; nothing left to ask.")
     return out
 
 
-async def _replace(system: str, prompt: str, qs: list[dict], kept: list[dict], lv: "_Live", effort: str) -> list[dict]:
-    """One more try for the questions that were dropped: same request, told which ones to replace and why."""
-    n = len(qs) - len(kept)
+async def _replace(system: str, prompt: str, dropped: list[tuple[dict, str]], kept: list[dict], lv: "_Live",
+                   effort: str) -> list[dict]:
+    """One more try for the questions that were dropped (broken code, or information missing): same request, told
+    which ones to replace and why. Replacements go through the same checks; one that fails them is not retried."""
+    n = len(dropped)
     lv.log(f"Asking for {n} replacement question{'s' if n > 1 else ''}")
     try:
-        out = await llm.structured(system, f"{prompt}\n\nWrite exactly {n} question(s). These were rejected because "
-                                   f"they leave out information they need, so do not repeat them:\n"
-                                   + "\n".join(f"- {q['prompt']}" for q in qs if q not in kept)
+        out = await llm.structured(system, f"{prompt}\n\nWrite exactly {n} question(s). These were rejected, so do not "
+                                   f"repeat them or their mistakes:\n"
+                                   + "\n".join(f"- {q['prompt']}" + (f" [code: {q['code'][:300]!r}]" if q.get("code") else "")
+                                                + f" — rejected because {why}" for q, why in dropped)
                                    + "\nAlready in the test (do not repeat): " + " | ".join(q["prompt"] for q in kept),
                                    Q_SCHEMA, effort=effort)
         new = [q for q in out.get("questions", []) if _valid(q)][:n]
-        for i, q in enumerate(new):
-            q["id"] = f"r{i + 1}"
         new = await asyncio.to_thread(_polish, new, lv) if new else []
         for i, q in enumerate(new):
             q["id"] = f"r{i + 1}"
         new = await _check_complete(new, lv) if new else []
+        if new:
+            lv.log(f"Got {len(new)} replacement question{'s' if len(new) > 1 else ''}")
     except Exception as e:  # noqa: BLE001 - a shorter test beats no test
         lv.log(f"No replacement ({e}); the test is shorter", "warn")
         return []
@@ -240,7 +247,7 @@ CHECK_SCHEMA = llm.strict({"type": "object", "properties": {"missing": {"type": 
     "type": "object", "properties": {"id": {"type": "string"}, "why": {"type": "string"}}}}}})
 
 
-async def _check_complete(qs: list[dict], lv: "_Live") -> list[dict]:
+async def _check_complete(qs: list[dict], lv: "_Live", dropped: list[tuple[dict, str]] | None = None) -> list[dict]:
     """Drop any question a student can't answer from what the test screen shows (e.g. 'the piecewise function'
     with no function). A model reads each question exactly as shown; the cheap look above is the fallback."""
     shown = "\n\n".join(
@@ -262,6 +269,8 @@ async def _check_complete(qs: list[dict], lv: "_Live") -> list[dict]:
     for q in qs:
         if q["id"] in bad:
             lv.log(f"Question {q['id'][1:]}: dropped, a student couldn't answer it from the screen ({bad[q['id']] or 'information missing'})", "warn")
+            if dropped is not None:
+                dropped.append((q, f"a student couldn't answer it from what is shown ({bad[q['id']] or 'information missing'})"))
     return [q for q in qs if q["id"] not in bad]
 
 
@@ -381,6 +390,10 @@ async def _fill(tid: int, chapters: str = "") -> None:
                 system, prompt, effort = prompts.eod_system(), _day_context(ds), "high"
                 lv.log("Read today's tasks, files and sticking points")
             prompt += "\n\n" + SELF_CONTAINED
+            if old := db.kv_get(f"test_rewrite_avoid_{tid}", None):
+                prompt += ("\n\nThe user asked for this test to be written again. These were its questions before; "
+                           "write different ones:\n" + "\n".join(f"- {x}" for x in old))
+                lv.log(f"Written again: avoiding the {len(old)} questions of the earlier version")
             want = {"practice": (db.kv_get(f"practice_spec_{tid}", {}) or {}).get("count", 6), "c_quiz": 5, "unit_quiz": 5}.get(kind, 5)
             qs = []
             for attempt in (1, 2):
@@ -404,15 +417,17 @@ async def _fill(tid: int, chapters: str = "") -> None:
         lv.phase("checking")
         lv.log(f"Checked the format: {len(qs)} questions with answers and explanations")
         if source == "agent":
-            qs = await asyncio.to_thread(_polish, qs, lv)
-            kept = await _check_complete(qs, lv)
-            if len(kept) < len(qs):
-                kept += await _replace(system, prompt, qs, kept, lv, effort)
+            dropped: list[tuple[dict, str]] = []   # broken code or missing information: each one is asked for again
+            qs = await asyncio.to_thread(_polish, qs, lv, dropped)
+            kept = await _check_complete(qs, lv, dropped) if qs else []
+            if dropped:
+                kept += await _replace(system, prompt, dropped, kept, lv, effort)
                 for n, q in enumerate(kept, 1):
                     q["id"] = f"q{n}"
             qs = kept
             if not qs:
-                raise RuntimeError("Every question was missing information it needs; nothing left to ask.")
+                raise RuntimeError("Every question had broken code or was missing information, and so were the "
+                                   "replacements; nothing left to ask.")
         if kind == "practice":
             sp = practice.spec_of(tid)
             qs = practice.drop_repeats(qs, sp, tid, lv.log)
@@ -488,6 +503,34 @@ def _threshold_label(t: dict) -> str:
     return "The end-of-day test is a measurement, not a threshold: wrong answers become sticking points and go into tomorrow's plan."
 
 
+def rewrite(tid: int) -> dict:
+    """Throw a test's questions away and write new ones, any time before it is submitted: answers, time used and the
+    per-question trace go with them, and the new version is told to avoid the old questions. A submitted test stays
+    as it was (its score is history); for more practice the user makes a new test."""
+    t = db.q1("SELECT * FROM tests WHERE id=?", (tid,))
+    if not t:
+        raise state.Refused("No such test.")
+    if t["status"] == "submitted":
+        raise state.Refused("A submitted test can't be written again. Make a new practice test instead.")
+    if t["status"] == "generating" and is_running(tid):
+        raise state.Refused("This test is being written right now.")
+    if t["kind"] != "practice":
+        state.require_active(t["date"])
+    old = [q.get("prompt", "") for q in json.loads(t["questions"] or "[]") if q.get("prompt")]
+    if old:
+        db.kv_set(f"test_rewrite_avoid_{tid}", old[:20])
+    sp = practice.spec_of(tid) if t["kind"] == "practice" else {}
+    limit = practice.minutes(sp) if sp.get("count") else \
+        t["time_limit_min"] if t["kind"] == "practice" else {"c_quiz": 45, "unit_quiz": 15}.get(t["kind"], 30)
+    db.ex("UPDATE tests SET status='generating', questions='[]', answers='{}', results='[]', score=NULL, max=NULL, "
+          "started_at=NULL, submitted_at=NULL, used_sec=0, error=NULL, source='agent', time_limit_min=? WHERE id=?",
+          (limit, tid))
+    db.kv_set(f"test_trace_{tid}", {})
+    state.log_event("test_rewritten", t["task_id"], {"test_id": tid, "kind": t["kind"], "answered": len(json.loads(t["answers"] or "{}"))})
+    bus.publish("test", {"id": tid, "status": "generating"})
+    return t
+
+
 def trace_of(tid: int) -> dict:
     """How each question went, as the test page saw it: {qid: {sec, visits, changes}} (seconds on the question,
     times it was opened, times a given answer was changed to another)."""
@@ -558,6 +601,13 @@ def active_exam() -> dict | None:
         if not overdue(t):
             return t
     return None
+
+
+def paused_exam() -> dict | None:
+    """A graded test (not a practice test) the user stepped out of today and can still resume: the coach stays closed
+    book for it too, or leaving the test, asking, and coming back would get around it."""
+    return db.q1("SELECT * FROM tests WHERE status='ready' AND kind<>'practice' AND COALESCE(used_sec,0)>0 AND date=? "
+                 "AND cancelled=0 ORDER BY id DESC LIMIT 1", (today().isoformat(),))
 
 
 async def expire_overdue() -> list[int]:

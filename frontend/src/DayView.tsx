@@ -20,6 +20,7 @@ import { Fold } from './Fold'
 import { CoachMd } from './Coach'
 import { fixMathInMd } from './mathtex'
 import { useSaved } from './settingsui'
+import { LessonWriting, useLessonLive } from './lessonlive'
 
 export function useLive(day: Day | null, tick: number) {
   const fetched = useRef(0)
@@ -575,6 +576,10 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
     })
   }
   const bp = (a: string) => busyProps(busy && which === a)
+  const lessonable = t.kind === 'read' && typeof t.meta.track === 'string'
+  const hasLesson = typeof t.meta.lesson === 'string'
+  const lessonLive = useLessonLive(t.id, open && lessonable && !hasLesson, busy && which === 'lesson')
+  const writingLesson = !!lessonLive && (lessonLive.phase === 'preparing' || lessonLive.phase === 'writing')
   return (
     <div ref={box} className={'task ' + t.status} data-ask={`${t.title}\n${t.detail ?? ''}`.slice(0, 500)}>
       <button className={'task-row' + (at != null ? ' timed' : '')} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -598,13 +603,18 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
           {t.detail && (t.kind === 'khan_study'
             ? <Fold title={tr('How this task works')} remember="khan-study-how"><div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(t.detail)}</Markdown></div></Fold>
             : <div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(t.detail)}</Markdown></div>)}
-          {typeof t.meta.lesson === 'string' && (
-            <details className="lesson" open>
-              <summary>{tr('Lesson: {u}', { u: t.title.split(' · ')[0] })}</summary>
-              <div className="md"><CoachMd text={t.meta.lesson} ctx={ctx} /></div>
-              <p className="t3 small">{tr('Written by the coach for this unit; the worked example is not one of your problems. Check yourself, then read on in the source.')}</p>
+          {hasLesson && (
+            <details className="task-lesson" open>
+              <summary className="tl-head">
+                <GraduationCap size={16} strokeWidth={1.5} />
+                <span className="tl-title">{tr('Lesson: {u}', { u: t.title.split(' · ')[0] })}</span>
+                <ChevronDown size={16} strokeWidth={1.5} className="tl-chev" aria-hidden />
+              </summary>
+              <div className="md tl-body"><CoachMd text={t.meta.lesson as string} ctx={ctx} /></div>
+              <p className="tl-foot">{tr('Written by the coach for this unit; the worked example is not one of your problems. Check yourself, then read on in the source.')}</p>
             </details>
           )}
+          {!hasLesson && lessonLive && <LessonWriting lv={lessonLive} title={t.title.split(' · ')[0]} ctx={ctx} />}
           <Resources task={t} ctx={ctx} />
           {typeof t.meta.track === 'string' && <TopicNotes topic={t.title.split(' · ')[0]} ctx={ctx} />}
           {t.files.length > 0 && (
@@ -634,9 +644,9 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
               {t.status === 'doing' && <button className={'btn' + (quietStart ? '' : ' primary')} {...bp('done')} onClick={() => act('done')}><Check size={14} strokeWidth={1.5} />{tr('Done')}</button>}
               {t.status === 'done' && <button className="btn ghost" {...bp('reopen')} onClick={() => act('reopen')}><RotateCcw size={14} strokeWidth={1.5} />{tr('Undo')}</button>}
               {isTest && <TestLauncher t={t} day={day} ctx={ctx} />}
-              {t.kind === 'read' && typeof t.meta.track === 'string' && typeof t.meta.lesson !== 'string' && <button className="btn" {...bp('lesson')}
+              {lessonable && !hasLesson && <button className="btn" {...busyProps(writingLesson || (busy && which === 'lesson'))}
                 title={tr('A short lesson in the app: the idea, the definitions, a worked example of a different problem, common mistakes and what to read next')}
-                onClick={() => { setWhich('lesson'); run(async () => { if (await ctx.run(api.lesson(t.id))) ctx.refresh() }) }}><GraduationCap size={14} strokeWidth={1.5} />{tr('Lesson')}</button>}
+                onClick={() => { setWhich('lesson'); run(async () => { if (await ctx.run(api.lesson(t.id))) ctx.refresh() }) }}><GraduationCap size={14} strokeWidth={1.5} />{writingLesson ? tr('Writing the lesson…') : lessonLive?.phase === 'failed' ? tr('Try the lesson again') : tr('Lesson')}</button>}
               {solvesInApp(t) && <button className="btn primary" {...bp('practice')} title={tr('Original problems of the same kind, checked in the app; the ones you miss become sticking points')}
                 onClick={() => { setWhich('practice'); run(async () => {
                   if (t.status === 'todo') await ctx.run(api.task(t.id, 'start'))   // the set's time counts as the task's

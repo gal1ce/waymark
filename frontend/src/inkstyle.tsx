@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { memo, type CSSProperties } from 'react'
 import type { Stroke } from './api'
 import { Slider } from './controls'
 import { t as tr } from './i18n'
@@ -45,19 +45,31 @@ function centreLine(pts: number[], straight: boolean): string {
   return d + `L${pts[2 * n - 2].toFixed(1)} ${pts[2 * n - 1].toFixed(1)}`
 }
 
-/** One stroke on the board. `color` is its ink, resolved (a CSS colour). */
-export function StrokeView({ s, color, hidden }: { s: Stroke; color: string; hidden?: boolean }) {
+/** A free line's outline (perfect-freehand) is the costly part of drawing ink: worked out once per stroke and size.
+ *  Strokes are never changed in place (a move or a recolour makes a new points array), so the array is the key. */
+const OUTLINE = new WeakMap<number[], { size: number; d: string }>()
+function outline(pts: number[], size: number): string {
+  const c = OUTLINE.get(pts)
+  if (c && c.size === size) return c.d
+  const d = strokePath(pts, size)
+  OUTLINE.set(pts, { size, d })
+  return d
+}
+
+/** One stroke on the board. `color` is its ink, resolved (a CSS colour). Memoised: a board re-renders on every view
+ *  change, and a stroke that didn't change shouldn't be drawn again. */
+export const StrokeView = memo(function StrokeView({ s, color, hidden }: { s: Stroke; color: string; hidden?: boolean }) {
   const filter = [s.chalk ? 'url(#chalk-grain)' : '', s.glow ? `drop-shadow(0 0 ${s.glow / 2}px ${color}) drop-shadow(0 0 ${s.glow * 1.6}px ${color})` : ''].filter(Boolean).join(' ')
   const style: CSSProperties = { opacity: hidden ? 0 : s.alpha, filter: filter || undefined }
   // a free, whole line keeps its pen-like swell and taper; dashes, dots and shapes are drawn along their middle
-  if (!s.shape && !s.line) return <path data-stroke={s.id} d={strokePath(s.pts, s.size)} style={{ ...style, fill: color }} />
+  if (!s.shape && !s.line) return <path data-stroke={s.id} d={s.id === '_' ? strokePath(s.pts, s.size) : outline(s.pts, s.size)} style={{ ...style, fill: color }} />
   const w = s.size * 1.25
   const dash = s.line === 'dashed' ? `${w * 2.6} ${w * 2}` : s.line === 'dotted' ? `0 ${w * 2.1}` : undefined
   return (
     <path data-stroke={s.id} d={centreLine(strokeGeom(s), !!s.shape)} style={{ ...style, stroke: color, fill: s.fill ? color : 'none', fillOpacity: s.fill ? 0.16 : undefined }}
       strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dash} />
   )
-}
+})
 
 /** Presets and controls for how ink is drawn: for the pen before drawing, and for strokes already drawn */
 export function InkStyle({ look, onLook, shapes }: { look: InkLook; onLook: (p: InkLook, merge?: string) => void; shapes: boolean }) {

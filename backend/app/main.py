@@ -10,6 +10,7 @@ import subprocess
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
@@ -17,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import (account, agent, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices, projects,
+from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices, projects,
                lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
@@ -308,11 +309,42 @@ async def task_lesson(tid: int):
         raise state.Refused("Lessons belong to study tasks of your plan.")
     if task["date"] > today().isoformat():
         raise state.Refused("That day hasn't started yet.")
-    text = await lessons.write(task, tr)
+    job = _lesson_jobs.get(tid)
+    if job is None:   # a second click, or another device, waits for the same lesson instead of writing another
+        job = _lesson_jobs[tid] = asyncio.ensure_future(_write_lesson(tid, task, tr))
+        job.add_done_callback(lambda _: _lesson_jobs.pop(tid, None))
+    return {"lesson": await asyncio.shield(job)}
+
+
+_lesson_jobs: dict[int, asyncio.Future] = {}
+
+
+async def _write_lesson(tid: int, task: dict, tr: dict) -> str:
+    lv = lessons.Live(tid)
+    m = task.get("meta") or {}
+    units = tr.get("units") or []
+    unit = units[m["unit"]].get("title") if isinstance(m.get("unit"), int) and m["unit"] < len(units) else None
+    lv.log(f"Read the unit{': ' + unit if unit else ''} ({tr.get('label', 'your track')})")
+    try:
+        text = await lessons.write(task, tr, lv.on)
+    except Exception as e:
+        lv.log(f"Failed: {e}", "err")
+        lv.phase("failed")
+        raise
+    meta = db.decode(state.get_task(tid)).get("meta") or {}   # re-read: the task may have changed while it was written
     meta["lesson"] = text
     db.ex("UPDATE tasks SET meta=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), tid))
     state.log_event("lesson_written", tid, {})
-    return {"lesson": text}
+    lv.d["text"] = text
+    lv.log(f"Ready in {lv.elapsed():.1f} s", "done")
+    lv.phase("ready")
+    return text
+
+
+@app.get("/api/tasks/{tid}/lesson/live")
+def task_lesson_live(tid: int):
+    """The lesson being written for this task right now, if any (a page opened mid-way)."""
+    return {"live": lessons.live(tid)}
 
 
 @app.post("/api/tasks/{tid}/explain-now")
@@ -442,16 +474,42 @@ class ChatIn(BaseModel):
     exam: bool = False   # asked from a graded test that is open: closed book (see agent.closed_book)
     project_id: int | None = None   # a new conversation starts inside this project
     temporary: bool = False         # a new conversation that is kept only while it is open (never listed or backed up)
+    files: list[str] = []           # ids from POST /api/chat/files: screenshots, photos, PDFs, text or code files
 
 
-def _chat_checks(body: ChatIn) -> tuple[str, int, bool]:
+def _chat_checks(body: ChatIn) -> tuple[str, int, bool, list[dict]]:
     if not has_api_key():
         raise state.Refused("The agent needs ANTHROPIC_API_KEY: add it to ctu-app/.env and restart the server.")
     text = body.text.strip()
-    if not text:
+    files = attach.resolve(body.files)
+    if not text and not files:
         raise state.Refused("Empty message.")
     closed = agent.closed_book(body.exam)
-    return text[:4000], agent.prepare(body.convo_id, body.new, closed, body.project_id, body.temporary), closed
+    return text[:4000], agent.prepare(body.convo_id, body.new, closed, body.project_id, body.temporary), closed, files
+
+
+class FileIn(BaseModel):
+    name: str
+    mime: str = ""
+    data: str   # base64
+
+
+@app.post("/api/chat/files")
+def chat_file_add(body: FileIn):
+    """A file for the next message: stored by its content, so adding the same screenshot twice keeps one copy."""
+    return attach.save(body.name, body.mime, body.data)
+
+
+@app.get("/api/chat/files/{fid}")
+def chat_file_get(fid: str):
+    p, m = attach.path(fid), attach.info(fid)
+    if not p or not m:
+        raise HTTPException(404, "No such file.")
+    # a text file is shown as text, never run as a page; a picture or PDF as itself
+    mime = "text/plain; charset=utf-8" if m["kind"] == "text" else m["mime"]
+    return FileResponse(p, media_type=mime, headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                                     "X-Content-Type-Options": "nosniff",
+                                                     "Content-Disposition": f"inline; filename*=UTF-8''{quote(m['name'])}"})
 
 
 async def _name_convo(cid: int, text: str, reply: str) -> None:
@@ -469,9 +527,9 @@ def _after_turn(cid: int, text: str, ev: dict) -> None:
 @app.post("/api/chat")
 async def chat_post(body: ChatIn):
     """Non-streaming fallback."""
-    text, cid, closed = _chat_checks(body)
+    text, cid, closed, files = _chat_checks(body)
     try:
-        reply = await agent.chat(text, cid, closed)
+        reply = await agent.chat(text, cid, closed, files)
     except Exception as e:
         raise HTTPException(502, f"Agent error: {e}")
     _after_turn(cid, text, {"reply": reply})
@@ -480,10 +538,10 @@ async def chat_post(body: ChatIn):
 
 @app.post("/api/chat/stream")
 async def chat_stream(body: ChatIn):
-    text, cid, closed = _chat_checks(body)
+    text, cid, closed, files = _chat_checks(body)
 
     async def gen():
-        async for ev in agent.chat_events(text, cid, closed):
+        async for ev in agent.chat_events(text, cid, closed, files):
             if ev["type"] == "done":
                 _after_turn(cid, text, ev)
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
@@ -781,6 +839,17 @@ async def test_retry(tid: int):
     db.ex("UPDATE tests SET status='generating', error=NULL WHERE id=?", (tid,))
     chapters = ""
     if t["task_id"]:
+        chapters = db.decode(state.get_task(t["task_id"]))["meta"].get("chapters", "")
+    spawn(tests_eod.fill(tid, chapters))
+    return {"id": tid}
+
+
+@app.post("/api/tests/{tid}/rewrite")
+async def test_rewrite(tid: int):
+    """New questions for a test that isn't submitted yet (ready, paused, half answered or failed)."""
+    t = tests_eod.rewrite(tid)
+    chapters = ""
+    if t["kind"] == "c_quiz" and t["task_id"]:
         chapters = db.decode(state.get_task(t["task_id"]))["meta"].get("chapters", "")
     spawn(tests_eod.fill(tid, chapters))
     return {"id": tid}

@@ -64,7 +64,7 @@ def test_a_study_task_gets_a_lesson_once(client, monkeypatch):
     set_now("2026-11-25T09:00")
     seen = []
 
-    async def write(task, tr):
+    async def write(task, tr, on=None):
         seen.append(task["id"])
         return "## The idea\nA limit is where $f(x)$ heads."
     monkeypatch.setattr(lessons, "write", write)

@@ -421,6 +421,8 @@ def messages(cid: int) -> list[dict]:
             r["steps"] = m["steps"]
         if m.get("followups"):
             r["followups"] = m["followups"]
+        if m.get("files"):
+            r["files"] = m["files"]
         out.append(r)
     return out
 

@@ -4,16 +4,18 @@ import { useDrag } from './drag'
 import Markdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkMath from 'remark-math'
+import remarkGfm from 'remark-gfm'
 import {
   ArrowUp, Brain, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardList, Copy, FileText, Flag, FolderClosed, FolderOpen, Globe, History,
   ImageUp, Lock, NotebookPen, PanelRightOpen, PenLine, PictureInPicture2, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Square, StickyNote, Trash2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react'
-import { api, ApiError, fmtDate, streamChat, type AiModel, type ChatBody, type ChatMsg, type ChatResult, type ChatStep, type CoachSettings, type Convo, type Mascot, type Effort, type ReplyLanguage, type GenLive, type StreamEv, type Task } from './api'
+import { api, ApiError, fmtDate, streamChat, type AiModel, type ChatBody, type ChatFile, type ChatMsg, type ChatResult, type ChatStep, type CoachSettings, type Convo, type Mascot, type Effort, type ReplyLanguage, type GenLive, type StreamEv, type Task } from './api'
 import type { Ctx } from './App'
 import { fixMathInMd, rehypeGluePunct } from './mathtex'
 import { GenLog } from './genlog'
-import { MD_CODE } from './codefmt'
+import { codeWithPictures } from './coachviz'
+import { AttachBtn, AttTray, MsgFiles, onlyFiles, useChatFiles } from './chatfiles'
 import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
 import { isTouch } from './interact'
@@ -70,8 +72,9 @@ export const AppLinkCtx = createContext<((href: string) => boolean) | null>(null
 export function CoachMd({ text, ctx, onNav, fade }: { text: string; ctx: Ctx; onNav?: () => void; fade?: FadePlugin }) {
   const take = useContext(AppLinkCtx)
   return (
-    <Markdown remarkPlugins={[remarkMath]} rehypePlugins={fade ? [rehypeKatex, rehypeGluePunct, fade] : [rehypeKatex, rehypeGluePunct]} components={{
-      ...MD_CODE,
+    <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={fade ? [rehypeKatex, rehypeGluePunct, fade] : [rehypeKatex, rehypeGluePunct]} components={{
+      ...codeWithPictures(text),
+      table: ({ children }) => <div className="md-table"><table>{children}</table></div>,
       a: ({ href = '', children }) => {
         if (href.startsWith('#/')) {
           return <a href={href} className="app-link" onClick={(e) => {
@@ -1070,7 +1073,7 @@ type PanelProps = {
 }
 
 /** A drag that goes on in another element: where the pointer is and where it holds the window */
-export type Grab = { x: number; y: number; dx: number; dy: number }
+export type Grab = { x: number; y: number; dx: number; dy: number; pointerId?: number }
 
 const FLOAT_SIZE = 'ctu.coach.float.size'
 const FLOAT_POS = 'ctu.coach.float.pos'
@@ -1107,31 +1110,46 @@ export function CoachWindow({ grab, onDock, ...props }: Omit<PanelProps, 'floati
   }, [])
   const dockRef = useRef(onDock)
   useEffect(() => { dockRef.current = onDock }, [onDock])
-  // the window follows the pointer until it is let go; at a side of the screen it shows where it would dock
-  const follow = useCallback((dx: number, dy: number) => {
+  // the window follows the pointer that grabbed it until that pointer is let go (or the browser takes it over: a
+  // cancelled touch must end the drag too, or the window would jump to every later touch); at a side of the screen it
+  // shows where it would dock
+  const stopFollow = useRef<(() => void) | null>(null)
+  const follow = useCallback((dx: number, dy: number, pointerId?: number) => {
+    stopFollow.current?.()
     let last: { x: number; y: number } | null = null
     let edge: 'left' | 'right' | null = null
+    const mine = (ev: PointerEvent) => pointerId == null || ev.pointerId === pointerId
     const move = (ev: PointerEvent) => {
+      if (!mine(ev)) return
+      if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) { end(ev); return }   // the button came up outside the page
       last = { x: ev.clientX - dx, y: Math.max(8, Math.min(window.innerHeight - 56, ev.clientY - dy)) }
       edge = ev.clientX <= SNAP ? 'left' : ev.clientX >= window.innerWidth - SNAP ? 'right' : null
       setPos(last)
       setSnap(edge)
     }
-    const up = () => {
-      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
+    const off = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end)
+      stopFollow.current = null
+    }
+    const end = (ev: PointerEvent) => {
+      if (!mine(ev)) return
+      off()
       setSnap(null)
-      if (edge) { dockRef.current(edge); return }
+      // only a real let-go at a side docks; a cancelled touch leaves the window where it is
+      if (edge && ev.type !== 'pointercancel') { dockRef.current(edge); return }
       if (last) try { localStorage.setItem(FLOAT_POS, JSON.stringify(last)) } catch { /* only a preference */ }
     }
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end)
+    stopFollow.current = off
   }, [])
+  useEffect(() => () => stopFollow.current?.(), [])   // docked or closed mid-drag: nothing keeps listening
   const grabbed = useRef(false)
-  useEffect(() => { if (grab && !grabbed.current) { grabbed.current = true; follow(grab.dx, grab.dy) } }, [grab, follow])
+  useEffect(() => { if (grab && !grabbed.current) { grabbed.current = true; follow(grab.dx, grab.dy, grab.pointerId) } }, [grab, follow])
   const start = (e: React.PointerEvent) => {
     if (!box.current || e.button !== 0 || (e.target as HTMLElement).closest('button, a, input, textarea, select')) return
     e.preventDefault()
     const r = box.current.getBoundingClientRect()
-    follow(e.clientX - r.left, e.clientY - r.top)
+    follow(e.clientX - r.left, e.clientY - r.top, e.pointerId)
   }
   const place: React.CSSProperties = pos
     ? { left: Math.max(8 - size.w + 160, Math.min(pos.x, window.innerWidth - 160)), top: Math.max(8, Math.min(pos.y, window.innerHeight - 56)) }
@@ -1256,14 +1274,15 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   // DraftView keeps it there unless you scrolled up to read
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs.length, pending, !!draft, view])
 
-  const sendText = async (t: string, projectId?: number) => {
-    if (!t || busy || locked) return
+  const sendText = async (t: string, projectId?: number, files: ChatFile[] = []) => {
+    if ((!t && !files.length) || busy || locked) return
     const d = new Date(), ts = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
-    const mine: ChatMsg = { id: -d.getTime(), ts, role: 'user', display: t }
+    const display = t || '📎 ' + files.map((f) => f.name).join(', ')
+    const mine: ChatMsg = { id: -d.getTime(), ts, role: 'user', display, files: files.length ? files : undefined }
     savedId.current = null
     let got: number | null = fresh ? null : cid
     const isTemp = temp
-    const r = await run({ text: t, convo_id: fresh ? null : cid, new: fresh, project_id: fresh && !isTemp ? projectId ?? freshProject?.id ?? null : null, temporary: fresh && isTemp }, mine,
+    const r = await run({ text: t, convo_id: fresh ? null : cid, new: fresh, project_id: fresh && !isTemp ? projectId ?? freshProject?.id ?? null : null, temporary: fresh && isTemp, files: files.map((f) => f.id) }, mine,
       (id, uid) => {
         got = id; savedId.current = uid; alias.current.set(uid, mine.id); setFresh(false); setCid(id)
         if (isTemp) tempId.current = id; else storeConvo(today, id)
@@ -1291,7 +1310,11 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     reload()
     if (got != null) api.convo(got).then((c) => setMsgs(c.messages)).catch(() => {})
   }
-  const send = () => { const t = text.trim(); if (!t) return; setText(''); sendText(t) }
+  const send = () => {
+    const t = text.trim()
+    if ((!t && !att.ready.length) || att.busy) return
+    setText(''); sendText(t, undefined, att.ready); att.clear()
+  }
   const sendRef = useRef(sendText)
   sendRef.current = sendText
   useEffect(() => {
@@ -1315,7 +1338,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     if (!lastUser || busy || locked) return
     await ctx.run(api.delMsg(lastUser.id))
     setMsgs((m) => m.filter((x) => x.id < lastUser.id))
-    sendText(lastUser.display)
+    sendText(onlyFiles(lastUser) ? '' : lastUser.display, undefined, lastUser.files)
   }
   const del = async (m: ChatMsg) => { if (await ctx.run(api.delMsg(m.id)) !== undefined) { reload(); if (cid) api.convo(cid).then((c) => setMsgs(c.messages)).catch(() => {}) } }
 
@@ -1323,19 +1346,28 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   const tearOff = (e: React.PointerEvent) => {
     if (!onTearOff || e.button !== 0 || (e.target as HTMLElement).closest('button, a, input, textarea, select')) return
     const head = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const x0 = e.clientX, y0 = e.clientY
+    const x0 = e.clientX, y0 = e.clientY, id = e.pointerId
+    // only this pointer, and only until it is let go or cancelled: a listener left behind by a touch the browser took
+    // over (pointercancel, no pointerup) tore the panel off at the next finger moving anywhere on the screen
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return
+      if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) { done(ev); return }
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return
-      done()
+      done(ev)
       let w = 420
       try { w = JSON.parse(localStorage.getItem(FLOAT_SIZE) ?? '').w || w } catch { /* default size */ }
-      onTearOff({ x: ev.clientX, y: ev.clientY, dx: Math.min(x0 - head.left, w - 120), dy: y0 - head.top })
+      onTearOff({ x: ev.clientX, y: ev.clientY, dx: Math.min(x0 - head.left, w - 120), dy: y0 - head.top, pointerId: id })
     }
-    const done = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', done) }
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', done)
+    const done = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', done); window.removeEventListener('pointercancel', done)
+    }
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', done); window.addEventListener('pointercancel', done)
   }
 
   const off = !hasKey || locked
+  const att = useChatFiles(off)
+  const [dropping, setDropping] = useState(false)
   const conv = list.find((c) => c.id === cid)
   // While a reply is on its way, the thread ends at the question: the app reloads the stored thread when the server
   // says the reply is saved (the stream's end), and that copy must not show in full above the reply still playing out.
@@ -1391,12 +1423,16 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     else fillBox(x.fill ?? '')
   }
   const composer = (
-    <form className={'composer' + (page ? ' big' : '')} onSubmit={(e) => { e.preventDefault(); if (busy) stop(); else send() }}>
+    <form className={'composer' + (page ? ' big' : '') + (dropping ? ' dropping' : '')} onSubmit={(e) => { e.preventDefault(); if (busy) stop(); else send() }}
+      onDragOver={(e) => { if (!off && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true) } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
+      onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setDropping(false); att.add(e.dataTransfer.files) }}>
       <div className="cbox" onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.querySelector('textarea')?.focus() }}>
       {page && empty && !text && !off && <TypeHint lines={hints} on={!reduce} take={hintNow} />}
       <textarea rows={page ? 2 : 1} value={text} autoFocus={page} aria-label={tr('Ask {name}', { name })}
         placeholder={!hasKey ? tr('Agent is off') : locked ? tr('Test in progress') : page && empty ? '' : tr('Ask {name} anything…', { name })} disabled={off}
         onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => { const f = e.clipboardData.files; if (f.length) { e.preventDefault(); att.add(f) } }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
           // Tab with an empty box takes what is suggested: the example being typed out, or the coach's first suggestion
@@ -1405,13 +1441,15 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
             if (take) { e.preventDefault(); fillBox(take) }
           }
         }} />
+      <AttTray atts={att.atts} remove={att.remove} />
       <div className="cbar">
+        <AttachBtn add={att.add} disabled={off || att.full || busy} />
         <ModeChip current={current} locked={locked} ctx={ctx} />
         <span className="cbar-gap" />
         {hasKey && <ModelMenu ctx={ctx} />}
         {busy
           ? <button className="send stop" type="submit" aria-label={tr('Stop')} title={tr('Stop')}><Square size={12} strokeWidth={2.4} fill="currentColor" /></button>
-          : <button className={'send' + (text.trim() && !off ? ' on' : '')} type="submit" disabled={off || !text.trim()} aria-label={tr('Send')} title={tr('Send  Enter')}><ArrowUp size={16} strokeWidth={2} /></button>}
+          : <button className={'send' + ((text.trim() || att.ready.length) && !off && !att.busy ? ' on' : '')} type="submit" disabled={off || att.busy || (!text.trim() && !att.ready.length)} aria-label={tr('Send')} title={att.busy ? tr('Adding the files…') : tr('Send  Enter')}><ArrowUp size={16} strokeWidth={2} /></button>}
       </div>
       </div>
     </form>
@@ -1446,7 +1484,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
         {m.role === 'assistant' ? <div className="msg-b">
           {extra(m)?.tests?.map((t) => <GenLog key={t.id} id={t.id} init={t.live} compact />)}
           <Reply text={m.display} steps={m.steps} ctx={ctx} unfold={!!extra(m)} />
-        </div> : <UserText text={m.display} />}
+        </div> : <div className="msg-u">{m.files?.length ? <MsgFiles files={m.files} /> : null}{!onlyFiles(m) && <UserText text={m.display} />}</div>}
         <div className="msg-foot">
           <time className="ts" dateTime={m.ts} title={`${fmtDate(m.ts.slice(0, 10))} ${m.ts.slice(11, 16)}`}>{m.ts.slice(11, 16)}</time>
           {/* while a reply is written the actions are hidden, not taken out: the line keeps its height, so nothing

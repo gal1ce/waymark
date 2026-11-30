@@ -59,8 +59,13 @@ export type Health = {
   phases: Phase[]
 }
 export type Phase = { key: string; track: string; label: string; what: string; roadmap: string; approved: boolean }
-export type Question = { id: string; type: 'mcq' | 'output' | 'short'; topic: string; prompt: string; math?: string; code?: string; choices?: string[]; answer_format?: string }
+export type Question = { id: string; type: 'mcq' | 'output' | 'short'; topic: string; prompt: string; math?: string; code?: string; lang?: string; choices?: string[]; answer_format?: string }
 /** What test generation is doing right now (no question text or answers). */
+/** A lesson being written for a study task: the steps, the model, the text so far (`lesson_progress` on the stream). */
+export type LessonLive = {
+  task_id: number; phase: 'preparing' | 'writing' | 'ready' | 'failed'; model: string | null; text: string; elapsed?: number
+  log: GenLive['log']
+}
 export type GenLive = {
   phase: 'preparing' | 'writing' | 'checking' | 'ready' | 'failed'; model: string | null; chars: number; elapsed?: number
   log: { t: number; text: string; kind: 'step' | 'q' | 'warn' | 'err' | 'done' }[]
@@ -80,7 +85,10 @@ export type Test = {
 }
 /** One thing the coach did while answering; `at` is where in the reply's text it happened. */
 export type ChatStep = { tool: string; label: string; at: number; state: 'run' | 'ok' | 'err' }
-export type ChatMsg = { id: number; ts: string; role: 'user' | 'assistant'; display: string; steps?: ChatStep[]; followups?: string[] }
+/** A file on a chat message: a screenshot or photo, a PDF, or a text or code file (served at fileUrl(id)). */
+export type ChatFile = { id: string; name: string; mime: string; kind: 'image' | 'pdf' | 'text'; size: number }
+export const fileUrl = (id: string) => `/api/chat/files/${id}`
+export type ChatMsg = { id: number; ts: string; role: 'user' | 'assistant'; display: string; steps?: ChatStep[]; followups?: string[]; files?: ChatFile[] }
 export type Convo = { id: number; date: string; title: string; created_at: string; updated_at: string; count: number; project_id: number | null; project: string | null; pinned: boolean; temporary?: boolean; auto_title?: boolean }
 /** A project (backend app/projects.py): its chats see its instructions, documents and memory. */
 export type Project = { id: number; name: string; description: string; instructions: string; pinned: boolean; archived: boolean; account_memory: boolean; created_at: string; updated_at: string; chats?: number; files?: number; active_at?: string }
@@ -103,7 +111,7 @@ export type StreamEv =
   | { type: 'done'; reply: string; id: number; convo_id: number; steps?: ChatStep[]; followups?: string[] }
   | { type: 'error'; message: string }
 /** exam: asked from a graded test that is open; the server answers closed book (rules and formulas, not answers) */
-export type ChatBody = { text: string; convo_id?: number | null; new?: boolean; exam?: boolean; project_id?: number | null; temporary?: boolean }
+export type ChatBody = { text: string; convo_id?: number | null; new?: boolean; exam?: boolean; project_id?: number | null; temporary?: boolean; files?: string[] }
 
 export type Dashboard = {
   streak: number; best_streak: number; week: number; week_minutes: number; week_target_min: number
@@ -444,6 +452,7 @@ export const api = {
   setPhase: (key: string, on: boolean) => req<{ phases: Phase[] }>(on ? 'POST' : 'DELETE', `/phases/${key}/approve`),
   dismissWarning: (key: string) => req<{ warnings: Record<string, Warning> }>('DELETE', `/health/warnings/${encodeURIComponent(key)}`),
   chat: () => req<ChatMsg[]>('GET', '/chat'),
+  chatFile: (name: string, mime: string, data: string) => req<ChatFile>('POST', '/chat/files', { name, mime, data }),
   send: (body: ChatBody) => req<{ reply: string; convo_id: number }>('POST', '/chat', body),
   delMsg: (id: number) => req('DELETE', `/chat/${id}`),
   convos: () => req<{ convos: Convo[]; default: number | null; today: string }>('GET', '/convos'),
@@ -496,8 +505,10 @@ export const api = {
   genTest: (kind: 'eod' | 'c_quiz' | 'unit_quiz', task_id?: number) => req<{ id: number }>('POST', '/tests/generate', { kind, task_id }),
   explainNow: (taskId: number) => req<{ ok: boolean; explain_early: number }>('POST', `/tasks/${taskId}/explain-now`),
   lesson: (taskId: number) => req<{ lesson: string }>('POST', `/tasks/${taskId}/lesson`),
+  lessonLive: (taskId: number) => req<{ live: LessonLive | null }>('GET', `/tasks/${taskId}/lesson/live`),
   practiceSet: (taskId: number) => req<{ id: number; existing: boolean }>('POST', `/tasks/${taskId}/practice`),
   retryTest: (id: number) => req<{ id: number }>('POST', `/tests/${id}/retry`),
+  rewriteTest: (id: number) => req<{ id: number }>('POST', `/tests/${id}/rewrite`),
   tests: () => req<{ id: number; date: string; kind: string; status: string; cancelled?: number; used_sec?: number; score: number | null; max: number | null }[]>('GET', '/tests'),
   test: (id: number) => req<Test>('GET', `/tests/${id}`),
   startTest: (id: number) => req<Test>('POST', `/tests/${id}/start`),

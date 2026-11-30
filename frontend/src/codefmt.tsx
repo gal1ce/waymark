@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { CodeBlock } from './CodeBlock'
 
-/* Small, dependency-free C/C++ syntax colouring for test code.
+/* Small, dependency-free syntax colouring for code in tests, notes and coach replies: Python, and the C family (JS/TS, Go, Rust, Java, CSS…).
    Colours come from the --code-* tokens in index.css. */
 
 const C_TOKEN = new RegExp([
@@ -73,8 +73,8 @@ function plain(s: string, at: number, kw?: RegExp): ReactNode[] {
 export function codeLang(lang: string, code: string): 'py' | 'c' | 'plain' {
   const l = lang.toLowerCase()
   if (['py', 'python', 'python3'].includes(l)) return 'py'
-  if (['c', 'h', 'cpp', 'c++', 'cc', 'hpp', 'js', 'javascript', 'ts', 'typescript', 'tsx', 'jsx', 'java', 'rust', 'rs', 'go', 'cs', 'csharp', 'kotlin', 'swift'].includes(l)) return 'c'
-  if (['text', 'txt', 'plain', 'output', 'console'].includes(l)) return 'plain'
+  if (['c', 'h', 'cpp', 'c++', 'cc', 'hpp', 'js', 'javascript', 'ts', 'typescript', 'tsx', 'jsx', 'java', 'rust', 'rs', 'go', 'cs', 'csharp', 'kotlin', 'swift', 'css', 'scss', 'less', 'json'].includes(l)) return 'c'
+  if (l) return 'plain'   // a named language without a colouring of its own (asm, sql, html…): shown as is
   if (/^\s*(def |class |import |from \S+ import |for \S+ in |print\()/m.test(code) || /:\s*$/m.test(code) && !/[{};]\s*$/m.test(code)) return 'py'
   if (/[{};]\s*$/m.test(code) || /#include|\bint main\b|=>|\bconst |\blet /.test(code)) return 'c'
   return 'plain'
