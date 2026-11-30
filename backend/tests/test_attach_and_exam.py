@@ -169,3 +169,19 @@ def test_closed_book_holds_back_code_whatever_the_model_writes(seeded, monkeypat
     reply = evs[-1]["reply"]
     assert "return x * 2" not in reply and "code removed" in reply
     assert "[PAUSED TEST]" in _sent(seen[0]) and prompts.CLOSED_BOOK in _sent(seen[0])
+
+
+def test_a_learning_task_may_show_example_code(seeded, monkeypatch):
+    """Code that teaches is allowed while a learning task runs (the prompt keeps it off the user's own exercise);
+    only a graded test holds code back."""
+    from app import state
+    set_now("2026-11-23T14:00")
+    t = db.q1("SELECT id FROM tasks WHERE learning=1 AND date='2026-11-23' LIMIT 1") or db.q1("SELECT id FROM tasks WHERE learning=1 LIMIT 1")
+    db.ex("UPDATE tasks SET date='2026-11-23' WHERE id=?", (t["id"],))
+    state.start_task(t["id"])
+    seen = []
+    code = "A loop, for example:\n```python\nfor x in [1, 2, 3]:\n    total = x * 2\n    print(total)\n```"
+    monkeypatch.setattr(llm, "stream", _fake(seen, code))
+    reply = _run("show me a loop", agent.prepare(None, True), False)[-1]["reply"]
+    assert "print(total)" in reply and "code removed" not in reply
+    assert "example code that teaches is fine" in _sent(seen[0])
