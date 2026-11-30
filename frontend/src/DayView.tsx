@@ -21,6 +21,7 @@ import { CoachMd } from './Coach'
 import { fixMathInMd } from './mathtex'
 import { useSaved } from './settingsui'
 import { LessonWriting, useLessonLive } from './lessonlive'
+import { carried, splitSource, stepCount, StepList, TaskRing, TaskTip } from './taskparts'
 
 export function useLive(day: Day | null, tick: number) {
   const fetched = useRef(0)
@@ -580,10 +581,13 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
   const hasLesson = typeof t.meta.lesson === 'string'
   const lessonLive = useLessonLive(t.id, open && lessonable && !hasLesson, busy && which === 'lesson')
   const writingLesson = !!lessonLive && (lessonLive.phase === 'preparing' || lessonLive.phase === 'writing')
+  const { from: carriedFrom, detail } = carried(t)
+  const steps = stepCount(t)
+  const notes = typeof t.meta.track === 'string' ? <TopicNotes topic={t.title.split(' · ')[0]} ctx={ctx} /> : null
   return (
-    <div ref={box} className={'task ' + t.status} data-ask={`${t.title}\n${t.detail ?? ''}`.slice(0, 500)}>
+    <div ref={box} className={'task ' + t.status + (open ? ' open' : '')} data-ask={`${t.title}\n${t.detail ?? ''}`.slice(0, 500)}>
       <button className={'task-row' + (at != null ? ' timed' : '')} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className={'check ' + t.status}>{t.status === 'done' && <Check size={12} strokeWidth={2.5} />}</span>
+        <TaskRing t={t} sec={sec} />
         {at != null && <span className="task-at">{hm(at)}</span>}
         <span className="task-title">{t.title}</span>
         <span className="task-meta">
@@ -591,6 +595,7 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
             <span className={'dot ' + (compileFail ? 'neg' : 'pos')} />{compileFail ? tr('error') : tr('compiled')}</span>}
           {t.score && <span>{t.score.value}{t.score.max === 100 ? '%' : `/${t.score.max}`}</span>}
           {skipped && <span className="skip-tag">{tr('not needed')}</span>}
+          {steps.n > 0 && t.status !== 'done' && <span className="steps-n" title={tr('Steps: {d} of {n} done', steps)}>{steps.d}/{steps.n}</span>}
           <span className="kind">{KIND_LABEL[t.kind] ?? t.kind}</span>
           <span className="mins">{sec >= 60 ? `${fmtMin(Math.round(sec / 60))} / ` : ''}{fmtMin(t.est_min)}</span>
           {open ? <ChevronDown size={16} strokeWidth={1.5} /> : <ChevronRight size={16} strokeWidth={1.5} />}
@@ -600,9 +605,12 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
         <div className="task-body">
           {skipped && <div className="skip-note"><Check size={14} strokeWidth={2} />{tr('Not needed today: you passed the unit test ({n}%). The lessons stay here if you want to review.', { n: skipped.percent ?? '' })}</div>}
           {/* a Khan unit is worked in its panel below; the how-to above it is reference once read, so it folds */}
-          {t.detail && (t.kind === 'khan_study'
-            ? <Fold title={tr('How this task works')} remember="khan-study-how"><div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(t.detail)}</Markdown></div></Fold>
-            : <div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(t.detail)}</Markdown></div>)}
+          {carriedFrom && <span className="carried-tag">{tr('Carried over from {d}', { d: fmtDate(carriedFrom) })}</span>}
+          {detail.trim() && (t.kind === 'khan_study'
+            ? <Fold title={tr('How this task works')} remember="khan-study-how"><div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(detail)}</Markdown></div></Fold>
+            : <div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(detail)}</Markdown></div>)}
+          <StepList t={t} ctx={ctx} active={active} />
+          <TaskTip t={t} />
           {hasLesson && (
             <details className="task-lesson" open>
               <summary className="tl-head">
@@ -615,8 +623,7 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
             </details>
           )}
           {!hasLesson && lessonLive && <LessonWriting lv={lessonLive} title={t.title.split(' · ')[0]} ctx={ctx} />}
-          <Resources task={t} ctx={ctx} />
-          {typeof t.meta.track === 'string' && <TopicNotes topic={t.title.split(' · ')[0]} ctx={ctx} />}
+          <Resources task={t} ctx={ctx} cards />
           {t.files.length > 0 && (
             <div className="files">
               {t.files.map((f) => (
@@ -636,6 +643,8 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
             </details>
           )}
           {t.score && t.score.threshold != null && <ScoreBar value={t.score.value} max={t.score.max} threshold={t.score.threshold} label={t.kind === 'unit_quiz' ? tr('Unit check') : tr('Unit test')} />}
+          {(notes || active) && <div className="task-foot">
+          {notes}
           {active && (
             <div className="task-acts">
               {t.status === 'todo' && <button className="btn ghost" {...bp('done')} onClick={() => act('done')}><Check size={14} strokeWidth={1.5} />{tr('Done')}</button>}
@@ -664,6 +673,7 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
               )}
             </div>
           )}
+          </div>}
         </div>
       )}
     </div>
@@ -678,7 +688,7 @@ function TopicNotes({ topic, ctx }: { topic: string; ctx: Ctx }) {
   if (!pages) return null
   return (
     <div className="res topic-notes">
-      <span className="t3 small">{tr('Your notes on {t}:', { t: topic })}</span>
+      <span className="t3 small" title={tr('Your notes on {t}:', { t: topic })}>{tr('Notes')}</span>
       {pages.map((p) => <button key={p.id} onClick={() => ctx.go({ kind: 'notes', id: p.id })}><NotebookPen size={13} strokeWidth={1.5} />{p.title}</button>)}
       <button {...busyProps(busy)} onClick={() => run(async () => {
         const p = await ctx.run(api.notesNew(topic, 'doc'))
@@ -688,11 +698,18 @@ function TopicNotes({ topic, ctx }: { topic: string; ctx: Ctx }) {
   )
 }
 
-function Resources({ task, ctx, inline }: { task: Task; ctx: Ctx; inline?: boolean }) {
+function Resources({ task, ctx, inline, cards }: { task: Task; ctx: Ctx; inline?: boolean; cards?: boolean }) {
   if (!task.resources.length) return null
+  // as cards: the source's name on top and the part to read under it
+  const label = (l: string) => {
+    if (!cards) return l
+    const { main, sub } = splitSource(l)
+    return <span className="res-tx" title={l}><span className="res-m">{main}</span>{sub && <span className="res-s">{sub}</span>}</span>
+  }
   return (
-    <div className={'res' + (inline ? ' inline' : '')}>
-      {task.resources.map((r, i) => {
+    <div className={'res' + (inline ? ' inline' : '') + (cards ? ' cards' : '')}>
+      {task.resources.map((r0, i) => {
+        const r = { ...r0, label: label(r0.label) as string }
         const bj = r.kind === 'url' ? beejPage(r.href) : null
         if (bj) return <button key={i} onClick={() => ctx.go({ kind: 'beej', ...bj })}><BookOpen size={13} strokeWidth={1.5} />{r.label}</button>
         if (r.kind === 'url') return <a key={i} href={r.href} target="_blank" rel="noreferrer"><ExternalLink size={13} strokeWidth={1.5} />{r.label}</a>

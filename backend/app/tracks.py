@@ -538,7 +538,7 @@ TASK = {"type": "object", "properties": {
     "title": {"type": "string"}, "kind": {"type": "string", "enum": list(KINDS)},
     "est_min": {"type": "integer"}, "detail": {"type": "string"},
     "resources": {"type": "array", "items": RES}, "learning": {"type": "boolean"},
-    "unit": {"type": "integer"}}}
+    "unit": {"type": "integer"}, "steps": {"type": "array", "items": {"type": "string"}}, "tip": {"type": "string"}}}
 PLAN_SCHEMA = llm.strict({"type": "object", "properties": {
     "adapt_note": {"type": "string"},
     "blocks": {"type": "array", "items": {"type": "object", "properties": {
@@ -547,7 +547,8 @@ PLAN_SCHEMA = llm.strict({"type": "object", "properties": {
 
 def _to_internal(t: dict, tr: dict, here: int | None = None) -> dict:
     """here: the unit the planner rules put in this block, whose sources a task without a unit number gets."""
-    meta: dict = {"track": tr["key"]}
+    from .planner import steps_meta
+    meta: dict = {"track": tr["key"], **steps_meta(t)}
     units = tr.get("units") or []
     if isinstance(t.get("unit"), int) and 0 <= t["unit"] < len(units):
         meta["unit"] = t["unit"]

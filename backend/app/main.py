@@ -363,6 +363,23 @@ def task_explain_now(tid: int):
     return {"ok": True, "explain_early": meta["explain_early"]}
 
 
+class StepsIn(BaseModel):
+    done: list[int]   # the indexes of the steps ticked off
+
+
+@app.put("/api/tasks/{tid}/steps")
+def task_steps(tid: int, body: StepsIn):
+    """Ticks on a task's steps: the user's own progress inside the task; the task is finished with Done."""
+    task = db.decode(state.get_task(tid))
+    state.require_active(task["date"])
+    meta = task.get("meta") or {}
+    n = len(meta.get("steps") or [])
+    meta["steps_done"] = sorted({i for i in body.done if 0 <= i < n})
+    db.ex("UPDATE tasks SET meta=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), tid))
+    bus.publish("task", {"id": tid})
+    return {"ok": True, "steps_done": meta["steps_done"]}
+
+
 @app.post("/api/tasks/{tid}/{action}")
 def task_action(tid: int, action: str):
     if action == "start":
@@ -548,6 +565,16 @@ async def chat_stream(body: ChatIn):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class RateIn(BaseModel):
+    rating: int   # 1 up, -1 down, 0 neither
+
+
+@app.put("/api/chat/{mid}/rating")
+def chat_rate(mid: int, body: RateIn):
+    coach.rate_message(mid, body.rating)
+    return {"ok": True}
 
 
 @app.delete("/api/chat/{mid}")

@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { FileCode2, FileText, Loader2, Paperclip, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { Camera, FileCode2, FileText, Globe, Loader2, Paperclip, Plus, X } from 'lucide-react'
+import type { Ctx } from './App'
+import { Menu, type Item } from './menus'
+import { isTouch } from './interact'
 import { api, fileUrl, type ChatFile } from './api'
 import { t } from './i18n'
 
@@ -97,14 +100,67 @@ export function AttTray({ atts, remove }: { atts: Att[]; remove: (key: string) =
   )
 }
 
-export function AttachBtn({ add, disabled }: { add: (f: FileList | null) => void; disabled?: boolean }) {
-  const input = useRef<HTMLInputElement>(null)
+async function screenshot(): Promise<File | null> {
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+  try {
+    const v = document.createElement('video')
+    v.muted = true
+    v.srcObject = stream
+    await v.play()
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const c = document.createElement('canvas')
+    c.width = v.videoWidth; c.height = v.videoHeight
+    c.getContext('2d')!.drawImage(v, 0, 0)
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'))
+    return blob && new File([blob], t('Screenshot') + '.png', { type: 'image/png' })
+  } finally {
+    stream.getTracks().forEach((x) => x.stop())
+  }
+}
+
+/** The + beside the box: a menu to add files (Ctrl U), take a screenshot of a window or the screen, take a photo
+ *  (on a phone or tablet), and turn web search on or off where the provider can search. */
+export function PlusMenu({ add, disabled, pickRef, ctx }: {
+  add: (f: FileList | File[] | null) => void; disabled?: boolean
+  /** set to a function that opens the file picker (the composer's Ctrl U) */
+  pickRef: MutableRefObject<(() => void) | null>; ctx: Ctx
+}) {
+  const btn = useRef<HTMLButtonElement>(null)
+  const files = useRef<HTMLInputElement>(null)
+  const photo = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
+  const [web, setWeb] = useState<{ pid: string; on: boolean } | null>(null)
+  pickRef.current = disabled ? null : () => files.current?.click()
+  useEffect(() => {
+    if (!open) return
+    api.ai().then((v) => {
+      const p = v.providers.find((x) => x.id === v.primary) ?? v.providers.find((x) => x.primary)
+      setWeb(p && p.web !== null ? { pid: p.id, on: !!p.web } : null)
+    }).catch(() => setWeb(null))
+  }, [open])
+  const canShoot = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && !isTouch()
+  const items: Item[] = [
+    { label: t('Upload or add files'), icon: <Paperclip size={15} strokeWidth={1.7} />, value: <kbd className="plus-k">Ctrl U</kbd>, onSelect: () => files.current?.click() },
+    ...(canShoot ? [{ label: t('Take a screenshot'), icon: <Camera size={15} strokeWidth={1.7} />, onSelect: () => {
+      screenshot().then((f) => f && add([f])).catch((e: unknown) => {
+        if (!(e instanceof DOMException && e.name === 'NotAllowedError')) ctx.notify(t('The screenshot couldn\'t be taken'))
+      })
+    } }] : []),
+    ...(isTouch() ? [{ label: t('Take a photo'), icon: <Camera size={15} strokeWidth={1.7} />, onSelect: () => photo.current?.click() }] : []),
+    ...(web ? [{ sep: true } as Item, { label: t('Web search'), icon: <Globe size={15} strokeWidth={1.7} />, checked: web.on, keep: true, onSelect: () => {
+      const on = !web.on
+      setWeb({ ...web, on })
+      ctx.run(api.aiPut({ web: { [web.pid]: on } })).then((r) => { if (!r) setWeb({ ...web }) })
+    } }] : []),
+  ]
   return <>
-    <button type="button" className="cbar-attach" disabled={disabled} onClick={() => input.current?.click()}
-      aria-label={t('Add a picture or file')} title={t('Add a picture or file (you can also paste a screenshot or drop files here)')}>
-      <Paperclip size={15} strokeWidth={1.7} />
+    <button ref={btn} type="button" className={'cbar-plus' + (open ? ' open' : '')} disabled={disabled} onClick={() => setOpen((o) => !o)}
+      aria-label={t('Add files and more')} aria-haspopup="menu" aria-expanded={open} title={t('Add files and more')}>
+      <Plus size={16} strokeWidth={1.8} />
     </button>
-    <input ref={input} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
+    <Menu anchor={btn} open={open} onClose={() => setOpen(false)} items={items} label={t('Add files and more')} className="plus-menu" />
+    <input ref={files} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
+    <input ref={photo} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
   </>
 }
 

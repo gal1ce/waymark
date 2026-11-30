@@ -185,3 +185,19 @@ def test_a_learning_task_may_show_example_code(seeded, monkeypatch):
     reply = _run("show me a loop", agent.prepare(None, True), False)[-1]["reply"]
     assert "print(total)" in reply and "code removed" not in reply
     assert "example code that teaches is fine" in _sent(seen[0])
+
+
+def test_a_reply_marked_down_is_named_in_the_next_turn(client, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(llm, "stream", _fake(seen))
+    cid = agent.prepare(None, True)
+    _run("explain sets", cid, False)
+    rid = [m for m in coach.messages(cid) if m["role"] == "assistant"][-1]["id"]
+    assert client.put(f"/api/chat/{rid}/rating", json={"rating": -1}, headers=H).status_code == 200
+    assert [m for m in coach.messages(cid) if m["id"] == rid][0]["rating"] == -1
+    _run("again", cid, False)
+    assert "[FEEDBACK]" in _sent(seen[-1])
+    client.put(f"/api/chat/{rid}/rating", json={"rating": 0}, headers=H)
+    assert "rating" not in [m for m in coach.messages(cid) if m["id"] == rid][0]
+    uid = [m for m in coach.messages(cid) if m["role"] == "user"][0]["id"]
+    assert client.put(f"/api/chat/{uid}/rating", json={"rating": 1}, headers=H).status_code == 409

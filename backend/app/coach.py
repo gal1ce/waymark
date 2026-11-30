@@ -423,8 +423,27 @@ def messages(cid: int) -> list[dict]:
             r["followups"] = m["followups"]
         if m.get("files"):
             r["files"] = m["files"]
+        if m.get("rating"):
+            r["rating"] = m["rating"]
         out.append(r)
     return out
+
+
+def rate_message(mid: int, rating: int) -> None:
+    """Thumbs up (1), down (-1) or neither (0) on one of the coach's replies. A reply marked down is named in the next
+    turn's status, so the coach can change its approach."""
+    row = db.q1("SELECT id, role, display, hidden, meta FROM chat WHERE id=?", (mid,))
+    if not row or row["role"] != "assistant" or row["hidden"] or not row["display"]:
+        raise state.Refused("No such reply.")
+    try:
+        m = json.loads(row["meta"]) if row["meta"] else {}
+    except ValueError:
+        m = {}
+    if rating:
+        m["rating"] = 1 if rating > 0 else -1
+    else:
+        m.pop("rating", None)
+    db.ex("UPDATE chat SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False) if m else "", mid))
 
 
 def delete_message(mid: int) -> None:

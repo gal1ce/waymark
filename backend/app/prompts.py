@@ -130,8 +130,14 @@ def planner_system(p: dict | None = None) -> str:
     tail = _PLAN_TAIL
     if p.get("engine") == "tracks":
         tail = _TRACKS_TAIL
-    return _PLAN_HEAD + p["planner"]["frame"] + _PLAN_MID + p["planner"]["rules"] + tail
+    return _PLAN_HEAD + p["planner"]["frame"] + _PLAN_MID + p["planner"]["rules"] + tail + _STEPS
 
+
+# how a task's text is split, for every plan (the day view shows steps as a checklist and the tip on its own)
+_STEPS = ("\n- detail: one or two sentences on what the task is for and anything to know first; not the steps again. "
+          "steps: the work as 2–6 short steps in order, each one thing the user can tick off (\"Odd-numbered exercises "
+          "in §1.1–1.3\", \"Check each against the solutions\"); an empty list for a task that is one action (watch a "
+          "video, take a unit check). tip: one short line for this task (what to do when stuck, a common trap), or empty.")
 
 _TRACKS_TAIL = """
 - Unfinished work and sticking points come first; you may add a short review task (kind=review) for a topic with a sticking point.

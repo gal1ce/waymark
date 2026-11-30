@@ -624,11 +624,16 @@ def _sanitize(msgs: list[dict]) -> list[dict]:
     return out
 
 
-def _files_of(meta: str | None) -> list[dict]:
+def _meta_of(meta: str | None) -> dict:
     try:
-        return (json.loads(meta) if meta else {}).get("files") or []
+        m = json.loads(meta) if meta else {}
     except ValueError:
-        return []
+        return {}
+    return m if isinstance(m, dict) else {}
+
+
+def _files_of(meta: str | None) -> list[dict]:
+    return _meta_of(meta).get("files") or []
 
 
 def _history_messages(cid: int) -> list[dict]:
@@ -733,6 +738,11 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
                    "leave it. Memory notes can't be saved here (the remember tool is off); if they ask you to remember "
                    "something, say it only works in a normal chat.")
     history = _history_messages(cid)
+    last = db.q1("SELECT meta FROM chat WHERE convo_id=? AND role='assistant' AND hidden=0 AND display<>'' "
+                 "ORDER BY id DESC LIMIT 1", (cid,))
+    if last and _meta_of(last["meta"]).get("rating") == -1:
+        status += ("\n[FEEDBACK] The user marked your previous reply as not helpful. Don't repeat it: try another way "
+                   "(simpler, shorter, a picture or an example), or ask in one sentence what missed.")
     shown_text = user_text or "📎 " + ", ".join(f["name"] for f in files)
     user_text = user_text or "(The user sent only the attached file" + ("s" if len(files) > 1 else "") + ", with no message.)"
     uid = _save(cid, "user", user_text, shown_text, tid, meta={"files": files})
