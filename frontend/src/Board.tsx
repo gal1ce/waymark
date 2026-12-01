@@ -1,11 +1,11 @@
 import { t as tr } from './i18n'
 import { isTouch } from './interact'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
-  ChartSpline, Copy, Expand, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
+  ChartSpline, Copy, Expand, LayoutGrid, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
 import { strokePath } from './ink'
 import { api, type Arrow, type Board, type BoardGrid, type CanvasItem, type ChalkBg, type End, type Stroke } from './api'
@@ -213,10 +213,22 @@ type Drag =
 /** An editable board: cards of text (Markdown + LaTeX), graphs and images, freehand ink, and arrows that stay
  *  attached to the cards they join. `page` fills its parent, `block` sits inside a document at a fixed height,
  *  `scratch` is ink only (practice scratch paper). */
-export default function BoardView({ board, onChange, mode, height, onHeight, toolbar = true, name }: {
+/** One undo history for several views of the same board (a split page): an undo in one view never brings back a state
+ *  from before what was written in another. */
+export type BoardHistory = { past: Board[]; future: Board[] }
+
+export default function BoardView({ board, onChange, mode, height, onHeight, toolbar = true, name, hist, viewKey, fullHost, split }: {
   board: Board; onChange: (b: Board) => void; mode: 'page' | 'block' | 'scratch'; height?: number; onHeight?: (h: number) => void; toolbar?: boolean
   /** what the board is called (its page's title): exported pictures are named after it */
   name?: string
+  /** the undo history shared with the other views of this board; each view keeps its own when left out */
+  hist?: BoardHistory
+  /** this view's name on this device: where it was looking (place, zoom, turn) is kept under it and comes back */
+  viewKey?: string
+  /** what full screen shows: the split page holding this view and the others, instead of this view alone */
+  fullHost?: RefObject<HTMLElement | null>
+  /** how many views the page is split into, and the way to change it (a button in the toolbar) */
+  split?: { n: number; set: (n: number) => void }
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [b, setB] = useState<Board>(board ?? EMPTY)
@@ -301,6 +313,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [dock, setDockRaw] = useState<Dock>(() => { try { const v = localStorage.getItem(DOCK_KEY) as Dock; return DOCKS.includes(v) ? v : 'bottom' } catch { return 'bottom' } })
   const setDock = (d: Dock) => { setDockRaw(d); try { localStorage.setItem(DOCK_KEY, d) } catch { /* only a preference */ } }
   const [dockOpen, setDockOpen] = useState(false)
+  const [splitOpen, setSplitOpen] = useState(false)
   /** the toolbar being dragged by its grip: the place it would land on */
   const [dockTo, setDockTo] = useState<Dock | null>(null)
   /** the board's own right-click menu: where it opened (screen) and the board point under it */
@@ -324,7 +337,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   /** the view turned about its middle, in degrees (like turning a sheet of paper on the desk): only how the board is
    *  shown, nothing on it changes. Points from the screen are turned back before the usual camera maths. */
   // a page board remembers its turn on this device (a tablet turned for writing stays turned when the page reopens)
-  const turnKey = mode === 'page' ? 'ctu.board.turn:' + location.hash : null
+  const turnKey = viewKey ? 'ctu.board.turn:' + viewKey : mode === 'page' ? 'ctu.board.turn:' + location.hash : null
   const [turn, setTurnRaw] = useState(() => { try { return turnKey ? Number(localStorage.getItem(turnKey)) || 0 : 0 } catch { return 0 } })
   const turnRef = useRef(0); turnRef.current = turn
   const viewRef = useRef(view); viewRef.current = view
@@ -332,8 +345,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     let t = ((Math.round(d) % 360) + 540) % 360 - 180
     if (t === -180) t = 180
     setTurnRaw(t)
-    try { if (turnKey) { if (t) localStorage.setItem(turnKey, String(t)); else localStorage.removeItem(turnKey) } } catch { /* only a preference */ }
+    // kept once the turning settles, not on every frame of a pinch
+    window.clearTimeout(turnSave.current)
+    turnSave.current = window.setTimeout(() => {
+      try { if (turnKey) { if (t) localStorage.setItem(turnKey, String(t)); else localStorage.removeItem(turnKey) } } catch { /* only a preference */ }
+    }, 400)
   }
+  const turnSave = useRef<number | undefined>(undefined)
   /** a point in the board's own px (screen px over the sheet's zoom), turned back about the middle of the view */
   const unturn = (x: number, y: number, deg = turnRef.current) => {
     if (!deg) return { x, y }
@@ -362,7 +380,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }, [pop, lookOpen])
   const uidRef = useRef(uid())
   const [, bump] = useState(0)
-  const past = useRef<Board[]>([]), future = useRef<Board[]>([])
+  const ownHist = useRef<BoardHistory>({ past: [], future: [] })
+  const hx = hist ?? ownHist.current
   const sizes = useRef(new Map<string, { w: number; h: number }>())
   const fitted = useRef(false)
   const editStart = useRef<{ before: Board; fresh: boolean } | null>(null)
@@ -375,6 +394,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   useLayoutEffect(() => {
     if (fitted.current || !box.current) return
     fitted.current = true
+    // a view of a split page opens where it was left
+    if (viewKey) {
+      try {
+        const c = JSON.parse(localStorage.getItem('ctu.board.cam:' + viewKey) ?? 'null') as Cam | null
+        if (c && [c.x, c.y, c.z].every(Number.isFinite) && c.z > 0) { setCam(c); return }
+      } catch { /* fitted below */ }
+    }
     const el = box.current, W = el.clientWidth, H = el.clientHeight
     const items = b.items
     const xs = [...items.flatMap((i) => [i.x, i.x + i.w]), ...b.strokes.flatMap((s) => s.pts.filter((_, k) => k % 2 === 0))]
@@ -385,6 +411,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     setCam({ z, x: W / 2 - ((x0 + x1) / 2) * z, y: H / 2 - ((y0 + y1) / 2) * z })
   })
 
+  // where a view of a split page looks is kept a moment after it stops moving
+  useEffect(() => {
+    if (!viewKey || !fitted.current) return
+    const id = window.setTimeout(() => { try { localStorage.setItem('ctu.board.cam:' + viewKey, JSON.stringify(cam)) } catch { /* only a preference */ } }, 500)
+    return () => window.clearTimeout(id)
+  }, [cam, viewKey])
+
   const startEdit = (id: string, fresh = false, before: Board = b) => { editStart.current = { before, fresh }; setEditing(id) }
   const endEdit = () => {
     const id = editing
@@ -394,7 +427,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const cur = b.items.find((i) => i.id === id)
     if (cur?.type === 'text' && !cur.md.trim()) {
       // an empty card leaves no trace: a new one is undone, an emptied one is removed
-      if (st?.fresh) { const prev = past.current.pop() ?? { ...b, items: b.items.filter((i) => i.id !== id) }; setB(prev); onChange(prev) }
+      if (st?.fresh) { const prev = hx.past.pop() ?? { ...b, items: b.items.filter((i) => i.id !== id) }; setB(prev); onChange(prev) }
       else commit({ ...b, items: b.items.filter((i) => i.id !== id), arrows: b.arrows.filter((a) => !('item' in a.from && a.from.item === id) && !('item' in a.to && a.to.item === id)) }, st?.before)
       setSel([])
       return
@@ -409,9 +442,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const merging = useRef<{ key: string; at: number } | null>(null)
   const commit = useCallback((next: Board, before: Board = b) => {
     merging.current = null
-    past.current.push(before)
-    if (past.current.length > 120) past.current.shift()
-    future.current = []
+    hx.past.push(before)
+    if (hx.past.length > 120) hx.past.shift()
+    hx.future = []
     latest.current = next
     setB(next)
     onChange(next)
@@ -422,8 +455,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     commit(next)
     merging.current = { key, at: now }
   }
-  const undo = () => { const p = past.current.pop(); if (!p) return; future.current.push(b); setB(p); onChange(p); setSel([]) }
-  const redo = () => { const n = future.current.pop(); if (!n) return; past.current.push(b); setB(n); onChange(n) }
+  const undo = () => { const p = hx.past.pop(); if (!p) return; hx.future.push(b); setB(p); onChange(p); setSel([]) }
+  const redo = () => { const n = hx.future.pop(); if (!n) return; hx.past.push(b); setB(n); onChange(n) }
 
   const toWorld = (cx: number, cy: number): Pt => {
     // a board inside a page is scaled with the sheet: screen pixels → the board's own pixels first
@@ -664,7 +697,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       if (![x0, x1, y0, y1, sx, sy].every(Number.isFinite)) continue
       // a round unit under the grid's step: 1 for steps of 1, 2 or 5; 0.1 for 0.2 or 0.5 …
       const unit = (s: number) => 10 ** Math.floor(Math.log10(s) + 1e-9)
-      const near = 9 / cam.z   // how close (on screen) a grid line pulls
+      const near = (isTouch() ? 16 : 9) / cam.z   // how close (on screen) a grid line pulls; a finger is less exact
       const out: GridAt = { p: { ...p } }
       {
         // x: always read off the graph; moved onto a grid line only when that way may move and one is near
@@ -745,8 +778,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
 
   const say = (text: string, ms = 2600) => { setNote(text); window.setTimeout(() => setNote((n) => (n === text ? null : n)), ms) }
+  /** what goes full screen: the split page when this is one of its views, else this board */
+  const fullEl = () => fullHost?.current ?? box.current
   const enterFull = async () => {
-    const el = box.current
+    const el = fullEl()
     if (!el || full) return
     keepMiddle.current = performance.now() + 1500
     setFullZoom(1 / zoomOf(el))
@@ -758,14 +793,14 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       const kb = (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard
       const locked = await kb?.lock?.(['Escape']).then(() => true, () => false) ?? false
       say(locked ? tr('Full screen. F or holding Esc leaves it.') : tr('Full screen. Esc or F leaves it.'), 3200)
-    } catch { setFull('css'); say(tr('Full screen. Esc or F leaves it.'), 3200) }
+    } catch { setFull('css'); if (fullHost?.current) fullHost.current.classList.add('split-full-css'); say(tr('Full screen. Esc or F leaves it.'), 3200) }
   }
   const leaveFull = async () => {
-    const el = box.current
+    const el = fullEl()
     if (!el || !full) return
     keepMiddle.current = performance.now() + 1500
     if (document.fullscreenElement === el) await document.exitFullscreen().catch(() => {})
-    else setFull(null)
+    else { fullHost?.current?.classList.remove('split-full-css'); setFull(null) }
   }
   const toggleFull = () => (full ? leaveFull() : enterFull())
   /** a picture of the board (see boardexport.ts): saved as a file, or put on the clipboard */
@@ -806,7 +841,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
   useEffect(() => {
     const on = () => {
-      const now = document.fullscreenElement === box.current
+      const now = !!document.fullscreenElement && document.fullscreenElement === fullEl()
       keepMiddle.current = performance.now() + 1500   // the browser may leave by itself (Esc)
       setFull((f) => (now ? 'api' : f === 'api' ? null : f))
       if (!now) setFullZoom(1)
@@ -897,7 +932,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       ang: (Math.atan2(b2.y - a.y, b2.x - a.x) * 180) / Math.PI }
   }
   /** a pinch turns the view only once the fingers have turned this far (so zooming never tilts it by accident) */
-  const pinchTurn = useRef({ on: false })
+  const pinchTurn = useRef({ on: false, base: 0 })
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
@@ -911,13 +946,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         if (drag && 'start' in drag) setB(drag.start)
         ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
         const pi = pinchOf(), q = unturn(pi.mid.x, pi.mid.y)
-        pinchTurn.current = { on: false }
+        pinchTurn.current = { on: false, base: 0 }
         setDrag({ k: 'pinch', cam, w: { x: (q.x - cam.x) / cam.z, y: (q.y - cam.y) / cam.z }, dist: pi.dist, ang: pi.ang, turn: turnRef.current })
         return
       }
     }
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
-    setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen(false)
+    setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen(false); setSplitOpen(false)
     setPop(null)
     box.current?.focus({ preventScroll: true })
     const p = toWorld(e.clientX, e.clientY), fp = flat(e.clientX, e.clientY)
@@ -993,6 +1028,77 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     else setDrag({ k: 'marquee', a: p, b: p })
   }
 
+  /** the pen held still: a stroke that runs nearly straight becomes a line from its start to the pen, which then keeps
+   *  following the pen like the line tool (its ends snap onto a graph's grid, it locks level or upright) */
+  const penHold = useRef<number | undefined>(undefined)
+  const straighten = () => {
+    const pts = penPts.current, n = pts.length
+    if (n < 8) return
+    const a = { x: pts[0], y: pts[1] }, z = { x: pts[n - 2], y: pts[n - 1] }, len = Math.hypot(z.x - a.x, z.y - a.y)
+    if (len * cam.z < 24) return
+    let far = 0
+    for (let k = 0; k < n; k += 2) far = Math.max(far, segDist({ x: pts[k], y: pts[k + 1] }, a, z))
+    if (far > Math.max(10 / cam.z, len * 0.12)) return   // a curve or handwriting: left as drawn
+    const s = gridSnap(a), e = lineEnd(s.p, z, false, 'line')
+    penPts.current = []
+    setDrag({ k: 'shape', kind: 'line', a: s.p, b: e.b, at: e.at })
+    navigator.vibrate?.(12)
+  }
+  /** where a line or shape being drawn from `a` ends when the pointer is at `p`: Shift holds it level, upright or at
+   *  15° steps (square for a box or ellipse); a line close to level or upright locks there anyway; on a graph the end
+   *  snaps onto its grid (Alt: none of the locking or snapping) */
+  const lineEnd = (a: Pt, p: Pt, shift: boolean, kind: ShapeKind, free = false): { b: Pt; at?: GridAt } => {
+    let x = p.x, y = p.y
+    const dx = p.x - a.x, dy = p.y - a.y
+    if (shift) {
+      if (kind === 'line') {
+        // in steps of 15°: level, upright and the angles between
+        const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12), len = Math.hypot(dx, dy)
+        x = a.x + Math.cos(ang) * len; y = a.y + Math.sin(ang) * len
+      } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); x = a.x + Math.sign(dx || 1) * m; y = a.y + Math.sign(dy || 1) * m }
+    } else if (kind === 'line' && !free) {
+      // within 6° of level or upright it is meant to be: a finger can't draw it that exactly
+      const lock = Math.tan((6 * Math.PI) / 180)
+      if (Math.abs(dy) <= Math.abs(dx) * lock) y = a.y
+      else if (Math.abs(dx) <= Math.abs(dy) * lock) x = a.x
+    }
+    if (free) return { b: { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 } }
+    // on a graph the end goes onto the grid too; a level or upright line snaps only along itself
+    const level = kind === 'line' && Math.abs(y - a.y) < 0.01, upright = kind === 'line' && Math.abs(x - a.x) < 0.01
+    const axes = level ? 'x' : upright ? 'y' : !shift ? 'xy' : null
+    const at = axes ? gridSnap({ x, y }, axes) : { p: { x, y } }
+    return at.hit ? { b: at.p, at } : { b: { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 } }
+  }
+
+  /** what a card tells the board, the same functions on every render (they call the newest ones), so a card is drawn
+   *  again only when it changes: a pinch, a pan or a turn of the view doesn't redraw every graph and formula */
+  const cardNow = useRef({
+    size: (id: string, w: number, h: number) => { const s = sizes.current.get(id); if (!s || s.w !== w || s.h !== h) { sizes.current.set(id, { w, h }); bump((x) => x + 1) } },
+    text: (id: string, md: string) => patchItem(id, { md } as Partial<CanvasItem>, false),
+    end: () => endEdit(),
+    fns: (id: string, fns: GraphItem['fns']) => patchItem(id, { fns } as Partial<CanvasItem>),
+    view: (id: string, view: NonNullable<GraphItem['view']>) => patchItem(id, { view } as Partial<CanvasItem>),
+    graph: (id: string, on: boolean) => setGraphEdit(on ? id : null),
+  })
+  cardNow.current = {
+    ...cardNow.current,
+    text: (id, md) => patchItem(id, { md } as Partial<CanvasItem>, false),
+    end: () => endEdit(),
+    fns: (id, fns) => patchItem(id, { fns } as Partial<CanvasItem>),
+    view: (id, view) => patchItem(id, { view } as Partial<CanvasItem>),
+  }
+  const cardFns = useRef(new Map<string, CardCbs>())
+  const cardCbs = (id: string): CardCbs => {
+    let c = cardFns.current.get(id)
+    if (!c) {
+      const n = cardNow
+      c = { onSize: (w, h) => n.current.size(id, w, h), onText: (md) => n.current.text(id, md), onEndEdit: () => n.current.end(),
+        onFns: (f) => n.current.fns(id, f), onView: (v) => n.current.view(id, v), setGraphEdit: (on) => n.current.graph(id, on) }
+      cardFns.current.set(id, c)
+    }
+    return c
+  }
+
   const erase = (p: Pt) => {
     const r = 10 / cam.z
     setB((cur) => {
@@ -1020,14 +1126,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       const { mid, dist, ang } = pinchOf(), c = drag.cam, pt = pinchTurn.current
       const z = Math.min(3, Math.max(0.2, c.z * (dist / drag.dist)))
       const diff = (x: number) => ((x % 360) + 540) % 360 - 180
-      if (!pt.on && Math.abs(diff(ang - drag.ang)) > 14) pt.on = true
+      // the turn starts from where the fingers are when it begins, so the view doesn't jump by the threshold
+      if (!pt.on && Math.abs(diff(ang - drag.ang)) > 14) { pt.on = true; pt.base = ang }
       let t = drag.turn
       if (pt.on) {
         // once turning, the view follows the fingers exactly
-        t = Math.round(drag.turn + diff(ang - drag.ang))
+        t = drag.turn + diff(ang - pt.base)
         // square angles hold on a little: upright, sideways, upside down
-        const sq = Math.round(t / 90) * 90
-        if (Math.abs(t - sq) < 5) t = sq
+        // (within 3° it stays square, then eases out over the next 3°, so it never jumps)
+        const sq = Math.round(t / 90) * 90, off = Math.abs(t - sq)
+        if (off < 6) t = sq + Math.sign(t - sq) * Math.max(0, off - 3) * 2
       }
       // the board point that was under the fingers' middle stays under it
       const q = unturn(mid.x, mid.y, t)
@@ -1039,6 +1147,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     switch (drag.k) {
       case 'pan': { const k = zoomOf(box.current); viewSoon({ ...drag.cam, x: drag.cam.x + (fm.x - drag.sx) / k, y: drag.cam.y + (fm.y - drag.sy) / k }); break }
       case 'pen': {
+        // the pen held still for a moment turns a straight-ish stroke into a straight line (no Shift on a phone)
+        window.clearTimeout(penHold.current)
+        if (!e.altKey) penHold.current = window.setTimeout(straighten, 450)
         // every point the pointer saw since the last event (a pen reports more often than events arrive)
         const evs = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? []
         const pts = penPts.current
@@ -1052,21 +1163,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         break
       }
       case 'shape': {
-        let x = p.x, y = p.y
-        if (e.shiftKey) {
-          const dx = p.x - drag.a.x, dy = p.y - drag.a.y
-          if (drag.kind === 'line') {
-            // in steps of 15°: level, upright and the angles between
-            const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12), len = Math.hypot(dx, dy)
-            x = drag.a.x + Math.cos(ang) * len; y = drag.a.y + Math.sin(ang) * len
-          } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); x = drag.a.x + Math.sign(dx || 1) * m; y = drag.a.y + Math.sign(dy || 1) * m }
-        }
-        // on a graph the end goes onto the grid too; a line Shift keeps level or upright snaps only along itself
-        const level = Math.abs(y - drag.a.y) < 0.01, upright = Math.abs(x - drag.a.x) < 0.01
-        const axes = !e.shiftKey ? 'xy' : drag.kind !== 'line' ? null : level ? 'x' : upright ? 'y' : null
-        const at = axes && !e.altKey ? gridSnap({ x, y }, axes) : { p: { x, y } }
-        const on = !!at.hit
-        setDrag({ ...drag, b: on ? at.p : { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 }, at: on ? at : undefined })
+        const end = lineEnd(drag.a, p, e.shiftKey, drag.kind, e.altKey)
+        setDrag({ ...drag, b: end.b, at: end.at })
         break
       }
       case 'erase': erase(p); break
@@ -1162,6 +1260,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     lastChar.current = { raw, out: neat.map((x) => x.id), at: Date.now() }
   }
   const up = (e: React.PointerEvent) => {
+    window.clearTimeout(penHold.current)
     if (e.pointerType === 'touch') {
       fingers.current.delete(e.pointerId)
       if (e.type === 'pointerup' && !fingers.current.size) tapped(e)
@@ -1279,7 +1378,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       { t: 'graph', icon: <ChartSpline size={17} strokeWidth={1.7} />, label: tr('Graph'), key: 'G' },
       { t: 'image', icon: <ImagePlus size={17} strokeWidth={1.7} />, label: tr('Image (or paste one)'), key: 'I' },
       { t: 'arrow', icon: <MoveUpRight size={17} strokeWidth={1.7} />, label: tr('Arrow: drag from one card to another'), key: 'A' },
-      { t: 'pen', icon: <PenLine size={17} strokeWidth={1.7} />, label: tr('Pen (Shift: a straight line)'), key: 'P' },
+      { t: 'pen', icon: <PenLine size={17} strokeWidth={1.7} />, label: tr('Pen (stop and hold for a straight line, or Shift)'), key: 'P' },
       { t: 'shape', icon: <Shapes size={17} strokeWidth={1.7} />, label: tr('Shapes: line, box, ellipse (Shift: level, square, round)'), key: 'S' },
       { t: 'eraser', icon: <Eraser size={17} strokeWidth={1.7} />, label: tr('Eraser (ink and arrows)'), key: 'E' }]
 
@@ -1311,7 +1410,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' ? 'crosshair' : 'default'
 
   return (
-    <div className={`board b-${mode}` + (docked ? ` dock-${dock}` : '') + (tool === 'pen' || tool === 'shape' || tool === 'eraser' || tool === 'arrow' ? ' drawing' : '') + (full ? ' b-full' + (full === 'css' ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
+    <div className={`board b-${mode}` + (docked ? ` dock-${dock}` : '') + (tool === 'pen' || tool === 'shape' || tool === 'eraser' || tool === 'arrow' ? ' drawing' : '') + (drag?.k === 'pinch' ? ' pinching' : '') + (full ? ' b-full' + (full === 'css' && !fullHost ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
       style={{ height: mode === 'block' && !full ? height ?? 420 : undefined, ...(full && fullZoom !== 1 ? { zoom: fullZoom } : {}), cursor, ...(isHex(b.bg) ? { '--board-bg': b.bg } : {}), ...rulingVars(b, tone) } as CSSProperties}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onKeyDown={onKey} onKeyUp={(e) => { if (e.key === ' ') setSpace(false) }} onPaste={onPaste}
@@ -1399,12 +1498,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           return <img className="crop-ghost" src={it.src} alt="" draggable={false} style={{ left: f.x, top: f.y, width: f.w, height: f.h, filter: imgFilter(it) }} />
         })()}
         {b.items.map((it) => (
-          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? ['se'] : ['e', 's', 'se']} graphEdit={graphEdit === it.id} setGraphEdit={(on) => setGraphEdit(on ? it.id : null)} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id} z={cam.z} tool={tool}
-            onSize={(w, h) => { const s = sizes.current.get(it.id); if (!s || s.w !== w || s.h !== h) { sizes.current.set(it.id, { w, h }); bump((x) => x + 1) } }}
-            onText={(md) => patchItem(it.id, { md } as Partial<CanvasItem>, false)}
-            onEndEdit={endEdit}
-            onFns={(fns) => patchItem(it.id, { fns } as Partial<CanvasItem>)}
-            onView={(view) => patchItem(it.id, { view } as Partial<CanvasItem>)} />
+          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? CORNER : EDGES} graphEdit={graphEdit === it.id} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id}
+            {...cardCbs(it.id)} />
         ))}
 
         {/* ink lies over the cards: what one draws on a graph or a picture stays in sight (it is picked by its shape, see
@@ -1707,6 +1802,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               title={full ? tr('Leave full screen  Esc') : tr('Full screen  F')} onClick={toggleFull}>
               {full ? <Minimize2 size={17} strokeWidth={1.7} /> : <Maximize2 size={17} strokeWidth={1.7} />}</button>
           )}
+          {split && (
+            <button className={'tool' + (splitOpen ? ' on' : '')} aria-expanded={splitOpen} aria-label={tr('Split the page')} title={tr('Split the page: see one part of the board while you write in another')}
+              onClick={() => { setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen(false); setSplitOpen((o) => !o) }}>
+              <LayoutGrid size={17} strokeWidth={1.7} /></button>
+          )}
           {mode !== 'scratch' && (
             <button className={'tool' + (exportOpen ? ' on' : '')} aria-expanded={exportOpen} aria-label={tr('Export as a picture')} title={tr('Export as a picture (PNG, SVG)  Ctrl Shift E')}
               onClick={() => { setLookOpen(false); setInkOpen(false); setExp((x) => ({ ...x, area: sel.length && x.area === 'all' ? 'selection' : x.area })); setExportOpen((o) => !o) }}>
@@ -1717,8 +1817,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               onClick={() => { setInkOpen(false); setExportOpen(false); setDockOpen(false); setLookOpen((o) => !o) }}>
               <Presentation size={17} strokeWidth={1.7} /></button>
           )}
-          <button className="tool" onClick={undo} disabled={!past.current.length} title={tr('Undo  Ctrl Z')} aria-label={tr('Undo')}><Undo2 size={17} strokeWidth={1.7} /></button>
-          <button className="tool" onClick={redo} disabled={!future.current.length} title={tr('Redo  Ctrl Shift Z')} aria-label={tr('Redo')}><Redo2 size={17} strokeWidth={1.7} /></button>
+          <button className="tool" onClick={undo} disabled={!hx.past.length} title={tr('Undo  Ctrl Z')} aria-label={tr('Undo')}><Undo2 size={17} strokeWidth={1.7} /></button>
+          <button className="tool" onClick={redo} disabled={!hx.future.length} title={tr('Redo  Ctrl Shift Z')} aria-label={tr('Redo')}><Redo2 size={17} strokeWidth={1.7} /></button>
           {mode === 'scratch'
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
             : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
@@ -1739,6 +1839,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
                 onClick={() => { setDock(d); setDockOpen(false) }}><i className={'dp-bar b-' + d} /></button>
             ) : <span key={i} className="dp-mid">{tr('or drag the grip')}</span>)}
           </div>
+        </div>
+      )}
+      {toolbar && split && splitOpen && (
+        <div className="board-look split-pick" role="dialog" aria-label={tr('Split the page')} onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bl-h">{tr('Split the page')}</div>
+          <div className="sp-grid">
+            {[1, 2, 3, 4].map((n) => (
+              <button key={n} className={'dp-cell sp-cell' + (split.n === n ? ' on' : '')} aria-pressed={split.n === n}
+                aria-label={n === 1 ? tr('One view') : tr('{n} views', { n })} title={n === 1 ? tr('One view') : tr('{n} views', { n })}
+                onClick={() => { split.set(n); setSplitOpen(false) }}>
+                <i className={'sp-mini n' + n}>{Array.from({ length: n }, (_, k) => <b key={k} />)}</i>
+              </button>
+            ))}
+          </div>
+          <p className="sp-note">{tr('Each view moves, zooms and turns on its own; what you write shows in all of them. Drag the line between views to resize them.')}</p>
         </div>
       )}
       {toolbar && exportOpen && mode !== 'scratch' && (
@@ -1945,11 +2060,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   )
 }
 
-function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit, handles, font, size, cropping, mathFollows }: {
-  it: CanvasItem; cropping: boolean; mathFollows: boolean; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; setGraphEdit: (on: boolean) => void; solo: boolean; editing: boolean; z: number; tool: Tool
-  onSize: (w: number, h: number) => void; onText: (md: string) => void; onEndEdit: () => void
-  onFns: (f: Extract<CanvasItem, { type: 'graph' }>['fns']) => void; onView: (v: NonNullable<Extract<CanvasItem, { type: 'graph' }>['view']>) => void
-}) {
+type GraphItem = Extract<CanvasItem, { type: 'graph' }>
+type CardCbs = {
+  onSize: (w: number, h: number) => void; onText: (md: string) => void; onEndEdit: () => void; setGraphEdit: (on: boolean) => void
+  onFns: (f: GraphItem['fns']) => void; onView: (v: NonNullable<GraphItem['view']>) => void
+}
+const CORNER: ('e' | 's' | 'se')[] = ['se'], EDGES: ('e' | 's' | 'se')[] = ['e', 's', 'se']
+
+const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit, handles, font, size, cropping, mathFollows }: {
+  it: CanvasItem; cropping: boolean; mathFollows: boolean; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; solo: boolean; editing: boolean
+} & CardCbs) {
   const ref = useRef<HTMLDivElement>(null)
   // one observer for the card's life (not one per render: the board re-renders on every view change, and each new
   // observer reported the size again); it calls the latest onSize
@@ -2005,7 +2125,7 @@ function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView,
       {cropping && ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map((d) => <span key={d} className={'rs-crop c-' + d} data-dir={d} aria-hidden />)}
     </div>
   )
-}
+})
 
 
 

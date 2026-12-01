@@ -1749,7 +1749,33 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .main:has(> .note-canvas-page) { display: flex; flex-direction: column; }
 .note-canvas-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px clamp(12px, 2cqi, 24px) 12px; }
 .note-canvas-page .note-title { font-size: 22px; line-height: 28px; }
-.note-canvas-page .board { flex: 1; min-height: 360px; }
+/* a canvas page in one to four views of the same board (Split.tsx) */
+.note-canvas-page .split { flex: 1; min-height: 360px; }
+.split { position: relative; display: grid; gap: 8px; }
+.split-cell { position: relative; min-width: 0; min-height: 0; display: flex; }
+.split-cell > .board { flex: 1; min-height: 0; min-width: 0; }
+/* with more than one view, the one the keyboard goes to is marked */
+.split:not(.n1) .split-cell > .board:focus-within { box-shadow: 0 0 0 2px var(--accent-edge); }
+.split-line { position: absolute; z-index: 3; touch-action: none; }
+.split-line.v { width: 16px; margin-left: -8px; cursor: col-resize; }
+.split-line.h { height: 16px; margin-top: -8px; cursor: row-resize; }
+.split-line::after { content: ''; position: absolute; border-radius: 3px; background: var(--line-strong); opacity: 0; transition: opacity var(--d-hover) var(--ease-out); }
+.split-line.v::after { left: 6px; width: 4px; top: 50%; height: 48px; margin-top: -24px; }
+.split-line.h::after { top: 6px; height: 4px; left: 50%; width: 48px; margin-left: -24px; }
+.split-line:hover::after, .split-line:active::after { opacity: 1; background: var(--accent); }
+@media (pointer: coarse) { .split-line::after { opacity: 1; } }
+/* a narrow view: its toolbar wraps onto more rows instead of hiding the tools past its edge */
+.split:not(.n1) .board:not(.dock-left):not(.dock-right) .board-tools { flex-wrap: wrap; justify-content: center; row-gap: 2px; overflow: visible; }
+.split:not(.n1) .board:not(.dock-left):not(.dock-right) .pen-opts { flex-wrap: wrap; justify-content: center; }
+/* with a mouse the tools of a split view are a little smaller, so one row fits a half-wide view (fingers keep 38 px) */
+@media (pointer: fine) { .split:not(.n1) .board .tool { width: 32px; height: 32px; border-radius: 9px; } .split:not(.n1) .board .tool.zoom { width: auto; padding: 0 6px; } }
+/* centred at the top or bottom, it may use the view's whole width before it wraps (not only the half right of its middle) */
+.split:not(.n1) .board.dock-bottom .board-tools, .split:not(.n1) .board.dock-top .board-tools { left: 8px; right: 8px; width: fit-content; margin: 0 auto; transform: none; }
+/* full screen takes every view along */
+.split:fullscreen { background: var(--s-page); padding: 0; }
+.split.split-full-css { position: fixed; inset: 0; z-index: 40; background: var(--s-page); }
+.split:fullscreen .board, .split.split-full-css .board { border-radius: 0; }
+.note-canvas-page > .board { flex: 1; min-height: 360px; }
 
 /* the document: blocks down the page, a gutter of block actions on hover, inserters between them */
 .doc { display: flex; flex-direction: column; gap: 6px; }
@@ -5046,6 +5072,8 @@ html, body { overscroll-behavior: none; }
 
 /* ------------------------------------------------------------------ the board's toolbar, wherever it was put (Board.tsx Dock) */
 .world-turn { position: absolute; inset: 0; }
+/* while two fingers zoom or turn the board, the screen moves the drawn board instead of drawing it again each frame */
+.pinching .world-turn, .pinching .world { will-change: transform; }
 .tool.grip { width: 26px; color: var(--t3); cursor: grab; touch-action: none; }
 .tool.grip:active { cursor: grabbing; }
 .board-tools.moving { opacity: 0.45; }
@@ -5083,6 +5111,17 @@ html, body { overscroll-behavior: none; }
 .dock-ghost.g-left, .dock-ghost.g-right { top: 15%; bottom: 15%; width: 50px; }
 /* the places to pick from: a small board with the bar drawn where it would go */
 .board-look.dock-pick { width: 264px; }
+.board-look.split-pick { width: 272px; }
+.sp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.sp-cell { display: grid; place-items: center; }
+.sp-mini { display: grid; gap: 2px; width: 34px; height: 26px; }
+.sp-mini b { border-radius: 2px; background: var(--t3); }
+.dp-cell.on .sp-mini b { background: var(--accent); }
+.sp-mini.n2 { grid-template-columns: 1fr 1fr; }
+.sp-mini.n3 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.sp-mini.n3 b:first-child { grid-row: 1 / 3; }
+.sp-mini.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.sp-note { margin: 10px 0 0; font-size: 12px; line-height: 17px; color: var(--t3); }
 .dp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
 .dp-cell { position: relative; height: 54px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--s-card); cursor: pointer; padding: 0; transition: border-color var(--d-hover) var(--ease-out), background-color var(--d-hover) var(--ease-out); }
 .dp-cell:hover { border-color: var(--accent-line); }
