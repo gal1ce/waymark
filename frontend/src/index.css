@@ -213,6 +213,9 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* the height that is actually visible: on a phone or tablet browser 100% is the height with its address and tab bar
+   hidden, and as the page itself never scrolls that bar never hides, so the bottom of the app sat behind it */
+@supports (height: 100dvh) { html, body, #root { height: 100dvh; } }
 body {
   margin: 0;
   background: var(--s-page);
@@ -3955,7 +3958,19 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .nix-foot .composer { padding: 0; }
 
 /* empty: the greeting and the box in the middle of the page, like a fresh chat */
-.nix-hello { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px 24px 12vh; text-align: center; animation: enter var(--d-enter) var(--ease-out); }
+.nix-hello { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 18px; padding: 24px 24px 12vh; text-align: center; animation: enter var(--d-enter) var(--ease-out); scrollbar-width: none; }
+/* a short screen (a tablet on its side, the on-screen keyboard up): less room above and below and a smaller mascot,
+   so the suggestions under the box still show; what doesn't fit scrolls (safe center: it starts at the top instead of
+   running off both ends) */
+@media (max-height: 820px) {
+  .nix-hello { gap: 12px; padding-top: 12px; padding-bottom: 20px; }
+  .nix-hello .waychan { width: 190px; }
+  .nix-hello .nixfly { zoom: 0.8; }
+}
+@media (max-height: 560px) {
+  .nix-hello .waychan { width: 130px; }
+  .nix-hello .nix-hi-q { display: none; }
+}
 .nix-hi { margin: 0; font: 600 34px/42px var(--display); color: var(--white); letter-spacing: -0.015em; text-wrap: balance; max-width: 720px; }
 .nix-hi-q { display: block; margin-top: 6px; font: 400 17px/26px var(--sans); color: var(--t2); letter-spacing: 0; }
 .nix-hello .composer { width: 100%; max-width: 720px; padding: 0; margin-top: 6px; }
@@ -5298,3 +5313,32 @@ html, body { overscroll-behavior: none; }
 .task-foot { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
 .task-foot .task-acts { margin-left: auto; padding-top: 0; border-top: 0; }
 .task-foot .topic-notes { gap: 6px; }
+
+/* ================================================================= Waymark-chan in a corner of every page (Buddy.tsx) */
+.waychan.view-corner { display: block; width: 100%; aspect-ratio: 500 / 520; margin: 0; }
+.buddy {
+  position: fixed; z-index: 44; touch-action: none; user-select: none; -webkit-user-select: none;
+  transition: left 260ms var(--ease-out), top 260ms var(--ease-out);
+  filter: drop-shadow(0 6px 12px oklch(0 0 0 / 0.16));
+}
+.buddy.dragging { transition: none; cursor: grabbing; }
+.buddy.dragging .waychan { cursor: grabbing; }
+.buddy-say {
+  position: absolute; bottom: calc(100% - 4px); z-index: 1; width: max-content; max-width: 210px; padding: 7px 11px;
+  border-radius: 12px; background: var(--s-card); border: 1px solid var(--line); box-shadow: var(--shadow-card);
+  font: 500 12.5px/17px var(--sans, inherit); color: var(--t1); text-align: left; animation: buddy-say 220ms var(--ease-out);
+}
+.buddy.right .buddy-say { right: 10px; transform-origin: bottom right; }
+.buddy.left .buddy-say { left: 10px; transform-origin: bottom left; }
+.buddy.top .buddy-say { bottom: auto; top: calc(100% - 4px); }
+.buddy.top.right .buddy-say { transform-origin: top right; }
+.buddy.top.left .buddy-say { transform-origin: top left; }
+button.buddy-say { cursor: pointer; border-color: var(--accent-edge); color: var(--accent-text); }
+button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
+.buddy-z { position: absolute; top: 6px; right: 22px; font-weight: 600; font-size: 15px; color: var(--t3); pointer-events: none; animation: buddy-z 2.6s var(--ease-out) infinite; }
+.buddy.right .buddy-z { right: auto; left: 22px; }
+@keyframes buddy-say { from { opacity: 0; transform: translateY(4px) scale(0.96); } }
+@keyframes buddy-z { 0% { opacity: 0; transform: translate(0, 6px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(8px, -16px); } }
+@media (prefers-reduced-motion: reduce) { .buddy { transition: none; } .buddy-say, .buddy-z { animation: none; } }
+@media print { .buddy { display: none; } }
+.cs-buddy { margin-top: 16px; }
