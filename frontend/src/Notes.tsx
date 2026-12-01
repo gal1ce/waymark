@@ -6,7 +6,7 @@ import { api, fmtDate, type NotePage, type NotePageFull, type PageBody } from '.
 import { DocEditor } from './DocEditor'
 import { DocPage } from './DocPage'
 import type { Ctx } from './App'
-import BoardView from './Board'
+import SplitBoards from './Split'
 import { t } from './i18n'
 
 export function ago(ts: string): string {
@@ -165,7 +165,7 @@ function PageEditor({ id, ctx }: { id: number; ctx: Ctx }) {
           <span className={'save-state ' + save} role="status">{stateLabel}</span>
           <button className="icon-btn sm" onClick={del} aria-label={t('Delete canvas')} title={t('Delete canvas')}><Trash2 size={15} strokeWidth={1.7} /></button>
         </div>
-        <BoardView mode="page" name={title} board={page.body.canvas} onChange={(c) => setBody({ canvas: c })} />
+        <SplitBoards pageId={id} name={title} board={page.body.canvas} onChange={(c) => setBody({ canvas: c })} />
       </div>
     )
   }
