@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useDrag } from './drag'
 import Markdown from 'react-markdown'
@@ -14,7 +14,7 @@ import { api, ApiError, fmtDate, streamChat, type AiModel, type ChatBody, type C
 import type { Ctx } from './App'
 import { fixMathInMd, rehypeGluePunct } from './mathtex'
 import { GenLog } from './genlog'
-import { codeWithPictures } from './coachviz'
+import { CODE_WITH_PICTURES, PicturesFor } from './coachviz'
 import { AttTray, MsgFiles, onlyFiles, PlusMenu, useChatFiles } from './chatfiles'
 import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
@@ -72,24 +72,33 @@ export const AppLinkCtx = createContext<((href: string) => boolean) | null>(null
 
 export function CoachMd({ text, ctx, onNav, fade }: { text: string; ctx: Ctx; onNav?: () => void; fade?: FadePlugin }) {
   const take = useContext(AppLinkCtx)
+  // the latest handlers, read when a link is clicked: the components stay the same across renders, so React keeps
+  // what they drew (a new component each render would remount every picture and table, which flickers)
+  const nav = useRef({ ctx, take, onNav })
+  nav.current = { ctx, take, onNav }
+  const components = useMemo(() => ({
+    ...CODE_WITH_PICTURES,
+    table: ({ children }: { children?: ReactNode }) => <div className="md-table"><table>{children}</table></div>,
+    a: ({ href = '', children }: { href?: string; children?: ReactNode }) => {
+      if (href.startsWith('#/')) {
+        return <a href={href} className="app-link" onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return
+          e.preventDefault()
+          const { ctx, take, onNav } = nav.current
+          if (href.startsWith('#/read/')) ctx.openReader(decodeURIComponent(href.slice(7)))
+          else if (!take?.(href)) location.hash = href
+          onNav?.()
+        }}>{children}</a>
+      }
+      if (!/^https?:\/\//i.test(href)) return <>{children}</>
+      return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+    },
+  }), [])
   return (
-    <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={fade ? [rehypeKatex, rehypeGluePunct, fade] : [rehypeKatex, rehypeGluePunct]} components={{
-      ...codeWithPictures(text),
-      table: ({ children }) => <div className="md-table"><table>{children}</table></div>,
-      a: ({ href = '', children }) => {
-        if (href.startsWith('#/')) {
-          return <a href={href} className="app-link" onClick={(e) => {
-            if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return
-            e.preventDefault()
-            if (href.startsWith('#/read/')) ctx.openReader(decodeURIComponent(href.slice(7)))
-            else if (!take?.(href)) location.hash = href
-            onNav?.()
-          }}>{children}</a>
-        }
-        if (!/^https?:\/\//i.test(href)) return <>{children}</>
-        return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-      },
-    }}>{fixMathInMd(text)}</Markdown>
+    <PicturesFor text={text}>
+      <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={fade ? [rehypeKatex, rehypeGluePunct, fade] : [rehypeKatex, rehypeGluePunct]}
+        components={components}>{fixMathInMd(text)}</Markdown>
+    </PicturesFor>
   )
 }
 

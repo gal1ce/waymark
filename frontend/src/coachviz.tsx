@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CodeBlock } from './CodeBlock'
 import { GraphPlot } from './Graph'
 import { DiagramSvg } from './Diagram'
@@ -38,9 +38,11 @@ export function readGraphBlock(src: string): { fns: GraphFn[]; view?: GraphView 
 function useWidth(min: number) {
   const box = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(360)
-  useEffect(() => {
+  // measured before the first paint, so the picture is never shown at a guessed width and then redrawn
+  useLayoutEffect(() => {
     const el = box.current
     if (!el) return
+    setW(Math.max(min, el.clientWidth))
     const ro = new ResizeObserver(() => setW(Math.max(min, el.clientWidth)))
     ro.observe(el)
     return () => ro.disconnect()
@@ -80,20 +82,26 @@ function ChatDiagram({ src }: { src: string }) {
   )
 }
 
-/** MD_CODE plus the coach's pictures. `done` is false while the reply streams: a picture's block is drawn only once
- *  its fence has closed (react-markdown closes an open fence at the end of the text). */
-export function codeWithPictures(text: string) {
+/** Where the reply's last unclosed fence starts (-1 when every fence is closed): a picture at or after it is still
+ *  being written. Kept in context so the `code` component below stays one stable component; a new function on each
+ *  render would make React unmount and remount every picture, which flickers. */
+const WritingFrom = createContext(-1)
+
+export function PicturesFor({ text, children }: { text: string; children: ReactNode }) {
   const open = (text.match(/^\s*```/gm)?.length ?? 0) % 2 === 1
-  const lastOpen = open ? text.lastIndexOf('```') : -1
-  return {
-    ...MD_CODE,
-    code: (p: { className?: string; children?: ReactNode; node?: { position?: { start: { offset?: number } } } }) => {
-      const lang = /language-([\w+#-]+)/.exec(p.className ?? '')?.[1] ?? ''
-      const src = String(p.children ?? '').replace(/\n$/, '')
-      const writing = lastOpen >= 0 && (p.node?.position?.start.offset ?? -1) >= lastOpen - 1
-      if (!writing && lang === 'graph') return <ChatGraph src={src} />
-      if (!writing && lang === 'diagram') return <ChatDiagram src={src} />
-      return MD_CODE.code(p)
-    },
-  }
+  return <WritingFrom.Provider value={open ? text.lastIndexOf('```') : -1}>{children}</WritingFrom.Provider>
 }
+
+function CodeOrPicture(p: { className?: string; children?: ReactNode; node?: { position?: { start: { offset?: number } } } }) {
+  const lastOpen = useContext(WritingFrom)
+  const lang = /language-([\w+#-]+)/.exec(p.className ?? '')?.[1] ?? ''
+  const src = String(p.children ?? '').replace(/\n$/, '')
+  const writing = lastOpen >= 0 && (p.node?.position?.start.offset ?? -1) >= lastOpen - 1
+  if (!writing && lang === 'graph') return <ChatGraph src={src} />
+  if (!writing && lang === 'diagram') return <ChatDiagram src={src} />
+  return MD_CODE.code(p)
+}
+
+/** MD_CODE plus the coach's pictures; render the Markdown inside <PicturesFor text>. A picture's block is drawn only
+ *  once its fence has closed (react-markdown closes an open fence at the end of the text). */
+export const CODE_WITH_PICTURES = { ...MD_CODE, code: CodeOrPicture }
