@@ -171,7 +171,7 @@ function geometry(p: Plot, v: View, w: number, h: number): Geo[] {
   }
 }
 
-/** The plot on graph paper. Drag to move, wheel (when focused, or with Ctrl) and the buttons to zoom, hover to read
+/** The plot on graph paper. Drag to move, wheel (when focused, or with Ctrl; on a board only with Alt) and the buttons to zoom, hover to read
  *  the first curve. The view is reported back so the page can keep it. */
 export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKey, look }: {
   fns: GraphFn[]; reads?: Read[]; view?: GraphView; onView?: (v: GraphView) => void; height?: number
@@ -218,7 +218,8 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
     if (still) return
     const wheel = (e: WheelEvent) => {
       // the page scrolls past a graph; it zooms when it's the focused thing or with Ctrl
-      if (!(e.ctrlKey || e.metaKey || el.contains(document.activeElement))) return
+      // on a board (panKey) the wheel and Ctrl + wheel are the board's own: the graph zooms only with Alt + wheel
+      if (panKey ? !e.altKey : !(e.ctrlKey || e.metaKey || el.contains(document.activeElement))) return
       e.preventDefault()
       const r = el.getBoundingClientRect()
       const cx = v.x0 + ((e.clientX - r.left) / r.width) * (v.x1 - v.x0)
@@ -243,7 +244,9 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
   const hoverY = hover != null && first >= 0 ? (ownReads[first] as Extract<Plot, { kind: 'fn' }>).f(hover) : NaN
 
   return (
-    <div className={'gplot' + (still ? ' still' : '') + (panKey ? ' pan-key' : '') + (frame ? '' : ' bare') + (hand ? ' hand' : '') + (look?.font && look.font !== 'figs' ? ' own-math' : '')} ref={box} tabIndex={still ? undefined : 0} style={{ height: h, ...own }} aria-label={'Graph of ' + fns.map((f) => f.expr).filter(Boolean).join(', ')}
+    <div className={'gplot' + (still ? ' still' : '') + (panKey ? ' pan-key' : '') + (frame ? '' : ' bare') + (hand ? ' hand' : '') + (look?.font && look.font !== 'figs' ? ' own-math' : '')} ref={box} tabIndex={still ? undefined : 0} style={{ height: h, ...own }}
+      // what is shown and how far apart the grid lines are, for a board that snaps lines drawn on it to the grid
+      data-view={`${v.x0} ${v.x1} ${v.y0} ${v.y1}`} data-step={`${sxStep} ${syStep}`} aria-label={'Graph of ' + fns.map((f) => f.expr).filter(Boolean).join(', ')}
       onPointerDown={(e) => {
         if (still || e.button !== 0 || (panKey && !e.altKey)) return
         e.currentTarget.focus({ preventScroll: true })
