@@ -33,6 +33,7 @@ import { ConfirmDialog, NoticeBell, Toasts, type ConfirmOpts, type Toast } from 
 import { AskMenu, type Preset } from './AskMenu'
 import { FullscreenButton } from './Tablet'
 import { PANEL_MS, useLeave } from './motion'
+import { Buddy, useBuddyOn } from './Buddy'
 
 export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
@@ -179,6 +180,7 @@ export default function App() {
   const [menu, setMenu] = useState<Menu | null>(null)
   const [askAt, setAskAt] = useState<Ask | null>(null)
   const [exam, setExam] = useState(false)
+  const [buddyOn] = useBuddyOn()
   const [tick, setTick] = useState(0)
   const [version, setVersion] = useState(0)
   const [theme, setTheme] = useTheme()
@@ -266,6 +268,8 @@ export default function App() {
     es.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data)
+        // Waymark-chan in the corner follows what happens (Buddy.tsx)
+        window.dispatchEvent(new CustomEvent('ctu:server', { detail: msg }))
         // generation progress is frequent and only the test page cares: hand it over, don't refetch everything
         if (msg.kind === 'test_progress') { window.dispatchEvent(new CustomEvent('ctu:test-progress', { detail: msg.data })); return }
         // a lesson arriving: only its task row cares, until it is ready (then the day refetches to show it saved)
@@ -533,6 +537,9 @@ export default function App() {
       )}
 
       {reader && <Reader path={reader} onClose={() => setReader(null)} />}
+      {buddyOn && meta && meta.coach_mascot !== 'nix' && !noPlan && view.kind !== 'nix' && !exam && (
+        <Buddy base={view.kind === 'notes' ? 'read' : null} openCoach={() => setCoachOpen(true)} />
+      )}
       <Toasts toasts={toasts} close={closeToast} open={(link) => { location.hash = link }} />
       {confirmShown.item && <ConfirmDialog opts={confirmShown.item.opts} leaving={confirmShown.leaving}
         done={(ok) => { if (!asking) return; asking.resolve(ok); setAsking(null) }} />}

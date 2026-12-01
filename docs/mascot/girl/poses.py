@@ -21,9 +21,20 @@ POSES = {
     'think': ((405, 890, 475, 1024), False),
     'look': (None, False),
     'cheer': (None, True),
+    'meh': (None, False),
+    'go': (None, False),
+    'worried': (None, False),
+    'clap': (None, True),
+    'thumbs': (None, False),
+    'comfort': (None, False),
+    'read': (None, False),
+    'sleep': (None, True),
 }
 # white areas enclosed by the figure that are background, not skin: a point inside each, in the output frame
 POCKETS = {k: [] for k in POSES}
+# drawings whose face can't be measured (hands held up against the cheeks join the face's white area): drawn from the
+# same picture as the named pose, at the same size and place, so they take its alignment
+ALIGN_AS = {'worried': 'idle'}
 
 
 def find_face(im):
@@ -100,12 +111,18 @@ def shut_eyes(im):
     return out
 
 
+ALIGNED = {}
 for name, (sig, shut) in POSES.items():
     im = cv2.imread(f'{src}/pose-{name}.webp')
     if sig: print(name, 'signature px', erase_signature(im, sig))
-    fx, fy, fw, fh = find_face(im)
-    s = FACE_W / fw
-    M = np.float32([[s, 0, FACE_C[0] - (fx + fw / 2) * s], [0, s, FACE_C[1] - (fy + fh / 2) * s]])
+    if name in ALIGN_AS:
+        M = ALIGNED[ALIGN_AS[name]]
+        s = float(M[0, 0])
+    else:
+        fx, fy, fw, fh = find_face(im)
+        s = FACE_W / fw
+        M = np.float32([[s, 0, FACE_C[0] - (fx + fw / 2) * s], [0, s, FACE_C[1] - (fy + fh / 2) * s]])
+    ALIGNED[name] = M
     frame = cv2.warpAffine(im, M, (1024, 1024), flags=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC,
                            borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255))
     face = find_face(frame)

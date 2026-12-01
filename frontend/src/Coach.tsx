@@ -23,7 +23,8 @@ import { Scrollbar } from './Scrollbar'
 import { reducedMotion } from './motion'
 import { Menu, type Item } from './menus'
 import { toModel } from './ModelPicker'
-import { Slider } from './controls'
+import { Slider, Switch } from './controls'
+import { useBuddyOn } from './Buddy'
 import { useSaved } from './settingsui'
 import { NixFly, Topo } from './Scenery'
 import { WayChan } from './WayChan'
@@ -871,6 +872,20 @@ function MascotTiles({ ctx }: { ctx: Ctx }) {
 }
 
 /** A picture of one's own, used instead of the mascot's next to the coach's replies. */
+/** Whether Waymark-chan also stands in a corner of the other pages (Buddy.tsx). */
+function BuddyRow() {
+  const [on, setOn] = useBuddyOn()
+  return (
+    <div className="cs-row cs-buddy">
+      <div className="cs-rl">
+        <span className="cs-t">{tr('On every page')}</span>
+        <div className="cs-h">{tr('She stands in a corner and reacts to your day: a task started or done, a commit, a test, a stuck moment. Drag her to another corner')}</div>
+      </div>
+      <Switch checked={on} onChange={setOn} label={tr('On every page')} />
+    </div>
+  )
+}
+
 function PictureRow({ ctx }: { ctx: Ctx }) {
   const has = !!ctx.meta?.coach_avatar
   const [busy, setBusy] = useState(false)
@@ -954,6 +969,7 @@ export function CoachSettingsView({ ctx, split }: { ctx: Ctx; split?: boolean })
           <span className="cs-t">{tr('Mascot')}</span>
           <MascotTiles ctx={ctx} />
         </div>
+        {(ctx.meta?.coach_mascot ?? 'waymark') === 'waymark' && <BuddyRow />}
         <PictureRow ctx={ctx} />
       </section>
 
