@@ -190,12 +190,15 @@ const dockAt = (fx: number, fy: number): Dock => {
   return h ? `${v}-${h}` as Dock : v
 }
 
+/** where a line's end sits on a graph: the point on the board, its x / y on the graph, and whether it snapped to the grid */
+type GridAt = { p: Pt; gx?: number; gy?: number; hit?: boolean }
+
 type Drag =
   | { k: 'pan'; sx: number; sy: number; cam: Cam }
   | { k: 'move'; sx: number; sy: number; start: Board; ids: string[]; moved: boolean }
   | { k: 'resize'; sx: number; sy: number; start: Board; id: string; w: number; h: number; dir: 'e' | 's' | 'se' }
   | { k: 'pen' }   // its points live in penPts, drawn by LivePen: the board doesn't re-render while ink flows
-  | { k: 'shape'; kind: ShapeKind; a: Pt; b: Pt }
+  | { k: 'shape'; kind: ShapeKind; a: Pt; b: Pt; at?: GridAt }
   | { k: 'erase'; start: Board; hit: boolean }
   | { k: 'arrow'; from: End; to: Pt }
   | { k: 'bend'; start: Board; id: string }
@@ -638,6 +641,51 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     for (let k = b.strokes.length - 1; k >= 0; k--) if (nearStroke(b.strokes[k], p, 5 / cam.z)) return b.strokes[k].id
     return null
   }
+  /** a point drawn on a graph moves onto its grid when it is near a grid line (each way on its own, so an upright line
+   *  can still end anywhere along it): lines, boxes and ellipses then meet the graph's numbers exactly. `axes` says
+   *  which ways may move (a line held level by Shift keeps its height). */
+  const gridSnap = (p: Pt, axes: 'xy' | 'x' | 'y' = 'xy'): GridAt => {
+    const root = box.current
+    if (!root || mode === 'scratch') return { p }
+    for (let k = b.items.length - 1; k >= 0; k--) {
+      const it = b.items[k]
+      if (it.type !== 'graph' || it.rot) continue
+      const card = root.querySelector<HTMLElement>(`[data-item="${it.id}"]`), plot = card?.querySelector<HTMLElement>('.gplot')
+      if (!card || !plot?.dataset.view || !plot.dataset.step) continue
+      // the plot's place on the board, from its offsets inside the card (they ignore the board's zoom and turn)
+      let ox = 0, oy = 0, el: HTMLElement | null = plot
+      while (el && el !== card) { ox += el.offsetLeft; oy += el.offsetTop; el = el.offsetParent as HTMLElement | null }
+      if (el !== card) continue
+      // the drawing starts inside the frame's line; it is as wide as the inside and as tall as the plot (see GraphPlot)
+      const rx = it.x + ox + plot.clientLeft, ry = it.y + oy + plot.clientTop, rw = plot.clientWidth, rh = plot.offsetHeight
+      const pad = 12 / cam.z
+      if (p.x < rx - pad || p.x > rx + rw + pad || p.y < ry - pad || p.y > ry + rh + pad || rw < 1 || rh < 1) continue
+      const [x0, x1, y0, y1] = plot.dataset.view.split(' ').map(Number), [sx, sy] = plot.dataset.step.split(' ').map(Number)
+      if (![x0, x1, y0, y1, sx, sy].every(Number.isFinite)) continue
+      // a round unit under the grid's step: 1 for steps of 1, 2 or 5; 0.1 for 0.2 or 0.5 …
+      const unit = (s: number) => 10 ** Math.floor(Math.log10(s) + 1e-9)
+      const near = 9 / cam.z   // how close (on screen) a grid line pulls
+      const out: GridAt = { p: { ...p } }
+      {
+        // x: always read off the graph; moved onto a grid line only when that way may move and one is near
+        const g = x0 + ((p.x - rx) / rw) * (x1 - x0), u = unit(sx), gs = Math.round(g / u) * u, bx = rx + ((gs - x0) / (x1 - x0)) * rw
+        if (axes !== 'y' && Math.abs(bx - p.x) < near) { out.p.x = bx; out.gx = gs; out.hit = true } else out.gx = Math.round(g * 100) / 100
+      }
+      {
+        const g = y0 + ((ry + rh - p.y) / rh) * (y1 - y0), u = unit(sy), gs = Math.round(g / u) * u, by = ry + rh - ((gs - y0) / (y1 - y0)) * rh
+        if (axes !== 'x' && Math.abs(by - p.y) < near) { out.p.y = by; out.gy = gs; out.hit = true } else out.gy = Math.round(g * 100) / 100
+      }
+      return out
+    }
+    return { p }
+  }
+  /** the card under the pointer, or the ink over it: ink lies above the cards, so what one drew on a graph or a
+   *  picture (marks, guides, labels by hand) is what one means to pick, not the card behind it */
+  const cardAt = (t: HTMLElement, p: Pt): string | null => {
+    const id = t.closest('[data-item]')?.getAttribute('data-item') ?? null
+    if (id && id !== editing && mode !== 'scratch') return strokeAt(p) ?? id
+    return id
+  }
   /** the coach's window lives outside the board: leave full screen first so it can be seen */
   const askCoach = async (context: string, x: number, y: number) => {
     if (full) { await leaveFull(); x = window.innerWidth / 2 - 200; y = 120 }
@@ -793,7 +841,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const el = box.current
     if (!el) return
     const wheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest('.gplot:focus-within, .md-ed, .gfns')) return
+      // a graph on the board zooms itself only with Alt (see GraphPlot's panKey); any other wheel is the board's
+      const t = e.target as HTMLElement, gp = t.closest('.gplot')
+      if (t.closest('.md-ed, .gfns') || (gp && (gp.classList.contains('pan-key') ? e.altKey : gp.matches(':focus-within')))) return
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
         const r = el.getBoundingClientRect(), k = zoomOf(el), { x: px, y: py } = unturn((e.clientX - r.left) / k, (e.clientY - r.top) / k)
@@ -876,7 +926,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (editing && !target.closest(`[data-item="${editing}"]`)) endEdit()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     if (pan) { setDrag({ k: 'pan', sx: fp.x, sy: fp.y, cam }); return }
-    if (tool === 'shape' || (tool === 'pen' && e.shiftKey)) { setDrag({ k: 'shape', kind: tool === 'shape' ? shapeKind : 'line', a: p, b: p }); return }
+    if (tool === 'shape' || (tool === 'pen' && e.shiftKey)) {
+      // on a graph the line starts on its grid (Alt draws freely)
+      const at = e.altKey ? { p } : gridSnap(p)
+      setDrag({ k: 'shape', kind: tool === 'shape' ? shapeKind : 'line', a: at.p, b: at.p, at: at.hit ? at : undefined })
+      return
+    }
     if (tool === 'pen') { penPts.current = [Math.round(p.x * 2) / 2, Math.round(p.y * 2) / 2]; setDrag({ k: 'pen' }); return }
     if (tool === 'eraser') { erased.current = false; setDrag({ k: 'erase', start: b, hit: false }); erase(p); return }
     if (tool === 'arrow') {
@@ -916,7 +971,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (target.closest('.bend-handle')) { setDrag({ k: 'bend', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')! }); return }
     const arrowId = target.closest('[data-arrow]')?.getAttribute('data-arrow')
     if (arrowId) { setSel(e.shiftKey ? [...sel, arrowId] : [arrowId]); return }
-    const id = target.closest('[data-item]')?.getAttribute('data-item')
+    const id = cardAt(target, p)
     if (id) {
       if (editing === id) return
       const ids = sel.includes(id) ? sel : e.shiftKey ? [...sel, id] : [id]
@@ -925,7 +980,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       setDrag({ k: 'move', sx: fp.x, sy: fp.y, start: b, ids, moved: false })
       return
     }
-    // ink is picked up like a card: click to select it, drag to move it
+    // ink is picked up like a card: click to select it, drag to move it (ink drawn over a graph comes first, see cardAt)
     const sid = mode === 'scratch' ? null : strokeAt(p)
     if (sid) {
       const ids = sel.includes(sid) ? sel : e.shiftKey ? [...sel, sid] : [sid]
@@ -1006,7 +1061,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             x = drag.a.x + Math.cos(ang) * len; y = drag.a.y + Math.sin(ang) * len
           } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); x = drag.a.x + Math.sign(dx || 1) * m; y = drag.a.y + Math.sign(dy || 1) * m }
         }
-        setDrag({ ...drag, b: { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 } })
+        // on a graph the end goes onto the grid too; a line Shift keeps level or upright snaps only along itself
+        const level = Math.abs(y - drag.a.y) < 0.01, upright = Math.abs(x - drag.a.x) < 0.01
+        const axes = !e.shiftKey ? 'xy' : drag.kind !== 'line' ? null : level ? 'x' : upright ? 'y' : null
+        const at = axes && !e.altKey ? gridSnap({ x, y }, axes) : { p: { x, y } }
+        const on = !!at.hit
+        setDrag({ ...drag, b: on ? at.p : { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 }, at: on ? at : undefined })
         break
       }
       case 'erase': erase(p); break
@@ -1265,7 +1325,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         e.preventDefault(); e.stopPropagation()
         if (editing) endEdit()
         const p = toWorld(e.clientX, e.clientY)
-        const hit = t.closest('[data-arrow]')?.getAttribute('data-arrow') ?? t.closest('[data-item]')?.getAttribute('data-item') ?? strokeAt(p)
+        const hit = t.closest('[data-arrow]')?.getAttribute('data-arrow') ?? cardAt(t, p) ?? strokeAt(p)
         if (!hit) setSel([]); else if (!sel.includes(hit)) setSel([hit])
         setTool('select'); setLookOpen(false)
         setMenu({ x: e.clientX, y: e.clientY, at: p })
@@ -1299,13 +1359,6 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         {lay.dust && <div className="board-dust" aria-hidden style={lay.dust} />}
         {lay.vignette && <div className="board-vignette" aria-hidden style={lay.vignette} />}
         <svg className="ink-layer" aria-hidden>
-          <g className="strokes">
-            {b.strokes.map((s) => <StrokeView key={s.id} s={s} color={ink(s.color)} hidden={flow?.hide.has(s.id)} />)}
-            {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
-            {drag?.k === 'pen' && <LivePen pts={penPts} listeners={penListeners} look={{ color: penColor, size: penSize, ...penLook }} color={ink(penColor)} />}
-            {drag?.k === 'shape' && <StrokeView s={{ id: '_', pts: [drag.a.x, drag.a.y, drag.b.x, drag.b.y], color: penColor, size: penSize, shape: drag.kind, ...penLook, ...(drag.kind === 'line' ? { fill: undefined } : {}) }} color={ink(penColor)} />}
-          </g>
-          {selStrokes.map((s) => { const r = strokeBox(s); return <rect key={'sel' + s.id} className="stroke-sel" x={r.x} y={r.y} width={r.w} height={r.h} rx={4} /> })}
           {b.arrows.map((a) => {
             const g = geos.get(a.id)
             if (!g) return null
@@ -1353,6 +1406,27 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             onFns={(fns) => patchItem(it.id, { fns } as Partial<CanvasItem>)}
             onView={(view) => patchItem(it.id, { view } as Partial<CanvasItem>)} />
         ))}
+
+        {/* ink lies over the cards: what one draws on a graph or a picture stays in sight (it is picked by its shape, see
+            strokeAt, so this layer takes no pointer) */}
+        <svg className="ink-layer ink-top" aria-hidden>
+          <g className="strokes">
+            {b.strokes.map((s) => <StrokeView key={s.id} s={s} color={ink(s.color)} hidden={flow?.hide.has(s.id)} />)}
+            {flow && morphAt(flow.m, flow.t).map((s, i) => <path key={'flow' + i} d={strokePath(s.pts, s.size)} style={{ fill: ink(s.color) }} />)}
+            {drag?.k === 'pen' && <LivePen pts={penPts} listeners={penListeners} look={{ color: penColor, size: penSize, ...penLook }} color={ink(penColor)} />}
+            {drag?.k === 'shape' && <StrokeView s={{ id: '_', pts: [drag.a.x, drag.a.y, drag.b.x, drag.b.y], color: penColor, size: penSize, shape: drag.kind, ...penLook, ...(drag.kind === 'line' ? { fill: undefined } : {}) }} color={ink(penColor)} />}
+          </g>
+          {selStrokes.map((s) => { const r = strokeBox(s); return <rect key={'sel' + s.id} className="stroke-sel" x={r.x} y={r.y} width={r.w} height={r.h} rx={4} /> })}
+          {drag?.k === 'shape' && drag.at && (() => {
+            // the end sits on the graph's grid: a ring there and its place on the graph, e.g. (2, 6)
+            const { p: q, gx, gy } = drag.at, z = cam.z
+            const num = (v?: number) => (v == null ? '·' : String(+v.toFixed(6)).replace('-', '−'))
+            return <g className="grid-snap">
+              <circle cx={q.x} cy={q.y} r={5 / z} strokeWidth={1.5 / z} />
+              <text x={q.x + 9 / z} y={q.y - 9 / z} fontSize={12 / z} strokeWidth={3 / z}>{`(${num(gx)}, ${num(gy)})`}</text>
+            </g>
+          })()}
+        </svg>
 
         {capEdit && (() => {
           const it = b.items.find((x) => x.id === capEdit), r = rect(capEdit)

@@ -1835,6 +1835,9 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .board.b-scratch { border-radius: 0; border: 0; box-shadow: none; height: 100%; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .ink-layer { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.ink-top { pointer-events: none; }
+.grid-snap circle { fill: none; stroke: var(--accent); }
+.grid-snap text { fill: var(--t1); stroke: var(--s-card); paint-order: stroke; font-family: var(--figs); font-weight: 600; }
 .arrow-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .arrow-line { fill: none; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
 .arrow.on .arrow-line { stroke-width: 2.6; filter: drop-shadow(0 0 3px oklch(from var(--accent) l c h / 0.45)); }
