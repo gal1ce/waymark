@@ -48,6 +48,17 @@ class Crash extends Component<{ children: ReactNode }, { error: Error | null }> 
 // installed on a tablet's home screen (manifest.webmanifest): the page knows, for the full-screen button and spacing
 if (matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches) document.documentElement.classList.add('installed')
 
+// Full screen on a phone or tablet takes the whole screen (class "is-full", index.css): the browser may still report
+// the hidden system bars' room as safe-area insets, which left an empty band at the top and the bottom, and 100dvh
+// can stop short of the screen there; in full screen there is no browser bar, so the page's plain 100% is the screen.
+{
+  const fsMode = matchMedia('(display-mode: fullscreen)')
+  const sync = () => document.documentElement.classList.toggle('is-full', !!document.fullscreenElement || fsMode.matches)
+  sync()
+  document.addEventListener('fullscreenchange', sync)
+  fsMode.addEventListener('change', sync)
+}
+
 installGlide()
 installFit()
 
