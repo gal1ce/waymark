@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { questionText } from './Sheet'
 import { flushSync } from 'react-dom'
 import { useDrag } from './drag'
 import Markdown from 'react-markdown'
@@ -1739,7 +1740,11 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
     const question = preset?.label || typed || tr('Explain this')
     const quote = first && context ? context.slice(0, 600).split('\n').map((l) => `> ${l}`).join('\n') + '\n\n' : ''
     // the app's own lines are in [brackets] so the server's language detection ignores them
-    const text = (first ? `[from the ${page} page]\n` : '') + quote + (preset ? preset.prompt : blank ? '[no question typed: explain the quoted part]' : typed)
+    // in a test the question on screen goes with every message: the user may have picked only a word of it, or moved on
+    const onScreen = exam ? questionText() : ''
+    const shown = onScreen && !(first && context === onScreen)
+      ? `[the test question on screen]\n${onScreen.split('\n').map((l) => `> ${l}`).join('\n')}\n\n` : ''
+    const text = (first ? `[from the ${page} page]\n` : '') + shown + quote + (preset ? preset.prompt : blank ? '[no question typed: explain the quoted part]' : typed)
     setEx((x) => [...x, { q: question, a: null }]); setQ('')
     const keep = (id: number) => { setConvo(id); if (!exam) storeConvo(ctx.meta?.today, id) }
     const r = await run(exam ? { text, convo_id: convo, new: convo == null, exam } : { text, convo_id: convo ?? storedConvo(ctx.meta?.today) }, null, keep)
