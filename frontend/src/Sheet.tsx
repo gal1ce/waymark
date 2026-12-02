@@ -89,7 +89,7 @@ export function SheetTool({ on, onClick, label, kbd, children }: { on?: boolean;
 }
 
 /** The question on screen as text for the coach: KaTeX becomes its $TeX$ (its MathML copy would read twice), inputs drop out. */
-function questionText(): string {
+export function questionText(): string {
   const el = document.querySelector<HTMLElement>('.sheet-body .sheet-q') ?? document.querySelector<HTMLElement>('.sheet-body .sheet-h')
   if (!el) return ''
   const c = el.cloneNode(true) as HTMLElement

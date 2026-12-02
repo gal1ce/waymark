@@ -645,6 +645,13 @@ def _history_messages(cid: int) -> list[dict]:
         if first is None or r["id"] < first:
             continue
         m = {"role": r["role"], "content": json.loads(r["content"])}
+        if r["role"] == "system" and isinstance(m["content"], str):
+            # a past turn's status was true then and is sent fresh with the new message: replayed every turn it
+            # buried what the user actually said. Only what the app did in that turn stays.
+            i = m["content"].find("[ACTION]")   # appended last, and may run over several lines
+            if i < 0:
+                continue
+            m["content"] = m["content"][i:]
         if r["role"] == "user" and (files := _files_of(r["meta"])):
             m["files"] = files
         out.append(m)
