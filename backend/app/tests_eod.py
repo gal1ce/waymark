@@ -129,6 +129,10 @@ class _Live:
             self.log(f"Asking {val} to write the questions")
         elif kind == "switch":
             self.log(f"{val[0]} didn't answer, trying {val[1]}", "warn")
+        elif kind == "rewind":   # what streamed so far was a draft of the same reply: count the questions again
+            self.d["log"] = [e for e in self.d["log"] if e["kind"] != "q"]
+            self.reset_text()
+            self.text = " "   # not "First words arrived" a second time
         elif kind == "restart":
             self.log(val, "warn")
             self.reset_text()

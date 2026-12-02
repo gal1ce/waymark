@@ -759,7 +759,7 @@ async def run() -> None:
         if kind == "tool" and val == "web_search":
             _progress["searches"] = _progress.get("searches", 0) + 1   # a subscription looks sources up first
             return
-        if kind == "restart":   # what was written goes; it is written again
+        if kind in ("restart", "rewind"):   # what was written goes; it is written again
             written.clear()
             _progress.update(phase="thinking", chars=0, units=0, tracks=[])
             return
