@@ -25,7 +25,7 @@ jobs:
         include:
           - os: ubuntu-22.04      # the oldest supported glibc, so the binary also runs on older distributions
           - os: windows-latest
-          - os: macos-latest      # Apple silicon
+          - os: macos-15          # Apple silicon (macos-latest sat queued with no runner)
           - os: macos-15-intel    # Intel Macs
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
