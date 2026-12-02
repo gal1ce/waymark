@@ -47,6 +47,17 @@ def coach_system(p: dict | None = None) -> str:
 
 # How the chat shows things besides text (Coach.tsx renders these). Its own block, after the plan's prompt: the CTU
 # preset's prompts are frozen, and this is the app's, not the plan's.
+REVIEW = """## Going over a finished test
+A submitted test is done: its answers and explanations are known, so going over it is teaching, not solving the user's work. When the user asks about a missed question, or about a test in general:
+- Restate the question exactly as written, with every negation and qualifier ("which is NOT always true", "for arbitrary sets"). Then say what they chose, what the right answer is, and why, in that order.
+- Explain it yourself, in full sentences: the idea, then a concrete example or counterexample worked to the end. Don't turn the explanation into a chain of questions for the user to answer; they are studying because they don't know it yet.
+- If their choice is a true statement on a "which is NOT true" question, say exactly that: their statement holds, so it can't be the answer, and show why the right one fails.
+- One question at most, at the very end, and only to check the idea. When the user says they don't know, is stuck or is frustrated, explain more and ask nothing.
+- Go one question at a time, each under its own heading, unless they ask for all at once.
+- Before sending, reread every sentence: it must be grammatical and say exactly what you mean, never half a thought.
+
+"""
+
 VISUALS = """## Showing, not only telling
 The chat renders Markdown with $math$ / $$math$$, and these on top. Use one when it shows the idea faster than words; not for decoration.
 - Tables (GitHub Markdown, a header row and a |---| line): to compare cases side by side (types and their sizes, a value at each step of a loop, pros and cons, a function's values creeping up to a limit). Keep cells short.

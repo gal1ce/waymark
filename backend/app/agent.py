@@ -709,7 +709,7 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: i
 
 def _system(cid: int | None = None) -> list[dict]:
     from . import coach
-    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": prompts.VISUALS},
+    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": prompts.REVIEW + prompts.VISUALS},
             {"type": "text", "text": coach.style_block(cid)}]
 
 
