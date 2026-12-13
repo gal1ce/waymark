@@ -100,8 +100,27 @@ def _live_spent(t: dict) -> int:
     return max(s, 0)
 
 
+_SECTION = re.compile(r"(§§?)\s*([\w.]+(?:\s*[–-]\s*[\w.]+)?)")
+
+
+def plain_sections(text: str) -> str:
+    """'§1.1–1.4' as 'sections 1.1–1.4': the sign reads as 'Ss' to many users. Tasks written before the planner was
+    told so are shown this way too."""
+    if "§" not in text:
+        return text
+    return _SECTION.sub(lambda m: ("sections " if len(m[1]) == 2 or re.search(r"[–-]", m[2]) else "section ") + m[2], text)
+
+
 def task_view(t: dict) -> dict:
     t = db.decode(t)
+    for k in ("title", "detail", "tip"):
+        if isinstance(t.get(k), str):
+            t[k] = plain_sections(t[k])
+    if isinstance(t.get("steps"), list):
+        t["steps"] = [plain_sections(x) if isinstance(x, str) else x for x in t["steps"]]
+    if isinstance(t.get("resources"), list):
+        t["resources"] = [{**r, "label": plain_sections(r["label"])} if isinstance(r, dict) and isinstance(r.get("label"), str) else r
+                          for r in t["resources"]]
     t["spent_sec_live"] = _live_spent(t)
     last = db.q1("SELECT type,data,ts FROM events WHERE task_id=? AND type IN ('compile_ok','compile_fail') "
                  "ORDER BY id DESC LIMIT 1", (t["id"],))

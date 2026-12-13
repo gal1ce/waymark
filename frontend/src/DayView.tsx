@@ -4,7 +4,7 @@ import rehypeKatex from 'rehype-katex'
 import remarkMath from 'remark-math'
 import {
   BookMarked, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, ExternalLink, FileCode2, FolderOpen,
-  GraduationCap, Hammer, ListFilter, Lock, NotebookPen, Pause, Play, Plus, RotateCcw, X,
+  GraduationCap, Hammer, ListFilter, Loader2, Lock, NotebookPen, Pause, Play, Plus, RotateCcw, X,
 } from 'lucide-react'
 import { addDays, api, blockTitle, fmtDate, fmtDur, fmtMin, toMin, weekday, weekNo, type Block, type CloseItem, type Day, type OutlineBlock, type Stuck, type Task } from './api'
 import type { Ctx } from './App'
@@ -84,18 +84,20 @@ export default function DayView({ date, ctx }: { date: string; ctx: Ctx }) {
 
   return (
     <div className="page lv-page">
+      {day.planning && <PlanningPoll ctx={ctx} />}
       <DayHead day={day} ctx={ctx} st={st} ver={ver} verWhy={verWhy}
         brief={open ? dayBrief(day, spent) : null} spent={open ? spent : null} planMin={planMin} />
       {day.extra && <ExtraDayNote day={day} ctx={ctx} />}
 
       {day.status === 'off' && day.can_add?.length ? <AddStudy day={day} ctx={ctx} /> : !open ? (<>
         <div className="card banner">
-          <Lock size={18} strokeWidth={1.5} className="t3" />
+          {day.planning ? <Loader2 size={18} strokeWidth={1.5} className="t3 day-spin" /> : <Lock size={18} strokeWidth={1.5} className="t3" />}
           {day.status === 'off' && !preStart ? <span><b>{tr('No study on {day}.', { day: weekday(day.date) })}</b> {tr('The plan puts nothing on this day')}</span>
             : preStart ? <span><b>{tr('The plan starts {day} {date}.', { day: weekday(ctx.ov!.start_date), date: fmtDate(ctx.ov!.start_date) })}</b> {tr("The day's content opens that morning")}</span>
               : day.outline?.length ? <span><b>{tr('This day is locked.')}</b> {tr('Below is what it will work on. Task details open that morning, and a retake or today\'s results can still change it')}</span>
                 : day.exists ? <span><b>{tr('This day is locked.')}</b> {tr("Today's work comes first. It opens in the morning and is reshaped by today's results")}</span>
-                  : <span>{tr('No plan for this day')}</span>}
+                  : day.planning ? <span><b>{tr('Planning this day…')}</b> {tr('The coach is writing its tasks. They show up here in a moment')}</span>
+                    : <span>{tr('No plan for this day')}</span>}
           {preStart && day.date === ctx.ov?.today && <StartNow ctx={ctx} />}
         </div>
         {day.status === 'locked' && day.outline && day.outline.length > 0 && <Outline items={day.outline} />}
@@ -869,4 +871,12 @@ function DayNotes({ day, ctx }: { day: Day; ctx: Ctx }) {
 function ResolveBtn({ onClick, children }: { onClick: () => Promise<unknown>; children: ReactNode }) {
   const [busy, run] = useBusy()
   return <button className="btn ghost sm" {...busyProps(busy)} onClick={() => run(onClick)}>{children}</button>
+}
+
+/** while the planner writes this day: look again every few seconds (its own message refreshes sooner; a failed run sends none) */
+function PlanningPoll({ ctx }: { ctx: Ctx }) {
+  const refresh = useRef(ctx.refresh)
+  useEffect(() => { refresh.current = ctx.refresh })
+  useEffect(() => { const t = window.setInterval(() => refresh.current(), 3000); return () => window.clearInterval(t) }, [])
+  return null
 }

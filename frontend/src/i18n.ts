@@ -1450,6 +1450,8 @@ const TR = {
   'Skip: let the model decide': 'Geç: model karar versin',
   'Write my plan': 'Planımı yaz',
   'Write my plan with {n} of {m} answered': '{m} sorudan {n} cevapla planımı yaz',
+  'Planning this day…': 'Bu gün planlanıyor…',
+  'The coach is writing its tasks. They show up here in a moment': 'Koç görevlerini yazıyor. Birazdan burada görünecekler',
 } as const
 
 export type Key = keyof typeof TR

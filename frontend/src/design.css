@@ -595,3 +595,4 @@ textarea.input.dlg-big { width: 100%; height: min(320px, 45vh); padding: 12px 14
 .cq-in { margin-left: 30px; width: calc(100% - 30px); resize: vertical; min-height: 60px; font-size: 13.5px; }
 .cq-acts { justify-content: space-between; flex-wrap: wrap; }
 @media (max-width: 560px) { .cq-why, .cq-opts, .cq-in { margin-left: 0; } .cq-in { width: 100%; } .cq-acts { flex-direction: column-reverse; align-items: stretch; } }
+.day-spin { animation: spin 0.9s linear infinite; }

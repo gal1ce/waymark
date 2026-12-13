@@ -149,6 +149,7 @@ The plan's shape:
 - planner_rules: 3–6 lines starting with "- ", field-specific rules for writing a day's tasks (e.g. "- Proofs: write every proof in full; a proof is done when each step cites a definition or a theorem."). eod_rules: 2 lines starting with "- " on the end-of-day test for this field. practice_rules: 2–4 lines starting with "- " on practice tests per subject (types: mcq, short; output only for programming).
 - programming: true when the plan has programming work (code tasks, code questions). It follows "Programming in the plan" in the answers unless a change request asks to add or remove it; then it follows the change request. Never say in notes or summary that programming was left out "because of your preference" unless the answers say no and nothing the user wrote asks for it.
 - notes: what you were unsure about or the user should check (e.g. "the 18.06 link is the 2010 version"), at most 6.
+- Book sections: write "section 2.3" or "sections 1.1–1.4", never the § sign (many users don't know it).
 
 If the user gave a plan of their own (a file), it is the primary source: keep its goals, order, sources and pass marks, converted into this shape, and say in notes what you could not carry over. Do not copy personal data from it beyond what the plan needs.
 If the user asked for changes to an earlier draft, apply them and keep everything else as it was.

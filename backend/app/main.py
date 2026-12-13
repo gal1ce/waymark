@@ -258,14 +258,21 @@ def overview():
     return state.overview()
 
 
+def _day_view(ds: str) -> dict:
+    """A day; one not written yet while the planner is at work is 'planning' (it fills in when the planner is done),
+    not 'no plan for this day'."""
+    d = state.get_day(ds)
+    return d | {"planning": not d.get("exists") and planner._lock.locked() and not planner.held_for_swap}
+
+
 @app.get("/api/day/{ds}")
 def day(ds: str):
-    return state.get_day(ds)
+    return _day_view(ds)
 
 
 @app.get("/api/today")
 def today_view():
-    return state.get_day(today().isoformat()) | {"now": now().isoformat(timespec="seconds"),
+    return _day_view(today().isoformat()) | {"now": now().isoformat(timespec="seconds"),
                                                  "current": state.current_task()}
 
 

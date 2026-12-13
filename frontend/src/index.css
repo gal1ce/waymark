@@ -968,6 +968,8 @@ button.avatar.me-pic { display: grid; place-items: center; padding: 0; border: 0
 .goal-edit > .btn.ghost { align-self: flex-start; }
 .prof-main { display: flex; flex-direction: column; gap: 40px; min-width: 0; }
 .prof-main > section { display: flex; flex-direction: column; gap: 12px; }
+/* closed sections in a row read as a list of headings: 40px between bare headings looks like missing content */
+.prof-main > .fold.folded + .fold.folded { margin-top: -26px; }
 .road.card { padding: 24px; }
 .road { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .road-i { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 12px; position: relative; padding-bottom: 16px; }

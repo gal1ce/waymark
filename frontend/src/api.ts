@@ -22,6 +22,8 @@ export type Block = { id: number; start: string; end: string; kind: string; titl
 export type Stuck = { id: number; ts: string; task_id: number | null; source: string; summary: string; detail: string; resolved: number }
 export type Day = {
   date: string; status: 'active' | 'locked' | 'past' | 'closed' | 'off'; weekday: string; week: number; exists: boolean
+  /** not written yet, and the planner is at work right now: it fills in shortly */
+  planning?: boolean
   version?: string; title?: string; adapt_note?: string; summary?: string; blocks?: Block[]; stuck?: Stuck[]
   test?: { id: number; status: string; score: number | null; max: number | null; source: string } | null
   progress?: { done: number; total: number; est_done_min: number; est_total_min: number; spent_sec: number }

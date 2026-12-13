@@ -231,3 +231,21 @@ def test_the_study_files_default_to_the_data_folder():
     finally:
         os.environ["CTU_STUDY_REPO"] = old
         importlib.reload(config)
+
+
+def test_the_section_sign_is_shown_as_words():
+    from app.state import plain_sections
+    assert plain_sections("Sets · study §1.1–1.4 (1/4)") == "Sets · study sections 1.1–1.4 (1/4)"
+    assert plain_sections("Read §2.3 first") == "Read section 2.3 first"
+    assert plain_sections("nothing here") == "nothing here"
+
+
+def test_a_day_being_planned_says_so(seeded):
+    import asyncio
+    from app import main, planner
+
+    async def go():
+        async with planner._lock:
+            return main._day_view("2030-01-07")
+    assert asyncio.run(go())["planning"] is True
+    assert main._day_view("2030-01-07")["planning"] is False
