@@ -60,10 +60,21 @@ def _mtime(p: Path) -> int | None:
         return None
 
 
+def _check_root(p: Path) -> None:
+    """The study folder and COACH.md's folder are the user's: a write into one that isn't there doesn't make it (a
+    folder appearing in the home directory out of nowhere). Folders inside one that exists are made as needed."""
+    from .config import COACH_MD, STUDY_REPO
+    for root in (STUDY_REPO, COACH_MD.parent):
+        if root in p.parents and not root.is_dir():
+            raise RuntimeError(f"{root} doesn't exist, so {p.name} wasn't written. The app doesn't create it: create "
+                               "the folder, or point the app at yours (CTU_STUDY_REPO / CTU_COACH_MD in .env).")
+
+
 def rewrite(p: Path, change: Callable[[str | None], str], action: str = "rewrite", attempts: int = 4) -> None:
     """Read the file, apply `change` (it gets None when the file doesn't exist), write the result atomically.
     If the file changes between the read and the replace (an editor or another tool saved it), start over
     from the new content instead of overwriting it."""
+    _check_root(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     for _ in range(attempts):
         before = _mtime(p)
@@ -92,6 +103,7 @@ def rewrite(p: Path, change: Callable[[str | None], str], action: str = "rewrite
 
 def append(p: Path, text: str, action: str = "append") -> None:
     """Add text at the end without rewriting the file. Starts on a new line if the file doesn't end with one."""
+    _check_root(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a+") as f:
         f.seek(0, os.SEEK_END)
