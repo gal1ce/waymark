@@ -191,6 +191,9 @@ def test_only_the_plan_draft_and_the_coach_may_search_the_web(client, monkeypatc
         return model_draft()
 
     async def structured(system, prompt, schema, effort="medium", max_tokens=16000, role="main"):
+        if schema is onboarding.CLARIFY_SCHEMA:
+            seen.append(("ask", llm._WEB.get()))
+            return {"questions": []}
         seen.append(("day", llm._WEB.get()))
         raise RuntimeError("no model in tests")
     monkeypatch.setattr(llm, "structured_live", live)
@@ -200,7 +203,7 @@ def test_only_the_plan_draft_and_the_coach_may_search_the_web(client, monkeypatc
     assert client.get("/api/onboarding").json()["status"] == "ready"
     client.post("/api/onboarding/approve", json={"confirm": True}, headers=H)
     asyncio.run(planner.ensure_horizon())
-    assert seen[0] == ("draft", True) and ("day", True) not in seen and ("day", False) in seen
+    assert seen[0] == ("ask", False) and seen[1] == ("draft", True) and ("day", True) not in seen and ("day", False) in seen
 
 
 # ------------------------------------------------------------------ a plan that starts on a later day

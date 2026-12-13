@@ -1399,6 +1399,23 @@ async def onboarding_change(body: ChangeIn):
     return out
 
 
+class ClarifyAnswer(BaseModel):
+    id: int
+    answer: str = ""
+
+
+class ClarifyIn(BaseModel):
+    answers: list[ClarifyAnswer] = []
+
+
+@app.post("/api/onboarding/clarify")
+async def onboarding_clarify(body: ClarifyIn):
+    """The answers to the model's questions before the draft (none: skipped); the draft is written next."""
+    out = onboarding.clarify([x.model_dump() for x in body.answers])
+    spawn(onboarding.run(), "onboarding")
+    return out
+
+
 @app.put("/api/onboarding/unit")
 def onboarding_unit(body: UnitIn):
     """A unit taken out of the draft under review (on=false) or put back."""

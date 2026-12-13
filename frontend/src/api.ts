@@ -198,10 +198,13 @@ export type Answers = {
   weekdays: number[]; day_start: string; day_end: string; hours: number; start_date: string
   language: ReplyLanguage; code: boolean; plan_text: string; plan_file: string
 }
+export type DraftQuestion = { id: number; question: string; why: string; options: string[] }
 export type Onboarding = {
-  status: 'idle' | 'drafting' | 'ready' | 'failed'; plan: PlanInfo['key']; has_api_key: boolean
+  status: 'idle' | 'asking' | 'drafting' | 'ready' | 'failed'; plan: PlanInfo['key']; has_api_key: boolean
+  /** before a first draft: what the model asks instead of guessing; the answers given to it */
+  questions?: DraftQuestion[]; clarified?: { question: string; answer: string }[]
   /** while drafting: how far the model is (read off its stream); elapsed seconds on the server's own clock */
-  progress?: { phase: 'thinking' | 'writing' | 'checking'; elapsed: number; chars: number; units: number; tracks: string[]; searches?: number }
+  progress?: { phase: 'asking' | 'thinking' | 'writing' | 'checking'; elapsed: number; chars: number; units: number; tracks: string[]; searches?: number }
   answers?: Partial<Answers>; draft?: { plan: DraftPlan; notes: string[]; at: string } | null; error?: string | null; change?: string
   started?: string
 }
@@ -517,6 +520,7 @@ export const api = {
   setPlanUnit: (track: string, unit: number, on: boolean) => req<{ changed: boolean; replanned: string[] }>('PUT', '/plan/unit', { track, unit, on }),
   addExtraDay: (ds: string, like: number) => req<{ date: string; like: number; replanned: string[] }>('POST', `/day/${ds}/extra`, { like }),
   removeExtraDay: (ds: string) => req<{ date: string; replanned: string[] }>('DELETE', `/day/${ds}/extra`),
+  clarifyDraft: (answers: { id: number; answer: string }[]) => req<Onboarding>('POST', '/onboarding/clarify', { answers }),
   changeDraft: (change: string) => req<Onboarding>('POST', '/onboarding/change', { change }),
   discardDraft: () => req<Onboarding>('POST', '/onboarding/discard'),
   approvePlan: () => req<Onboarding>('POST', '/onboarding/approve', { confirm: true }),

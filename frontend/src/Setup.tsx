@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { AiProviders } from './AiProviders'
 import Library from './Library'
-import { api, type AiView, type LibDoc, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
+import { api, type AiView, type DraftQuestion, type LibDoc, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
 import type { Ctx } from './App'
 import { Checkbox, DateInput, Slider, TimeField } from './controls'
 import { addDays, daysBetween, longDate, monthLabel, weekdayMon } from './dates'
@@ -80,7 +80,8 @@ export default function Setup({ ctx, gate }: { ctx: Ctx; gate?: 'dash' | 'day' |
 
   if (err) return <div className="page focus"><div className="callout err" role="alert">{err}</div></div>
   if (!ob || !ctx.meta) return <div className="page focus"><div className="setup-wait" aria-busy><span className="busy-road wide" aria-hidden /><span>{t('Loading…')}</span></div></div>
-  if (gate && (ob.status === 'drafting' || (ob.status === 'ready' && ob.draft))) return <PlanGate ob={ob} gate={gate} />
+  if (gate && (ob.status === 'drafting' || ob.status === 'asking' || (ob.status === 'ready' && ob.draft))) return <PlanGate ob={ob} gate={gate} />
+  if (ob.status === 'asking' && ob.questions?.length) return <Questions qs={ob.questions} ctx={ctx} />
   if (ob.status === 'drafting') return <Drafting ob={ob} ctx={ctx} changing={!!plan?.ready} />
   if (ob.status === 'ready' && ob.draft) return <Review ob={ob} ctx={ctx} replacing={plan?.key ?? null} />
   return <Wizard ctx={ctx} ob={ob} plan={plan} />
@@ -96,10 +97,11 @@ const GATE: Record<NonNullable<Parameters<typeof Setup>[0]['gate']>, { h: Key; p
 function PlanGate({ ob, gate }: { ob: Onboarding; gate: keyof typeof GATE }) {
   const g = GATE[gate]
   const drafting = ob.status === 'drafting'
+  const asking = ob.status === 'asking'
   return (
     <div className="page focus plan-gate">
       <div className="card plan-gate-c">
-        <span className="plan-gate-tag"><span className="draft-pulse" aria-hidden />{drafting ? t('Your plan is being written') : t('A draft is waiting for you')}</span>
+        <span className="plan-gate-tag"><span className="draft-pulse" aria-hidden />{asking ? t('The model has a few questions') : drafting ? t('Your plan is being written') : t('A draft is waiting for you')}</span>
         <h1>{t(g.h)}</h1>
         <p>{t(g.p)}</p>
         {!drafting && ob.draft && (
@@ -108,7 +110,7 @@ function PlanGate({ ob, gate }: { ob: Onboarding; gate: keyof typeof GATE }) {
             <span className="t3">{t('{n} tracks', { n: ob.draft.plan.tracks.length })} · {t('{n} units', { n: ob.draft.plan.tracks.reduce((s, x) => s + x.units.filter((u) => !u.skip).length, 0) })}</span>
           </div>
         )}
-        <a className="btn primary" href="#/setup">{drafting ? t('See how far it is') : t('Review the draft')}<ArrowRight size={15} strokeWidth={1.7} /></a>
+        <a className="btn primary" href="#/setup">{asking ? t('Answer them') : drafting ? t('See how far it is') : t('Review the draft')}<ArrowRight size={15} strokeWidth={1.7} /></a>
       </div>
     </div>
   )
@@ -810,7 +812,8 @@ function Summary({ a, ctx, edit, draft, busy, hasKey, failed, quick }: {
 /* What the server says the model is doing, asked every second: thinking (nothing written yet), writing (the
    tracks it named and the units it finished, read off its stream), checking (the app repairs the draft and opens
    every link). The clock is the server's own, so it keeps time even on the demo clock. */
-const PHASES: { k: 'thinking' | 'writing' | 'checking'; l: Key }[] = [
+const PHASES: { k: 'asking' | 'thinking' | 'writing' | 'checking'; l: Key }[] = [
+  { k: 'asking', l: 'The model reads your answers and documents, and checks what it would have to guess' },
   { k: 'thinking', l: 'The model reads your answers and thinks the plan through' },
   { k: 'writing', l: 'It writes the tracks, units and the week' },
   { k: 'checking', l: 'The app checks every block and opens the sources' },
@@ -838,10 +841,12 @@ function Drafting({ ob, ctx, changing }: { ob: Onboarding; ctx: Ctx; changing: b
   }, [])
   const p = st.progress
   const phase = p?.phase ?? 'thinking'
-  const at = PHASES.findIndex((x) => x.k === phase)
+  // a change request goes straight to writing; a first draft starts with the model's questions (already answered or none)
+  const phases = ob.change ? PHASES.filter((x) => x.k !== 'asking') : PHASES
+  const at = phases.findIndex((x) => x.k === phase)
   const sec = Math.max(0, Math.round(base.elapsed + (now - base.at) / 1000))
   // how far along the road: an estimate from what has been written (a full draft is roughly 16k characters)
-  const far = phase === 'checking' ? 0.94 : phase === 'writing' ? 0.14 + Math.min(0.76, (p?.chars ?? 0) / 16000 * 0.76) : Math.min(0.12, 0.02 + sec / 600)
+  const far = phase === 'asking' ? Math.min(0.06, 0.01 + sec / 600) : phase === 'checking' ? 0.94 : phase === 'writing' ? 0.14 + Math.min(0.76, (p?.chars ?? 0) / 16000 * 0.76) : Math.min(0.12, 0.02 + sec / 600)
   return (
     <Sheet where={changing ? t('Change your plan') : t('Set up your plan')} progress={1}
       side={<button type="button" className="btn ghost sm" onClick={() => ctx.go({ kind: 'settings' })}>{t('Settings')}</button>}>
@@ -851,7 +856,7 @@ function Drafting({ ob, ctx, changing }: { ob: Onboarding; ctx: Ctx; changing: b
         </div>
         <Q h={ob.change ? t('Changing the draft') : t('Writing your plan')} sub={t('It takes a minute or two. You can leave this page: it keeps going, and the draft waits for you here.')} />
         <ol className="wz-phases">
-          {PHASES.map((x, n) => (
+          {phases.map((x, n) => (
             <li key={x.k} className={n < at ? 'done' : n === at ? 'cur' : ''}>
               <span className="wz-ph-m" aria-hidden>{n < at ? <Check size={12} strokeWidth={2.6} /> : n === at ? <span className="wz-ph-road" /> : null}</span>
               <span className="wz-ph-t">{t(x.l)}
@@ -866,6 +871,61 @@ function Drafting({ ob, ctx, changing }: { ob: Onboarding; ctx: Ctx; changing: b
         )}
         <p className="wz-note mono">{Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}</p>
         {ob.change && <p className="wz-note"><b>{t('Your change:')}</b> {ob.change}</p>}
+        {!ob.change && !!st.clarified?.length && <p className="wz-note">{t('It plans by your {n} answers.', { n: st.clarified.length })}</p>}
+      </div>
+    </Sheet>
+  )
+}
+
+/** The model's questions before the first draft: what it would otherwise have to guess. Each takes one of its options or
+    the user's own words; any can be left open, and all of them skipped (the model then assumes, and says so in the draft). */
+function Questions({ qs, ctx }: { qs: DraftQuestion[]; ctx: Ctx }) {
+  const [ans, setAns] = useState<Record<number, string>>({})
+  const [own, setOwn] = useState<Record<number, boolean>>({})
+  const [busy, run] = useBusy()
+  const [which, setWhich] = useState('')
+  const send = (list: { id: number; answer: string }[], w: string) => {
+    setWhich(w)
+    run(async () => { const r = await ctx.run(api.clarifyDraft(list)); if (r) ctx.refresh() })
+  }
+  const given = qs.filter((q) => (ans[q.id] ?? '').trim())
+  return (
+    <Sheet where={t('Set up your plan')} progress={1}>
+      <div className="sheet-col wz-col in-f">
+        <Q h={t('A few questions first')} sub={t('The model read your answers and would otherwise have to guess these. Answer what you can; anything left open, it assumes and tells you in the draft.')} />
+        <ol className="cq">
+          {qs.map((q, i) => {
+            const v = ans[q.id] ?? ''
+            const typed = own[q.id] || (!!v && !q.options.includes(v))
+            return (
+              <li key={q.id} className={'cq-q' + (v.trim() ? ' done' : '')}>
+                <div className="cq-h"><span className="cq-n mono" aria-hidden>{i + 1}</span><span className="cq-t">{q.question}</span></div>
+                {q.why && <p className="cq-why">{q.why}</p>}
+                <div className="cq-opts" role="radiogroup" aria-label={q.question}>
+                  {q.options.map((o) => (
+                    <button key={o} type="button" role="radio" aria-checked={v === o} className={'ask-chip' + (v === o ? ' on' : '')}
+                      onClick={() => { setOwn((x) => ({ ...x, [q.id]: false })); setAns((x) => ({ ...x, [q.id]: x[q.id] === o ? '' : o })) }}>{o}</button>
+                  ))}
+                  {q.options.length > 0 && !typed && (
+                    <button type="button" className="ask-chip ghost" onClick={() => { setOwn((x) => ({ ...x, [q.id]: true })); setAns((x) => ({ ...x, [q.id]: '' })) }}>
+                      <Pencil size={12} strokeWidth={1.7} />{t('Something else')}</button>
+                  )}
+                </div>
+                {(typed || q.options.length === 0) && (
+                  <textarea className="input cq-in" rows={2} maxLength={1000} value={v} autoFocus={own[q.id]} aria-label={q.question}
+                    placeholder={t('Your answer, in your own words')} onChange={(e) => setAns((x) => ({ ...x, [q.id]: e.target.value }))} />
+                )}
+              </li>
+            )
+          })}
+        </ol>
+        <div className="wz-acts cq-acts">
+          <button type="button" className="btn ghost" {...busyProps(busy && which === 'skip')} disabled={busy || undefined} onClick={() => send([], 'skip')}>{t('Skip: let the model decide')}</button>
+          <button type="button" className="btn primary" {...busyProps(busy && which === 'go')} disabled={busy || !given.length || undefined}
+            onClick={() => send(given.map((q) => ({ id: q.id, answer: ans[q.id].trim() })), 'go')}>
+            <span>{given.length === qs.length ? t('Write my plan') : t('Write my plan with {n} of {m} answered', { n: given.length, m: qs.length })}</span><ArrowRight size={15} strokeWidth={1.7} />
+          </button>
+        </div>
       </div>
     </Sheet>
   )

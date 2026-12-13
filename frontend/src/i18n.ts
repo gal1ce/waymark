@@ -1440,6 +1440,16 @@ const TR = {
   'A draft is waiting for you': 'Seni bekleyen bir taslak var',
   'See how far it is': 'Ne kadar kaldığına bak',
   'Review the draft': 'Taslağı incele',
+  'The model has a few questions': 'Modelin birkaç sorusu var',
+  'Answer them': 'Cevapla',
+  'The model reads your answers and documents, and checks what it would have to guess': 'Model cevaplarını ve belgelerini okur, tahmin etmek zorunda kalacağı yerleri belirler',
+  'It plans by your {n} answers.': 'Planı {n} cevabına göre yazıyor.',
+  'A few questions first': 'Önce birkaç soru',
+  'The model read your answers and would otherwise have to guess these. Answer what you can; anything left open, it assumes and tells you in the draft.': 'Model cevaplarını okudu; bunları sormazsa tahmin etmek zorunda kalacak. Cevaplayabildiklerini cevapla; boş bıraktıklarında bir varsayım yapar ve bunu taslakta söyler.',
+  'Your answer, in your own words': 'Cevabın, kendi sözlerinle',
+  'Skip: let the model decide': 'Geç: model karar versin',
+  'Write my plan': 'Planımı yaz',
+  'Write my plan with {n} of {m} answered': '{m} sorudan {n} cevapla planımı yaz',
 } as const
 
 export type Key = keyof typeof TR
