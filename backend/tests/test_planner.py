@@ -192,7 +192,7 @@ def test_approved_c_phase_builds_data_structures_and_usaco(seeded):
     assert any("USACO" in t["title"] for t in sun)
     planner._advance_cursor(date(2026, 12, 2), {"c": wed})
     assert planner._cursor()["ds_idx"] == 1
-    assert "Plan: 'C data structures + USACO Bronze' onaylandı" in (ROOT / "COACH.md").read_text()
+    assert "Plan: 'C data structures + USACO Bronze' approved" in (ROOT / "COACH.md").read_text()
 
 
 def test_approved_kintsugi_rewrite_and_geometry(seeded):

@@ -218,3 +218,16 @@ def test_a_missing_study_folder_is_not_created(fresh):
     STUDY_REPO.mkdir()
     files.rewrite(STUDY_REPO / "math" / "log.md", lambda old: "x")   # inside an existing one: made as needed
     assert (STUDY_REPO / "math" / "log.md").read_text() == "x"
+
+
+def test_the_study_files_default_to_the_data_folder():
+    """With no CTU_STUDY_REPO, PROGRESS.md and math/log.md go in the app's data folder, not the home directory."""
+    import importlib, os
+    from app import config
+    old = os.environ.pop("CTU_STUDY_REPO")
+    try:
+        importlib.reload(config)
+        assert config.STUDY_REPO == config.DATA_DIR / "study"
+    finally:
+        os.environ["CTU_STUDY_REPO"] = old
+        importlib.reload(config)

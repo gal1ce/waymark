@@ -61,11 +61,11 @@ def _mtime(p: Path) -> int | None:
 
 
 def _check_root(p: Path) -> None:
-    """The study folder and COACH.md's folder are the user's: a write into one that isn't there doesn't make it (a
-    folder appearing in the home directory out of nowhere). Folders inside one that exists are made as needed."""
-    from .config import COACH_MD, STUDY_REPO
+    """A study folder or COACH.md folder of the user's own (set in .env) is theirs: a write into one that isn't there
+    doesn't make it. One inside the app's data folder (the default) is made as needed."""
+    from .config import COACH_MD, DATA_DIR, STUDY_REPO
     for root in (STUDY_REPO, COACH_MD.parent):
-        if root in p.parents and not root.is_dir():
+        if root in p.parents and not root.is_dir() and DATA_DIR not in (root, *root.parents):
             raise RuntimeError(f"{root} doesn't exist, so {p.name} wasn't written. The app doesn't create it: create "
                                "the folder, or point the app at yours (CTU_STUDY_REPO / CTU_COACH_MD in .env).")
 

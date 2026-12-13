@@ -347,12 +347,12 @@ def _unskip_unit_study(ds: str, idx: int) -> None:
             log_event("reopen", t["id"], {"reason": "unit_retake_below"})
 
 
-MATH_LOG_HEAD = "# Khan Academy log\n\n| Tarih | Ünite | Unit test | Sonuç |\n|---|---|---|---|\n"
+MATH_LOG_HEAD = "# Khan Academy log\n\n| Date | Unit | Unit test | Result |\n|---|---|---|---|\n"
 
 
 def math_log_text(old: str | None, ds: str, unit: str, percent: float, passed: bool) -> str:
     """One row per date and unit: entering the score again replaces that day's row instead of adding a second."""
-    row = f"| {ds} | {unit} | %{percent:g} | {'geçti' if passed else 'tekrar'} |"
+    row = f"| {ds} | {unit} | {percent:g}% | {'passed' if passed else 'retake'} |"
     text = old if old is not None else MATH_LOG_HEAD
     pat = re.compile(rf"^\| {re.escape(ds)} \| {re.escape(unit)} \|[^\n]*$", re.M)
     if pat.search(text):

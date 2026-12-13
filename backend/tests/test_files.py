@@ -38,7 +38,7 @@ def test_progress_header_without_weekday_is_found():
     old = "## PROGRESS\n\n## 2026-11-23\nWrote this myself.\n### Sub\nx\n"
     out = planner.progress_text(old, "2026-11-23", ["- Saat: 1 s 0 dk"])
     assert out.count("## 2026-11-23") == 1, "a second section was appended"
-    assert "Wrote this myself.\n### Sub\nx\n\n<!-- ctu:2026-11-23 -->\n#### Uygulama kaydı" in out
+    assert "Wrote this myself.\n### Sub\nx\n\n<!-- ctu:2026-11-23 -->\n#### App record" in out
     # and the next write replaces only the app's part
     out2 = planner.progress_text(out, "2026-11-23", ["- Saat: 2 s 0 dk"])
     assert "Wrote this myself." in out2 and "2 s 0 dk" in out2 and "1 s 0 dk" not in out2
@@ -84,9 +84,9 @@ def test_weekly_summary_opens_week_heading(seeded):
     set_now("2026-12-06T22:00")
     planner._weekly_summary("2026-12-06")
     text = (ROOT / "COACH.md").read_text()
-    assert "\n### Hafta 1 — 30 Kasım – 6 Aralık 2026\n- [ctu-app 2026-12-06] Uygulama özeti (Hafta 1" in text
+    assert "\n### Week 1 — 30 November – 6 December 2026\n- [ctu-app 2026-12-06] App summary (week 1" in text
     planner._weekly_summary("2026-12-06")
-    assert text.count("### Hafta 1") == 1 == (ROOT / "COACH.md").read_text().count("### Hafta 1")
+    assert text.count("### Week 1") == 1 == (ROOT / "COACH.md").read_text().count("### Week 1")
 
 
 def test_protected_section_change_is_reported(seeded):
@@ -108,7 +108,7 @@ def test_math_log_one_row_per_day_and_unit():
     t = state.math_log_text(None, "2026-11-23", "Algebra foundations", 70, False)
     t = state.math_log_text(t, "2026-11-23", "Algebra foundations", 95, True)
     rows = [line for line in t.splitlines() if line.startswith("| 2026")]
-    assert rows == ["| 2026-11-23 | Algebra foundations | %95 | geçti |"]
+    assert rows == ["| 2026-11-23 | Algebra foundations | 95% | passed |"]
 
 
 def test_score_saved_even_if_log_write_fails(seeded, monkeypatch):
