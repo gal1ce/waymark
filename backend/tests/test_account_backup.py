@@ -192,7 +192,10 @@ def test_restore_pauses_a_running_task_and_keeps_its_time(client):
 def test_restore_waits_for_a_test_being_written(client, monkeypatch):
     from app import tests_eod
     data = _export(client)
-    monkeypatch.setitem(tests_eod._LIVE, 99, {"stage": "writing"})
+    monkeypatch.setitem(tests_eod._LIVE, 98, {"stage": "done"})   # a finished generation doesn't block it
+    assert _restore(client, data).status_code == 200
+    data = _export(client)
+    monkeypatch.setattr(tests_eod, "_running", {99})
     r = _restore(client, data)
     assert r.status_code == 409 and "being written" in r.json()["error"]
 

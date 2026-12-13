@@ -219,6 +219,13 @@ export type AiProvider = {
   web: boolean | null
 }
 export type AiModel = { id: string; name: string; context: number; free: boolean; price: string; chat: boolean; created: number }
+/** The user's library (backend app/library.py): documents read once into text, with a summary for the coach's index. */
+export type DocKind = 'notes' | 'exam' | 'cv' | 'evidence' | 'plan' | 'other'
+export type LibDoc = { id: number; name: string; kind: DocKind; note: string; source: 'text' | 'pdf' | 'scan' | 'image' | 'pasted'
+  size: number; summary: string; topics: string[]; status: 'reading' | 'ready' | 'failed'; error: string | null; created_at: string; chars: number }
+export type GapReview = { summary: string; strengths: { point: string; from: string }[]
+  gaps: { gap: string; why: string; from: string; next_step: string; priority: number }[]; missing_material: string; at: string; docs: number[]; lang: string }
+export type LibraryView = { docs: LibDoc[]; kinds: DocKind[]; max_docs: number; max_mb: number; review: GapReview | null }
 export type AiView = { providers: AiProvider[]; fallback: boolean; local_url: string; local_on: boolean; primary: string | null; env_file: string }
 export type AiPut = { order?: string[]; fallback?: boolean; models?: Record<string, Partial<{ main: string; chat: string }>>; effort?: Record<string, Effort | ''>; web?: Record<string, boolean>; local_url?: string; local_on?: boolean
   cli_on?: Record<string, boolean> }
@@ -472,6 +479,21 @@ export const api = {
   delProjectFile: (id: number, fid: number) => req<ProjectFull>('DELETE', `/projects/${id}/files/${fid}`),
   projectNote: (id: number, text: string) => req<ProjectFull>('POST', `/projects/${id}/memory`, { text }),
   delProjectNote: (id: number, mid: number) => req<ProjectFull>('DELETE', `/projects/${id}/memory/${mid}`),
+  library: () => req<LibraryView>('GET', '/library'),
+  libraryDoc: (id: number) => req<LibDoc & { text: string }>('GET', `/library/${id}`),
+  libraryText: (name: string, text: string, kind: DocKind) => req<LibraryView & { added: LibDoc }>('POST', '/library/texts', { name, text, kind }),
+  libraryEdit: (id: number, b: { name?: string; kind?: DocKind; note?: string }) => req<LibraryView>('PUT', `/library/${id}`, b),
+  libraryDelete: (id: number) => req<LibraryView>('DELETE', `/library/${id}`),
+  libraryRetry: (id: number) => req<LibraryView>('POST', `/library/${id}/retry`),
+  libraryTest: (ids: number[], count: number) => req<{ id: number }>('POST', '/library/test', { ids, count }),
+  libraryReview: (lang: string) => req<LibraryView>('POST', '/library/review', { lang }),
+  libraryUpload: async (file: File, kind: DocKind) => {
+    const r = await fetch('/api/library/files', { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream',
+      'x-name': encodeURIComponent(file.name), 'x-kind': kind, 'x-ctu': '1' }, body: file })
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok) throw new ApiError((data as { error?: string; detail?: string }).error ?? (data as { detail?: string }).detail ?? `HTTP ${r.status}`)
+    return data as LibraryView & { added: LibDoc }
+  },
   projectUpload: async (id: number, file: File) => {
     const r = await fetch(`/api/projects/${id}/files`, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream', 'x-name': encodeURIComponent(file.name), 'x-ctu': '1' }, body: file })
     const data = await r.json().catch(() => ({}))

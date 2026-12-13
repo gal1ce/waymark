@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices, projects,
+from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, library, llm, lessons, monitor, notes, notices, projects,
                lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
@@ -96,6 +96,7 @@ async def lifespan(app: FastAPI):
     for ds in closed:
         await planner._run_steps(ds, only_fast=True)
     _startup_backup()
+    library.resume()
     spawn(monitor.watch_repo(), "watcher")
     spawn(monitor.tick_loop(planner.close_day), "tick")
     spawn(planner.resume_closes(force=True), "resume_closes")
@@ -744,6 +745,117 @@ def project_file_delete(pid: int, fid: int):
     projects.remove_file(pid, fid)
     bus.publish("projects", {})
     return _project_view(pid)
+
+
+# ------------------------------------------------------------------ the library (app/library.py)
+class LibTextIn(BaseModel):
+    name: str = ""
+    text: str
+    kind: str = ""
+    note: str = ""
+
+
+class LibEditIn(BaseModel):
+    name: str | None = None
+    kind: str | None = None
+    note: str | None = None
+
+
+class LibTestIn(BaseModel):
+    ids: list[int]
+    count: int = 0
+    difficulty: str = "auto"
+
+
+class LibReviewIn(BaseModel):
+    lang: str = "en"
+
+
+def _library_view() -> dict:
+    return {"docs": library.all_docs(), "kinds": list(library.KINDS), "max_docs": library.MAX_DOCS,
+            "max_mb": library.MAX_BYTES // (1024 * 1024), "review": library.review_state()}
+
+
+@app.get("/api/library")
+def library_list():
+    return _library_view()
+
+
+@app.post("/api/library/files")
+async def library_upload(request: Request):
+    """The file is the body; its name, kind and note come in x-name, x-kind and x-note (URL-encoded)."""
+    from urllib.parse import unquote
+    if int(request.headers.get("content-length") or 0) > library.MAX_BYTES:
+        raise state.Refused(f"The file is larger than {library.MAX_BYTES // (1024 * 1024)} MB.")
+    h = request.headers
+    data = await request.body()
+    doc = await asyncio.to_thread(library.add_upload, unquote(h.get("x-name", "")) or "Document", data,
+                                  h.get("content-type", ""), unquote(h.get("x-kind", "")), unquote(h.get("x-note", "")))
+    library.start(doc["id"])
+    bus.publish("library", {"id": doc["id"]})
+    return {**_library_view(), "added": doc}
+
+
+@app.post("/api/library/texts")
+async def library_text(body: LibTextIn):
+    doc = library.add_text(body.name, body.text, body.kind, body.note)
+    library.start(doc["id"])
+    bus.publish("library", {"id": doc["id"]})
+    return {**_library_view(), "added": doc}
+
+
+@app.get("/api/library/{did}")
+def library_doc(did: int):
+    return library.view(did)
+
+
+@app.put("/api/library/{did}")
+def library_edit(did: int, body: LibEditIn):
+    library.update(did, body.name, body.kind, body.note)
+    bus.publish("library", {"id": did})
+    return _library_view()
+
+
+@app.delete("/api/library/{did}")
+def library_delete(did: int):
+    library.remove(did)
+    bus.publish("library", {"id": did})
+    return _library_view()
+
+
+@app.post("/api/library/{did}/retry")
+async def library_retry(did: int):
+    library.retry(did)
+    return _library_view()
+
+
+@app.post("/api/library/review")
+async def library_review(body: LibReviewIn):
+    """What the user's material shows against their goal, and what is missing (one model call, on request)."""
+    if not has_api_key():
+        raise state.Refused("The review needs an AI provider (Settings → AI providers).")
+    try:
+        await library.review(body.lang)
+    except RuntimeError as e:   # no provider answered, a refusal, a reply that wasn't the JSON asked for
+        raise state.Refused(str(e)) from None
+    return _library_view()
+
+
+@app.post("/api/library/test")
+async def library_test(body: LibTestIn):
+    """A practice test written from these documents (an exam paper among them sets the style of the questions)."""
+    from . import agent
+    ids = list(dict.fromkeys(i for i in body.ids if i))[:8]
+    docs = [library.get(i) for i in ids]
+    if not docs or not any(d["text"] for d in docs):
+        raise state.Refused("Pick documents whose text has been read.")
+    if not has_api_key():
+        raise state.Refused("Tests from documents need an AI provider (Settings → AI providers).")
+    diff = body.difficulty if body.difficulty in practice.LEVELS else None
+    it = practice.Intent(label="From " + ", ".join(d["name"] for d in docs)[:160], count=body.count or None, level=diff)
+    spec = {**practice.resolve(it, None), "documents": ids}
+    tid = agent.make_practice_test(spec)
+    return {"id": tid}
 
 
 @app.post("/api/projects/{pid}/memory")

@@ -4,7 +4,8 @@ import {
   Pencil, RotateCcw, Sparkles, Upload, X,
 } from 'lucide-react'
 import { AiProviders } from './AiProviders'
-import { api, type AiView, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
+import Library from './Library'
+import { api, type AiView, type LibDoc, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
 import type { Ctx } from './App'
 import { Checkbox, DateInput, Slider, TimeField } from './controls'
 import { addDays, daysBetween, longDate, monthLabel, weekdayMon } from './dates'
@@ -39,7 +40,7 @@ const PLAN_FILE_MAX = 100_000
 type StepId = 'hello' | 'key' | 'path' | 'field' | 'level' | 'goal' | 'when' | 'background' | 'topics' | 'days' | 'hours' | 'code' | 'file' | 'time' | 'summary'
 const ORDER: StepId[] = ['field', 'level', 'goal', 'when', 'background', 'topics', 'days', 'hours', 'code', 'file', 'summary']
 /** the quick start: what you study, the goal (and its date), your time; the model fills in the rest */
-const QUICK: StepId[] = ['field', 'goal', 'time', 'summary']
+const QUICK: StepId[] = ['field', 'goal', 'time', 'file', 'summary']
 const QUICK_KEY = 'ctu.setup.quick'
 /** steps that can be left empty: they show "Skip" */
 const OPTIONAL = new Set<StepId>(['key', 'level', 'background', 'topics', 'file'])
@@ -508,7 +509,10 @@ function Wizard({ ctx, ob, plan }: { ctx: Ctx; ob: Onboarding; plan: PlanView | 
       break
     case 'file':
       body = (
-        <Q h={t('Do you already have a plan?')} sub={t("A Markdown or text file with your own plan, for example a COACH.md. The model turns it into this app's shape; the file itself is only read, never changed.")}>
+        <Q h={t('Anything the model should read?')} sub={t('Your CV, notes, past exam papers, work you have done: the draft starts from where you really are. Later the coach reads them when you ask, and makes tests from them.')}>
+          <div className="wz-panel"><Library ctx={ctx} inSetup /></div>
+          <h2 className="wz-panel-h wz-sub-h">{t('A plan of your own')}</h2>
+          <p className="wz-note">{t("A Markdown or text file with your own plan, for example a COACH.md. The model turns it into this app's shape; the file itself is only read, never changed.")}</p>
           <PlanFile a={a} setA={setA} ctx={ctx} />
         </Q>
       )
@@ -722,14 +726,19 @@ function Summary({ a, ctx, edit, draft, busy, hasKey, failed, quick }: {
     { s: 'days', l: t('Week'), v: <>{days} <span className="mono t3 nowrap">{a.day_start}–{a.day_end}</span></> },
     { s: 'hours', l: t('A day'), v: t('{h} hours of real study', { h: a.hours }) },
     { s: 'code', l: t('Programming'), v: a.code ? t('Yes') : t('No') },
-    { s: 'file', l: t('Your own plan'), v: a.plan_text ? (a.plan_file || t('Pasted text')) : t('None'), empty: !a.plan_text },
   ]
+  const [docs, setDocs] = useState<LibDoc[]>([])
+  useEffect(() => { let off = false; api.library().then((v) => { if (!off) setDocs(v.docs) }).catch(() => {}); return () => { off = true } }, [ctx.version])
   if (quick) {
     rows.splice(0, rows.length,
       { s: 'field', l: t('Field'), v: known(a.field) },
       { s: 'goal', l: t('Goal'), v: <>{a.goal} <span className="t3">· {a.deadline ? longDate(a.deadline) : t('no goal date')}</span></>, empty: !a.goal },
       { s: 'time', l: t('Week'), v: <>{days} <span className="mono t3 nowrap">· {t('{h} hours of real study', { h: a.hours })}</span></> })
   }
+  // the library and a plan file of one's own: one row, both on the same step
+  const named = [...docs.map((d) => d.name), ...(a.plan_text ? [a.plan_file || t('Pasted text')] : [])]
+  rows.push({ s: 'file', l: t('Your documents'), empty: !named.length,
+    v: named.length ? named.join(' · ') + (docs.some((d) => d.status === 'reading') ? ` (${t('still being read')})` : '') : t('None') })
   // who writes the draft: the provider that answers first, its model, and how its keys did last time
   const [ai, setAi] = useState<AiView | null>(null)
   useEffect(() => { let off = false; api.ai().then((v) => { if (!off) setAi(v) }).catch(() => {}); return () => { off = true } }, [hasKey])

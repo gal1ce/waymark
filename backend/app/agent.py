@@ -47,8 +47,10 @@ TOOLS = [
                                                        "count": {"type": "integer", "description": "number of questions, 3-15; 0 = default (6, or the same as the follow-up's base test)"},
                                                        "difficulty": {"type": "string", "enum": ["auto", "easy", "medium", "hard", "harder", "easier"],
                                                                       "description": "auto = chosen from the user's recent practice results; harder/easier = relative to the follow_of test"},
-                                                       "follow_of": {"type": "integer", "description": "id of an earlier test this one follows up on (its questions are not repeated, its mistakes get more weight); 0 = none"}},
-                      "required": ["topics", "count", "difficulty", "follow_of"], "additionalProperties": False}},
+                                                       "follow_of": {"type": "integer", "description": "id of an earlier test this one follows up on (its questions are not repeated, its mistakes get more weight); 0 = none"},
+                                                       "documents": {"type": "array", "items": {"type": "integer"},
+                                                                     "description": "ids of documents in the user's library to write the questions from (their notes; an exam paper sets the style); [] = none"}},
+                      "required": ["topics", "count", "difficulty", "follow_of", "documents"], "additionalProperties": False}},
     {"name": "get_test", "description": "One test question by question: the question, the user's answer, the right answer, the explanation, "
                                         "seconds spent and how often the answer was changed. Use it whenever the user talks about a test or a question "
                                         "number (\"I couldn't do 4 and 5\"): you never need to ask them which ones they got wrong.",
@@ -57,6 +59,10 @@ TOOLS = [
     {"name": "get_activity", "description": "What the user did, in order: tasks started, paused and finished, tests started, paused and submitted (with the wrong questions), files saved, compiles, commits, reading. For spotting patterns: when they work, what they skip, where time goes.",
      "input_schema": {"type": "object", "properties": {"days": {"type": "integer", "description": "1 = today only, at most 14"}},
                       "required": ["days"], "additionalProperties": False}},
+    {"name": "read_document", "description": "Read a document from the user's library (the index is in your instructions). With query: only the passages about it (cheapest; use it first). Without: the text from `start`, a part at a time. id 0 lists every document.",
+     "input_schema": {"type": "object", "properties": {"id": {"type": "integer"}, "query": {"type": "string", "description": "words to look for; '' = read in order"},
+                                                       "start": {"type": "integer", "description": "character to start from when reading in order; 0 = the beginning"}},
+                      "required": ["id", "query", "start"], "additionalProperties": False}},
     {"name": "remember", "description": "Save a memory note about the user (a fact or preference, in English, one sentence). Only when the user explicitly asks you to remember something. The user can see, edit and delete notes in the coach settings.",
      "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}},
 ]
@@ -91,7 +97,7 @@ TOOL_LABEL = {
     "list_files": "Browsing files", "add_stuck_point": "Logging a sticking point", "resolve_stuck_point": "Closing a sticking point",
     "add_day_note": "Adding a day note", "append_coach_log": "Writing to the coach log", "update_future_day": "Re-planning a future day",
     "remember": "Saving a memory note", "create_practice_test": "Creating a practice test", "get_test": "Reading your test",
-    "get_activity": "Reading what you did",
+    "get_activity": "Reading what you did", "read_document": "Reading your document",
 }
 
 
@@ -209,6 +215,9 @@ async def run_tool(name: str, args: dict) -> str:
                              count=int(args.get("count") or 0) or None, level=diff if diff in practice.LEVELS else None,
                              shift={"harder": 1, "easier": -1}.get(diff, 0), ref=ref or ("last" if diff in ("harder", "easier") else None))
         spec = practice.resolve(it, turn["convo"] if turn else None)
+        docs = [int(d) for d in args.get("documents") or [] if int(d) > 0][:8]
+        if docs:
+            spec = {**spec, "documents": docs}
         tid = make_practice_test(spec)
         return f"Created practice test #{tid} (link #/test/{tid})."
     if name == "get_test":
@@ -218,6 +227,9 @@ async def run_tool(name: str, args: dict) -> str:
         return test_detail(t["id"]) if t else "No such test."
     if name == "get_activity":
         return activity(int(args.get("days") or 1))
+    if name == "read_document":
+        from . import library
+        return library.read_tool(int(args.get("id") or 0), str(args.get("query") or ""), int(args.get("start") or 0))
     if name == "remember":
         from . import coach, projects
         # in a project's chat the note goes to the project's memory
@@ -714,10 +726,14 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: i
     return coach.default_convo() or coach.create_convo()
 
 
-def _system(cid: int | None = None) -> list[dict]:
-    from . import coach
-    return [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": prompts.REVIEW + prompts.VISUALS},
-            {"type": "text", "text": coach.style_block(cid)}]
+def _system(cid: int | None = None, closed: bool = False) -> list[dict]:
+    """Closed book (a graded test is running): no library either; even its summaries could answer a question."""
+    from . import coach, library
+    out = [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": prompts.REVIEW + prompts.VISUALS},
+           {"type": "text", "text": coach.style_block(cid)}]
+    if not closed and (idx := library.index_block()):
+        out.append({"type": "text", "text": idx})
+    return out
 
 
 async def chat_events(user_text: str, cid: int, closed: bool = False, files: list[dict] | None = None):
@@ -821,7 +837,7 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
             buf, resp = "", None
             # a subscription may look current things up (cli.stream); never during a graded test (closed book)
             with contextlib.nullcontext() if closed else llm.web_search():
-                async for kind, val in llm.stream(system=_system(cid), messages=messages, tools=None if closed else [x for x in tools() if not (temp and x["name"] == "remember")], effort=coach.settings()["effort"],
+                async for kind, val in llm.stream(system=_system(cid, closed), messages=messages, tools=None if closed else [x for x in tools() if not (temp and x["name"] == "remember")], effort=coach.settings()["effort"],
                                                   max_tokens=max_tokens, role="chat"):
                     if kind == "restart":
                         # the provider broke off mid-reply; the next key or provider writes it again from the start
