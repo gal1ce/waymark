@@ -22,6 +22,9 @@ log = logging.getLogger("ctu.planner")
 # One planner at a time: closing a day, filling the horizon and re-planning a future day all read and move
 # the curriculum cursor. Public coroutines take the lock; the _underscore versions expect it to be held.
 _lock = asyncio.Lock()
+# True while a start over, an account delete or a restore holds _lock to swap the database (main._planning_stopped):
+# backup._check_idle then knows the lock is held for the swap, not by planning
+held_for_swap = False
 
 # ------------------------------------------------------------------ helpers
 ENG_READING = {

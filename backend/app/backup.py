@@ -81,7 +81,7 @@ def _check_idle() -> None:
     from . import agent, planner, tests_eod
     if tests_eod._LIVE or any(not t.done() for t in agent._fills.values()):
         raise state.Refused("A test is being written right now. Try again when it is ready.")
-    if planner._lock.locked():
+    if planner._lock.locked() and not planner.held_for_swap:
         raise state.Refused("The app is planning days right now. Try again in a minute.")
 
 

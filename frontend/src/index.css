@@ -1979,6 +1979,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
   animation: fade var(--d-panel) var(--ease-out);
 }
 /* the band the top bar and its progress line sit in: as wide as the sheet's content (a video sheet sets its own) */
+/* a sheet that takes over from another one (the questions after the hello) is there at once; its content still steps in */
+.sheet.no-fade, .main > .sheet.no-fade { animation: none; }
 .sheet { --sheet-band: 1040px; --sheet-pad: max(16px, calc((100% - var(--sheet-band)) / 2)); }
 .sheet-top { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px var(--sheet-pad) 14px; }
 .sheet-where { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 13px; }
@@ -3348,7 +3350,8 @@ body .sheet.upd, body.coach-on[data-coach] .sheet.upd { inset: 0; border: 0; z-i
 
 /* ================================================================= hello */
 .wz.hello { display: grid; place-items: center; outline: none; cursor: default; }
-.wz.hello.out { animation: hello-out 420ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+/* only what is on the sheet leaves: the sheet stays, so the app behind never shows between the hello and the first question */
+.wz.hello.out .hello-stage { animation: hello-out 420ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 @keyframes hello-out { to { opacity: 0; filter: blur(10px); transform: scale(1.03); } }
 .hello-stage { width: min(640px, 100%); display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 24px 16px 6vh; text-align: center; }
 /* the mark draws its three pieces, they slide together and fill */

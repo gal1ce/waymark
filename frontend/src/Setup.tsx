@@ -4,7 +4,7 @@ import {
   Pencil, RotateCcw, Sparkles, Upload, X,
 } from 'lucide-react'
 import { AiProviders } from './AiProviders'
-import { api, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
+import { api, type AiView, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
 import type { Ctx } from './App'
 import { Checkbox, DateInput, Slider, TimeField } from './controls'
 import { addDays, daysBetween, longDate, monthLabel, weekdayMon } from './dates'
@@ -89,11 +89,11 @@ export function KeyCard({ ctx, onSaved }: { ctx: Ctx; compact?: boolean; onSaved
 }
 
 // ------------------------------------------------------------- the frame: a sheet of paper over the app
-function Sheet({ where, step, progress, back, side, children }: {
-  where: string; step?: string; progress: number; back?: () => void; side?: ReactNode; children: ReactNode
+function Sheet({ where, step, progress, back, side, noFade, children }: {
+  where: string; step?: string; progress: number; back?: () => void; side?: ReactNode; noFade?: boolean; children: ReactNode
 }) {
   return (
-    <div className="sheet wz" role="dialog" aria-modal="true" aria-label={where}>
+    <div className={'sheet wz' + (noFade ? ' no-fade' : '')} role="dialog" aria-modal="true" aria-label={where}>
       <div className="sheet-top">
         {back ? <button type="button" className="icon-btn" onClick={back} aria-label={t('Back')} title={t('Back')}><ArrowLeft size={18} strokeWidth={1.6} /></button> : <span />}
         <div className="sheet-where"><span className="sheet-t">{where}</span>{step && <span className="sheet-step mono">{step}</span>}</div>
@@ -190,8 +190,10 @@ function Wizard({ ctx, ob, plan }: { ctx: Ctx; ob: Onboarding; plan: PlanView | 
   const hasKey = !!ctx.meta?.has_api_key
   const changing = !!plan?.ready
   const [head] = useState<StepId[]>(() => [
-    ...(!changing && !store.get<StepId>(STEP_KEY) ? ['hello' as StepId] : []),
-    ...(hasKey ? [] : ['key' as StepId]), ...(changing ? [] : ['path' as StepId])])
+    // a draft that failed comes back to the summary, not to the hello (starting the draft forgot the step)
+    ...(!changing && !store.get<StepId>(STEP_KEY) && ob.status !== 'failed' ? ['hello' as StepId] : []),
+    // the AI step is always there: with keys already in .env it shows which provider and model will do the work
+    ...(changing ? [] : ['key' as StepId, 'path' as StepId])])
   const [quick, setQuick] = useState(() => !changing && store.get<boolean>(QUICK_KEY) === true)
   const stepsFor = (q: boolean) => [...head, ...(q ? QUICK : ORDER)]
   const steps = stepsFor(quick)
@@ -205,7 +207,7 @@ function Wizard({ ctx, ob, plan }: { ctx: Ctx; ob: Onboarding; plan: PlanView | 
   const [i, setI] = useState(() => {
     const s = store.get<StepId>(STEP_KEY)
     const at = s ? steps.indexOf(s) : -1
-    return at >= 0 ? at : changing ? steps.indexOf('summary') : 0
+    return at >= 0 ? at : changing || ob.status === 'failed' ? steps.indexOf('summary') : 0
   })
   const [anim, setAnim] = useState<{ dir: 1 | -1; out: boolean }>({ dir: 1, out: false })
   const moving = useRef(false)
@@ -306,7 +308,9 @@ function Wizard({ ctx, ob, plan }: { ctx: Ctx; ob: Onboarding; plan: PlanView | 
   switch (id) {
     case 'key':
       body = (
-        <Q h={t('First, your API key')} sub={t('The model that drafts your plan, writes your tests and runs the coach is called with your own key. You can also add it later, before the draft.')}>
+        <Q h={hasKey ? t('Which AI should do the work?') : t('First, your API key')}
+          sub={hasKey ? t('It drafts your plan, writes your tests and runs the coach. The provider at the top answers first; the others step in when it fails, if you allow it.')
+            : t('The model that drafts your plan, writes your tests and runs the coach is called with your own key. You can also add it later, before the draft.')}>
           <div className="wz-panel"><KeyCard ctx={ctx} /></div>
         </Q>
       )
@@ -519,7 +523,7 @@ function Wizard({ ctx, ob, plan }: { ctx: Ctx; ob: Onboarding; plan: PlanView | 
   const cls = anim.out ? (anim.dir > 0 ? ' out-f' : ' out-b') : (anim.dir > 0 ? ' in-f' : ' in-b')
   return (
     <Sheet where={changing ? t('Change your plan') : t('Set up your plan')} step={`${i - off + 1} / ${total}`} progress={(i - off) / Math.max(1, total - 1)}
-      back={i > off ? () => go(returnTo ?? i - 1) : undefined} side={side}>
+      back={i > off ? () => go(returnTo ?? i - 1) : undefined} side={side} noFade={off === 1}>
       <div key={id} ref={col} className={'sheet-col wz-col' + cls} tabIndex={-1} onKeyDown={key}>
         {body}
         {!last && (
@@ -726,6 +730,13 @@ function Summary({ a, ctx, edit, draft, busy, hasKey, failed, quick }: {
       { s: 'goal', l: t('Goal'), v: <>{a.goal} <span className="t3">· {a.deadline ? longDate(a.deadline) : t('no goal date')}</span></>, empty: !a.goal },
       { s: 'time', l: t('Week'), v: <>{days} <span className="mono t3 nowrap">· {t('{h} hours of real study', { h: a.hours })}</span></> })
   }
+  // who writes the draft: the provider that answers first, its model, and how its keys did last time
+  const [ai, setAi] = useState<AiView | null>(null)
+  useEffect(() => { let off = false; api.ai().then((v) => { if (!off) setAi(v) }).catch(() => {}); return () => { off = true } }, [hasKey])
+  const first = ai?.providers.find((p) => p.id === ai.primary) ?? null
+  const failing = first && first.keys.length > 0 && first.keys.every((k) => k.ok === false) ? first.keys[0].reason : null
+  const next = ai?.fallback ? ai.providers.find((p) => p.ready && p.id !== first?.id) ?? null : null
+  if (hasKey) rows.unshift({ s: 'key', l: t('AI'), v: first ? <>{first.label} <span className="mono t3">· {first.models.main || first.default_models.main}</span></> : t('None ready'), empty: !first })
   return (
     <>
       <Q h={t('Here is what you told me')} sub={t('Change anything by clicking it. The model drafts the plan from these answers; nothing is set until you approve the draft.')} />
@@ -741,6 +752,9 @@ function Summary({ a, ctx, edit, draft, busy, hasKey, failed, quick }: {
       </dl>
       {quick && <p className="wz-note">{t('Quick start: the model assumes your level and background and picks topics and free sources for your goal; it says what it assumed in the draft. Add any of it now or later in Settings → Plan.')}{' '}
         <button type="button" className="link" onClick={() => edit('background')}>{t('Add details now')}</button></p>}
+      {failing && <p className="wz-note bad">{next ? t('{p} failed last time ({r}); {n} steps in if it fails again.', { p: first!.label, r: failing, n: next.label })
+        : t('{p} failed last time ({r}). Check it, or add another provider.', { p: first!.label, r: failing })}{' '}
+        <button type="button" className="link" onClick={() => edit('key')}>{t('Change')}</button></p>}
       {!hasKey && <div className="wz-panel"><h2 className="wz-panel-h">{t('Your API key')}</h2><KeyCard ctx={ctx} /></div>}
       <div className="wz-acts mid">
         <button type="button" className="btn primary lg wz-go" {...busyProps(busy)} disabled={busy || !hasKey || undefined} onClick={draft}>

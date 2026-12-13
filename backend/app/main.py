@@ -42,6 +42,32 @@ def spawn(coro, name: str | None = None) -> None:
     t.add_done_callback(_done)
 
 
+# background jobs that only plan days: a start over, an account delete or a restore stops them instead of waiting
+# minutes for the model (each one is spawned on its own, so cancelling it stops nothing else)
+PLANNING_JOBS = ("horizon", "resume_closes", "close_")
+PLANNING_WAIT_SEC = 20   # for planning a request or the minute tick is doing; those are not cancelled
+
+
+@asynccontextmanager
+async def _planning_stopped():
+    """Holds the planner's lock while the database is swapped. Planning running in the background is cancelled: the
+    days it would write belong to the database that is going away. Nothing is half-written by the cancel, since every
+    write happens in one transaction after the model has answered."""
+    for t in list(_bg):
+        if not t.done() and t.get_name().startswith(PLANNING_JOBS):
+            t.cancel()
+    try:
+        await asyncio.wait_for(planner._lock.acquire(), PLANNING_WAIT_SEC)
+    except TimeoutError:
+        raise state.Refused("The app is planning days right now. Try again in a minute.") from None
+    planner.held_for_swap = True
+    try:
+        yield
+    finally:
+        planner.held_for_swap = False
+        planner._lock.release()
+
+
 def _startup_backup() -> None:
     last = db.kv_get("last_backup")
     if not last or last["ts"][:10] < today().isoformat():
@@ -1113,7 +1139,8 @@ async def backup_restore(request: Request):
                     raise state.Refused("This backup is too large to restore.")
                 f.write(chunk)
         # runs on the event loop on purpose: nothing else touches the database while it is swapped
-        out = backup.restore(src)
+        async with _planning_stopped():
+            out = backup.restore(src)
     finally:
         src.unlink(missing_ok=True)
     # the backup may have been taken mid-task or mid-test: settle it the way a server start does
@@ -1131,22 +1158,24 @@ class ResetIn(BaseModel):
 
 
 @app.post("/api/account/start-over")
-def account_start_over(body: ResetIn):
+async def account_start_over(body: ResetIn):
     """The plan and everything done under it go; the account and the settings stay (app/reset.py). A backup file of
     the whole install is written to backups/ first."""
     if not body.confirm:
         raise state.Refused("Starting over needs confirming.")
-    out = reset.start_over()
+    async with _planning_stopped():   # on the event loop, like a restore
+        out = reset.start_over()
     bus.publish("restored", {})
     return out
 
 
 @app.post("/api/account/delete")
-def account_delete(body: ResetIn):
+async def account_delete(body: ResetIn):
     """Everything this install recorded goes, automatic backups included (app/reset.py)."""
     if not body.confirm:
         raise state.Refused("Deleting the account needs confirming.")
-    out = reset.delete_account(body.keys)
+    async with _planning_stopped():
+        out = reset.delete_account(body.keys)
     bus.publish("restored", {})
     return out
 

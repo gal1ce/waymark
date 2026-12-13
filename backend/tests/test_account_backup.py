@@ -277,3 +277,53 @@ def test_deleting_the_account_keeps_the_keys_unless_asked(client, monkeypatch, t
     assert client.post("/api/account/delete", json={"confirm": True}, headers=H).json()["keys_removed"] == 0
     assert len(providers.keys("groq")) == 1
     envfile._cache = None
+
+
+def _holding_the_planner(name: str):
+    """A background job named `name` that holds the planner's lock the way a model call minutes long does."""
+    from app import planner
+    import asyncio
+
+    async def plan_forever():
+        async with planner._lock:
+            await asyncio.sleep(3600)
+
+    main.spawn(plan_forever(), name)
+
+
+def test_starting_over_stops_the_planning_in_the_background(seeded, monkeypatch):
+    """Planning the days ahead can wait minutes on the model; starting over cancels it instead of refusing."""
+    import asyncio
+    from app import planner, reset
+    monkeypatch.setattr(planner, "_lock", asyncio.Lock())
+
+    async def go():
+        _holding_the_planner("horizon")
+        await asyncio.sleep(0)
+        assert planner._lock.locked()
+        async with main._planning_stopped():
+            reset.start_over()
+        assert not planner._lock.locked() and not planner.held_for_swap
+
+    asyncio.run(go())
+    assert db.q1("SELECT COUNT(*) AS n FROM days")["n"] == 0 and not profile.ready()
+
+
+def test_planning_a_request_is_doing_is_waited_for_then_refused(seeded, monkeypatch):
+    """Planning that isn't a background job of its own (a request, the minute tick) is not cancelled."""
+    import asyncio
+    from app import planner
+    monkeypatch.setattr(planner, "_lock", asyncio.Lock())
+    monkeypatch.setattr(main, "PLANNING_WAIT_SEC", 0.05)
+
+    async def go():
+        _holding_the_planner("tick")
+        await asyncio.sleep(0)
+        with pytest.raises(state.Refused, match="planning days"):
+            async with main._planning_stopped():
+                pass
+        assert not planner.held_for_swap
+        for t in list(main._bg):
+            t.cancel()
+
+    asyncio.run(go())
