@@ -303,7 +303,7 @@ def normalize(raw: dict, a: dict) -> tuple[dict, list[str]]:
         unit_pass = max(3, min(5, int(raw.get("unit_pass") or 4)))
     except (TypeError, ValueError):
         unit_pass = 4
-    goals = [{"label": _s(g.get("label"), 60), "target": _s(g.get("target"), 40), "note": _s(g.get("note"), 160)}
+    goals = [{"label": _s(g.get("label"), 80), "target": _s(g.get("target"), 140), "note": _s(g.get("note"), 160)}
              for g in (raw.get("goals") or [])[:4] if _s(g.get("label"), 60)]
     roadmap = []
     for r in (raw.get("roadmap") or [])[:10]:
@@ -422,7 +422,7 @@ def _roadmap_from_schedule(plan: dict, start: date, end: date, dl: str) -> list[
     months: dict[str, list[str]] = {}
     for d, label, title in tr_mod.unit_ends(plan["week"], plan["tracks"], start):
         months.setdefault(d.strftime("%Y-%m"), []).append(f"{label}: finish {title}")
-    rm = [{"start": m, "end": m, "items": items[:8]} for m, items in sorted(months.items())]
+    rm = [{"start": m, "end": m, "items": items} for m, items in sorted(months.items())]
     last = end.strftime("%Y-%m")
     if dl and dl[:7] > last:
         later = [r for r in plan.get("roadmap") or [] if r["start"] > last and r["start"] <= dl[:7]]

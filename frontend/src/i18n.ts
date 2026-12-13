@@ -1425,6 +1425,21 @@ const TR = {
   'A plan of your own': 'Kendi planın',
   'Your documents': 'Belgelerin',
   'still being read': 'hâlâ okunuyor',
+  'Units': 'Ünite',
+  '{n} tracks': '{n} ders',
+  'off': 'boş',
+  'Home fills in once your plan is approved': 'Ana sayfa, planın onaylanınca dolar',
+  'Your progress, streak and the week ahead show here, from the plan you approve.': 'İlerlemen, serin ve önündeki hafta, onayladığın plandan buraya gelir.',
+  'Today is planned from your approved plan': 'Bugün, onayladığın plandan planlanır',
+  'Each study day gets its blocks and tasks from the plan. Approve the draft and the first days are planned right away.': 'Her çalışma günü bloklarını ve görevlerini plandan alır. Taslağı onayla, ilk günler hemen planlansın.',
+  'The calendar follows your approved plan': 'Takvim onayladığın planı izler',
+  'Study days, unit checks and exam dates appear here once the plan is approved.': 'Çalışma günleri, ünite kontrolleri ve sınav tarihleri plan onaylanınca burada görünür.',
+  'The coach starts with your plan': 'Koç planınla başlar',
+  'It knows your units, your days and your tests from the plan. Until then, ask for changes on the draft page: the model rewrites it for you.': 'Ünitelerini, günlerini ve testlerini plandan bilir. O zamana kadar değişiklikleri taslak sayfasında iste: model taslağı senin için yeniden yazar.',
+  'Your plan is being written': 'Planın yazılıyor',
+  'A draft is waiting for you': 'Seni bekleyen bir taslak var',
+  'See how far it is': 'Ne kadar kaldığına bak',
+  'Review the draft': 'Taslağı incele',
 } as const
 
 export type Key = keyof typeof TR

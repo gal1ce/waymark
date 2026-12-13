@@ -64,7 +64,9 @@ const wdl = (i: number) => dayName((i + 1) % 7)
 const mins = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m }
 const fmtH = (m: number) => (m % 60 ? t('{h} h {m} min', { h: Math.floor(m / 60), m: m % 60 }) : t('{h} h', { h: m / 60 }))
 
-export default function Setup({ ctx }: { ctx: Ctx }) {
+/** `gate`: the page that was asked for (Home, Today, the calendar, the coach) while there is no plan yet. With a draft
+    waiting or being written, that page says why it isn't there and links to the draft instead of turning into it. */
+export default function Setup({ ctx, gate }: { ctx: Ctx; gate?: 'dash' | 'day' | 'calendar' | 'nix' }) {
   const [ob, setOb] = useState<Onboarding | null>(null)
   const [plan, setPlan] = useState<PlanView | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -78,9 +80,38 @@ export default function Setup({ ctx }: { ctx: Ctx }) {
 
   if (err) return <div className="page focus"><div className="callout err" role="alert">{err}</div></div>
   if (!ob || !ctx.meta) return <div className="page focus"><div className="setup-wait" aria-busy><span className="busy-road wide" aria-hidden /><span>{t('Loading…')}</span></div></div>
+  if (gate && (ob.status === 'drafting' || (ob.status === 'ready' && ob.draft))) return <PlanGate ob={ob} gate={gate} />
   if (ob.status === 'drafting') return <Drafting ob={ob} ctx={ctx} changing={!!plan?.ready} />
   if (ob.status === 'ready' && ob.draft) return <Review ob={ob} ctx={ctx} replacing={plan?.key ?? null} />
   return <Wizard ctx={ctx} ob={ob} plan={plan} />
+}
+
+const GATE: Record<NonNullable<Parameters<typeof Setup>[0]['gate']>, { h: Key; p: Key }> = {
+  dash: { h: 'Home fills in once your plan is approved', p: 'Your progress, streak and the week ahead show here, from the plan you approve.' },
+  day: { h: 'Today is planned from your approved plan', p: 'Each study day gets its blocks and tasks from the plan. Approve the draft and the first days are planned right away.' },
+  calendar: { h: 'The calendar follows your approved plan', p: 'Study days, unit checks and exam dates appear here once the plan is approved.' },
+  nix: { h: 'The coach starts with your plan', p: 'It knows your units, your days and your tests from the plan. Until then, ask for changes on the draft page: the model rewrites it for you.' },
+}
+
+function PlanGate({ ob, gate }: { ob: Onboarding; gate: keyof typeof GATE }) {
+  const g = GATE[gate]
+  const drafting = ob.status === 'drafting'
+  return (
+    <div className="page focus plan-gate">
+      <div className="card plan-gate-c">
+        <span className="plan-gate-tag"><span className="draft-pulse" aria-hidden />{drafting ? t('Your plan is being written') : t('A draft is waiting for you')}</span>
+        <h1>{t(g.h)}</h1>
+        <p>{t(g.p)}</p>
+        {!drafting && ob.draft && (
+          <div className="plan-gate-d">
+            <b>{ob.draft.plan.label}</b>
+            <span className="t3">{t('{n} tracks', { n: ob.draft.plan.tracks.length })} · {t('{n} units', { n: ob.draft.plan.tracks.reduce((s, x) => s + x.units.filter((u) => !u.skip).length, 0) })}</span>
+          </div>
+        )}
+        <a className="btn primary" href="#/setup">{drafting ? t('See how far it is') : t('Review the draft')}<ArrowRight size={15} strokeWidth={1.7} /></a>
+      </div>
+    </div>
+  )
 }
 
 // ------------------------------------------------------------- the AI providers
@@ -279,7 +310,7 @@ function Wizard({ ctx, ob, plan }: { ctx: Ctx; ob: Onboarding; plan: PlanView | 
   const draft = () => {
     const missing = steps.find((s) => s !== 'summary' && problem(s))
     if (missing) { ctx.notify(problem(missing), 'warn'); go(steps.indexOf(missing)); return }
-    run(async () => { const r = await ctx.run(api.draftPlan(a)); if (r) { store.drop(STEP_KEY); ctx.refresh() } })
+    run(async () => { const r = await ctx.run(api.draftPlan(a)); if (r) { store.drop(STEP_KEY); if (location.hash !== '#/setup') location.hash = '#/setup'; ctx.refresh() } })
   }
 
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -900,160 +931,244 @@ function Review({ ob, ctx, replacing }: { ob: Onboarding; ctx: Ctx; replacing: s
   const deadline = p.deadline || ob.answers?.deadline
   const weeksTo = (end: string) => Math.floor((Date.parse(end) - Date.parse(p.start_date)) / (7 * 864e5)) + 1
   const late = !!(p.end_date && deadline && deadline.length === 10 && p.end_date > deadline)
+  const units = p.tracks.reduce((s, x) => s + x.units.filter((u) => !u.skip).length, 0)
   return (
-    <div className="page focus setup-page">
-      <div className="head">
-        <div className="head-l">
-          <h1 className="title">{t('Your draft is ready')}</h1>
-          <div className="sub">{t('Read it through. Ask for changes until it fits, then approve it; nothing is planned before that.')}</div>
-        </div>
-      </div>
-      <section className="card sec draft-head">
-        <h2 className="draft-title">{p.label}</h2>
+    <div className="page wide setup-page draft-page">
+      <header className="draft-top">
+        <p className="draft-eyebrow"><span className="draft-pulse" aria-hidden />{t('Your draft is ready')}</p>
+        <h1 className="draft-title">{p.label}</h1>
         {p.summary && <p className="draft-sum">{p.summary}</p>}
-        {goal && (
-          <div className="draft-goal">
-            <span className="draft-goal-l">{t('Goal')}</span>
-            <span className="draft-goal-v">{goal}</span>
-            {deadline && <span className="draft-goal-d mono">{deadline.length === 10 ? longDate(deadline) : monthLabel(deadline)}</span>}
-          </div>
-        )}
-        <dl className="draft-facts">
-          <div><dt>{t('Starts')}</dt><dd>{longDate(p.start_date)}</dd></div>
-          {p.end_date && <div title={t('If every unit check passes the first time; a retake moves it later.')}>
-            <dt>{t('Last unit')}</dt>
-            <dd className={late ? 'warn' : undefined}>{longDate(p.end_date)} <span className="t3 mono">· {t('{n} weeks', { n: weeksTo(p.end_date) })}</span></dd>
-          </div>}
-          {deadline && deadline.length === 10 ? <div><dt>{t('Deadline')}</dt><dd>{longDate(deadline)}</dd></div>
-            : <div title={t('Add a goal date in the questions and the units are sized to finish before it.')}><dt>{t('Deadline')}</dt><dd className="t3">{t('None: the plan goes at your pace')}</dd></div>}
-          <div><dt>{t('Study days')}</dt><dd>{p.study_weekdays.map((x) => wds(x)).join(' · ')}</dd></div>
-          <div><dt>{t('A week')}</dt><dd className="mono">{fmtH(weekMinutes(p))}</dd></div>
-          <div><dt>{t('Unit check')}</dt><dd className="mono">≥{p.thresholds.unit_quiz?.threshold ?? 4}/{p.thresholds.unit_quiz?.max ?? 5}</dd></div>
-        </dl>
-      </section>
-      <section className="card sec">
-        <h2 className="sec-h">{t('Exam dates')}<span className="meta">{t('optional')}</span></h2>
-        <ExamDates tracks={p.tracks} start={p.start_date} today={ctx.meta!.today} busy={busy && which === 'change'} ends={p.track_ends}
-          note={t('Separate exams? Give each course its date: the draft is written again so each course ends a few days before its own exam, and the nearest exam gets priority.')}
-          action={t('Redraft with these dates')}
-          onSave={(dates) => act('change', async () => {
-            const text = 'Exam dates per course: ' + p.tracks.map((x) => `${x.label}: ${(x.key in dates ? dates[x.key] : x.deadline) || 'no exam'}`).join('; ')
-              + '. Set each track\'s deadline to its date and size it to end a few days before it.'
-            const r = await ctx.run(api.changeDraft(text)); if (r) ctx.refresh()
-          })} />
-      </section>
-      {d.notes.length > 0 && (
-        <section className="card sec">
-          <h2 className="sec-h">{t('Check these')}<span className="meta">{d.notes.length}</span></h2>
-          <ul className="draft-notes">{d.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
-        </section>
-      )}
-      {(p.goals.length > 0 || p.roadmap.length > 0) && (
-        <section className="card sec">
-          <h2 className="sec-h">{t('Goals and milestones')}</h2>
-          {p.goals.length > 0 && <ul className="draft-goals">{p.goals.map((g, i) => <li key={i}><b>{g.label}</b><span className="mono">{g.target}</span>{g.note && <span className="t3">{g.note}</span>}</li>)}</ul>}
-          {p.roadmap.length > 0 && <ol className="draft-road">{p.roadmap.map((m, i) => <li key={i}><span className="mono t3">{m.start === m.end ? monthLabel(m.start) : `${monthLabel(m.start)} – ${monthLabel(m.end)}`}</span><span>{m.items.join('; ')}</span></li>)}</ol>}
-        </section>
-      )}
-      <WeekGrid p={p} />
-      <section className="card sec">
-        <h2 className="sec-h">{t('Tracks')}<span className="meta">{t('{n} units', { n: p.tracks.reduce((s, x) => s + x.units.filter((u) => !u.skip).length, 0) })}</span></h2>
-        <p className="sec-sub">{t('Untick a unit to take it out of the plan. It stays in the list, so you can tick it again; the end date follows.')}</p>
-        <div className="draft-tracks">
-          {p.tracks.map((tr, ti) => {
-            const on = !!open[tr.key]
-            return (
-              <div key={tr.key} className={'draft-track' + (on ? ' open' : '')}>
-                <button type="button" className="draft-track-h" aria-expanded={on} onClick={() => setOpen((o) => ({ ...o, [tr.key]: !on }))}>
-                  {on ? <ChevronDown size={16} strokeWidth={1.6} /> : <ChevronRight size={16} strokeWidth={1.6} />}
-                  <span className={'trk-dot trk-' + (ti % 6)} aria-hidden />{tr.label}<span className="t3 mono">{tr.units.filter((u) => !u.skip).length}</span>
-                </button>
-                {on && (
-                  <div className="draft-track-b">
-                    {tr.goal && <p className="set-note">{tr.goal}</p>}
-                    <ol className="draft-units">
-                      {tr.units.map((u, i) => (
-                        <li key={i} className={u.skip ? 'du-out' : undefined}>
-                          <div className="du-h">
-                            <span className="du-t">{u.title}</span>
-                            <span className="t3 mono">{u.skip ? t('taken out') : u.sessions > 1 ? t('{n} sessions', { n: u.sessions }) : t('1 session')}</span>
-                            <Checkbox className="du-cb" checked={!u.skip} disabled={busy || (!u.skip && tr.units.filter((x) => !x.skip).length <= 1)}
-                              label={u.skip ? t('Put {unit} back into the plan', { unit: u.title }) : t('Take {unit} out of the plan', { unit: u.title })}
-                              title={!u.skip && tr.units.filter((x) => !x.skip).length <= 1 ? t('A course keeps at least one unit') : undefined}
-                              onChange={(on) => setUnit(tr.key, i, on)} />
-                          </div>
-                          {u.objective && <div className="du-o">{u.objective}</div>}
-                          {u.resources.length > 0 && <div className="du-r">{u.resources.map((r, j) => r.href
-                            ? <a key={j} href={r.href} target="_blank" rel="noreferrer"><ExternalLink size={12} strokeWidth={1.6} />{r.label}</a>
-                            : <span key={j}><BookMarked size={12} strokeWidth={1.6} />{r.label}</span>)}</div>}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
+      </header>
+
+      <div className="draft-layout">
+        <div className="draft-main">
+          <section className="card sec draft-head">
+            {goal && (
+              <div className="draft-goal">
+                <span className="draft-goal-l">{t('Goal')}</span>
+                <span className="draft-goal-v">{goal}</span>
+                {deadline && <span className="draft-goal-d mono">{deadline.length === 10 ? longDate(deadline) : monthLabel(deadline)}</span>}
               </div>
-            )
-          })}
-        </div>
-      </section>
-      <section className="card sec">
-        <h2 className="sec-h">{t('Something to change?')}</h2>
-        <p className="sec-sub">{t('Say it in your own words. The model rewrites the draft and you read it again; nothing is saved until you approve.')}</p>
-        <div className={'ask-box' + (busy && which === 'change' ? ' working' : '')}>
-          <textarea ref={askRef} className="ask-in" rows={2} value={change} maxLength={2000} aria-label={t('What should change')}
-            onChange={(e) => { setChange(e.target.value); grow(e.currentTarget) }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask() } }}
-            placeholder={t('e.g. No study on Saturdays; start analysis with Abbott, not Rudin; more time for algorithms')} />
-          <div className="ask-foot">
-            <div className="ask-chips" role="group" aria-label={t('Common changes')}>
-              {ASKS.map((a) => (
-                <button key={a} type="button" className="ask-chip" disabled={busy || undefined} onClick={() => add(t(a))}>{t(a)}</button>
-              ))}
+            )}
+            <dl className="draft-facts">
+              <div><dt>{t('Starts')}</dt><dd>{longDate(p.start_date)}</dd></div>
+              {p.end_date && <div title={t('If every unit check passes the first time; a retake moves it later.')}>
+                <dt>{t('Last unit')}</dt>
+                <dd className={late ? 'warn' : undefined}>{longDate(p.end_date)}<small className="mono">{t('{n} weeks', { n: weeksTo(p.end_date) })}</small></dd>
+              </div>}
+              {deadline && deadline.length === 10 ? <div><dt>{t('Deadline')}</dt><dd>{longDate(deadline)}</dd></div>
+                : <div title={t('Add a goal date in the questions and the units are sized to finish before it.')}><dt>{t('Deadline')}</dt><dd className="t3">{t('None: the plan goes at your pace')}</dd></div>}
+              <div><dt>{t('A week')}</dt><dd className="mono">{fmtH(weekMinutes(p))}<small>{t('{n} days', { n: p.study_weekdays.length })}</small></dd></div>
+              <div><dt>{t('Units')}</dt><dd className="mono">{units}<small>{t('{n} tracks', { n: p.tracks.length })}</small></dd></div>
+              <div><dt>{t('Unit check')}</dt><dd className="mono">≥{p.thresholds.unit_quiz?.threshold ?? 4}/{p.thresholds.unit_quiz?.max ?? 5}</dd></div>
+            </dl>
+          </section>
+
+          <WeekGrid p={p} />
+
+          {(p.goals.length > 0 || p.roadmap.length > 0) && (
+            <section className="card sec">
+              <h2 className="sec-h">{t('Roadmap')}<span className="meta">{p.roadmap.length > 0 && `${monthLabel(p.roadmap[0].start)} – ${monthLabel(p.roadmap[p.roadmap.length - 1].end)}`}</span></h2>
+              {p.goals.length > 0 && (
+                <ul className="draft-goals">
+                  {p.goals.map((g, i) => <li key={i}><b>{g.label}</b><span>{g.target}</span>{g.note && <small>{g.note}</small>}</li>)}
+                </ul>
+              )}
+              {p.roadmap.length > 0 && <Roadmap p={p} />}
+            </section>
+          )}
+
+          <section className="card sec">
+            <h2 className="sec-h">{t('Tracks')}<span className="meta">{t('{n} units', { n: units })}</span></h2>
+            <p className="sec-sub">{t('Untick a unit to take it out of the plan. It stays in the list, so you can tick it again; the end date follows.')}</p>
+            <div className="draft-tracks">
+              {p.tracks.map((tr, ti) => {
+                const on = !!open[tr.key]
+                return (
+                  <div key={tr.key} className={'draft-track' + (on ? ' open' : '')}>
+                    <button type="button" className="draft-track-h" aria-expanded={on} onClick={() => setOpen((o) => ({ ...o, [tr.key]: !on }))}>
+                      {on ? <ChevronDown size={16} strokeWidth={1.6} /> : <ChevronRight size={16} strokeWidth={1.6} />}
+                      <span className={'trk-dot trk-' + (ti % 6)} aria-hidden />{tr.label}<span className="t3 mono">{tr.units.filter((u) => !u.skip).length}</span>
+                    </button>
+                    {on && (
+                      <div className="draft-track-b">
+                        {tr.goal && <p className="set-note">{tr.goal}</p>}
+                        <ol className="draft-units">
+                          {tr.units.map((u, i) => (
+                            <li key={i} className={u.skip ? 'du-out' : undefined}>
+                              <div className="du-h">
+                                <span className="du-t">{u.title}</span>
+                                <span className="t3 mono">{u.skip ? t('taken out') : u.sessions > 1 ? t('{n} sessions', { n: u.sessions }) : t('1 session')}</span>
+                                <Checkbox className="du-cb" checked={!u.skip} disabled={busy || (!u.skip && tr.units.filter((x) => !x.skip).length <= 1)}
+                                  label={u.skip ? t('Put {unit} back into the plan', { unit: u.title }) : t('Take {unit} out of the plan', { unit: u.title })}
+                                  title={!u.skip && tr.units.filter((x) => !x.skip).length <= 1 ? t('A course keeps at least one unit') : undefined}
+                                  onChange={(on) => setUnit(tr.key, i, on)} />
+                              </div>
+                              {u.objective && <div className="du-o">{u.objective}</div>}
+                              {u.resources.length > 0 && <div className="du-r">{u.resources.map((r, j) => r.href
+                                ? <a key={j} href={r.href} target="_blank" rel="noreferrer"><ExternalLink size={12} strokeWidth={1.6} />{r.label}</a>
+                                : <span key={j}><BookMarked size={12} strokeWidth={1.6} />{r.label}</span>)}</div>}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
-            <button type="button" className="btn sm" {...busyProps(busy && which === 'change')} disabled={busy || !change.trim() || undefined} onClick={ask}>
-              <Sparkles size={14} strokeWidth={1.6} /><span>{t('Ask for these changes')}</span><kbd className="ask-kbd">Ctrl ↵</kbd>
-            </button>
-          </div>
+          </section>
+
+          <section className="card sec">
+            <h2 className="sec-h">{t('Exam dates')}<span className="meta">{t('optional')}</span></h2>
+            <ExamDates tracks={p.tracks} start={p.start_date} today={ctx.meta!.today} busy={busy && which === 'change'} ends={p.track_ends}
+              note={t('Separate exams? Give each course its date: the draft is written again so each course ends a few days before its own exam, and the nearest exam gets priority.')}
+              action={t('Redraft with these dates')}
+              onSave={(dates) => act('change', async () => {
+                const text = 'Exam dates per course: ' + p.tracks.map((x) => `${x.label}: ${(x.key in dates ? dates[x.key] : x.deadline) || 'no exam'}`).join('; ')
+                  + '. Set each track\'s deadline to its date and size it to end a few days before it.'
+                const r = await ctx.run(api.changeDraft(text)); if (r) ctx.refresh()
+              })} />
+          </section>
         </div>
-        <div className="draft-acts">
-          <button type="button" className="btn ghost" {...busyProps(busy && which === 'discard')} disabled={busy || undefined} onClick={discard}><RotateCcw size={14} strokeWidth={1.6} /><span>{t('Start over')}</span></button>
-          <button type="button" className="btn primary lg" {...busyProps(busy && which === 'approve')} disabled={busy || undefined} onClick={approve}><Check size={15} strokeWidth={1.8} /><span>{t('Approve this plan')}</span></button>
-        </div>
-      </section>
+
+        <aside className="draft-side">
+          <section className="card sec draft-decide">
+            <h2 className="sec-h">{t('Something to change?')}</h2>
+            <p className="sec-sub">{t('Say it in your own words. The model rewrites the draft and you read it again; nothing is saved until you approve.')}</p>
+            <div className={'ask-box' + (busy && which === 'change' ? ' working' : '')}>
+              <textarea ref={askRef} className="ask-in" rows={3} value={change} maxLength={2000} aria-label={t('What should change')}
+                onChange={(e) => { setChange(e.target.value); grow(e.currentTarget) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask() } }}
+                placeholder={t('e.g. No study on Saturdays; start analysis with Abbott, not Rudin; more time for algorithms')} />
+              <div className="ask-foot">
+                <div className="ask-chips" role="group" aria-label={t('Common changes')}>
+                  {ASKS.map((a) => (
+                    <button key={a} type="button" className="ask-chip" disabled={busy || undefined} onClick={() => add(t(a))}>{t(a)}</button>
+                  ))}
+                </div>
+                <button type="button" className="btn sm" {...busyProps(busy && which === 'change')} disabled={busy || !change.trim() || undefined} onClick={ask}>
+                  <Sparkles size={14} strokeWidth={1.6} /><span>{t('Ask for these changes')}</span><kbd className="ask-kbd">Ctrl ↵</kbd>
+                </button>
+              </div>
+            </div>
+            <div className="draft-acts">
+              <button type="button" className="btn ghost" {...busyProps(busy && which === 'discard')} disabled={busy || undefined} onClick={discard}><RotateCcw size={14} strokeWidth={1.6} /><span>{t('Start over')}</span></button>
+              <button type="button" className="btn primary lg" {...busyProps(busy && which === 'approve')} disabled={busy || undefined} onClick={approve}><Check size={15} strokeWidth={1.8} /><span>{t('Approve this plan')}</span></button>
+            </div>
+          </section>
+          {d.notes.length > 0 && (
+            <section className="card sec draft-check">
+              <h2 className="sec-h">{t('Check these')}<span className="meta">{d.notes.length}</span></h2>
+              <ul className="draft-notes">{d.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+            </section>
+          )}
+        </aside>
+      </div>
     </div>
   )
 }
 
 const weekMinutes = (p: DraftPlan) => p.week.reduce((s, day) => s + day.filter((b) => b.kind !== 'break').reduce((x, b) => x + mins(b.end) - mins(b.start), 0), 0)
+const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+const dur = (m: number) => (m >= 60 ? (m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`) : `${m}m`)
 
-/** The weekly template: one column per study day, blocks to scale. */
+/** The roadmap as a table: a row per month, a column per track, the units each track finishes that month in it.
+    The server writes each milestone as "<track>: finish <unit>"; anything else (the stretch past the units) spans the row. */
+function Roadmap({ p }: { p: DraftPlan }) {
+  const rows = p.roadmap.map((m) => {
+    const cells: string[][] = p.tracks.map(() => [])
+    const rest: string[] = []
+    for (const it of m.items) {
+      const ti = p.tracks.findIndex((tr) => it.startsWith(tr.label + ': finish '))
+      if (ti >= 0) cells[ti].push(it.slice(p.tracks[ti].label.length + ': finish '.length))
+      else rest.push(it)
+    }
+    return { m, cells, rest }
+  })
+  const cols = `minmax(96px, 120px) repeat(${p.tracks.length}, minmax(0, 1fr))`
+  return (
+    <div className="rm" role="table" aria-label={t('Roadmap')}>
+      <div className="rm-row rm-head" role="row" style={{ gridTemplateColumns: cols }}>
+        <span role="columnheader" />
+        {p.tracks.map((tr, i) => <span key={tr.key} role="columnheader" className="rm-th"><span className={'trk-dot trk-' + (i % 6)} aria-hidden />{tr.label}</span>)}
+      </div>
+      {rows.map(({ m, cells, rest }, r) => (
+        <div key={r} className={'rm-row' + (rest.length && !cells.some((c) => c.length) ? ' rm-later' : '')} role="row" style={{ gridTemplateColumns: cols }}>
+          <span role="rowheader" className="rm-m">{m.start === m.end ? monthLabel(m.start) : `${monthLabel(m.start)} – ${monthLabel(m.end)}`}</span>
+          {rest.length && !cells.some((c) => c.length)
+            ? <span role="cell" className="rm-rest" style={{ gridColumn: `2 / span ${p.tracks.length}` }}>{rest.join(' · ')}</span>
+            : cells.map((c, i) => (
+              <span key={i} role="cell" className={'rm-c trk-' + (i % 6)} data-track={p.tracks[i].label}>
+                {c.map((u, j) => <span key={j} className="rm-u">{u}</span>)}
+              </span>
+            ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** The weekly template: a time axis, a column per weekday, blocks to scale with their times; the tracks' share below. */
 export function WeekGrid({ p }: { p: DraftPlan }) {
-  const days = p.study_weekdays
-  const all = days.flatMap((d) => p.week[d] ?? [])
+  const all = p.week.flat()
   if (!all.length) return null
-  const lo = Math.min(...all.map((b) => mins(b.start))), hi = Math.max(...all.map((b) => mins(b.end)))
-  const span = Math.max(60, hi - lo)
+  const lo = Math.floor(Math.min(...all.map((b) => mins(b.start))) / 60) * 60
+  const hi = Math.ceil(Math.max(...all.map((b) => mins(b.end))) / 60) * 60
+  const PX = 0.9   // px per minute
   const idx: Record<string, number> = Object.fromEntries(p.tracks.map((tr, i) => [tr.key, i]))
+  const hours = Array.from({ length: (hi - lo) / 60 + 1 }, (_, i) => lo + i * 60)
+  const share = p.tracks.map((tr, i) => {
+    const bl = all.filter((b) => b.kind === tr.key)
+    return { tr, i, min: bl.reduce((s, b) => s + mins(b.end) - mins(b.start), 0), n: bl.length }
+  })
+  const total = share.reduce((s, x) => s + x.min, 0) || 1
   return (
     <section className="card sec">
-      <h2 className="sec-h">{t('Weekly schedule')}<span className="meta">{`${String(Math.floor(lo / 60)).padStart(2, '0')}:${String(lo % 60).padStart(2, '0')} – ${String(Math.floor(hi / 60)).padStart(2, '0')}:${String(hi % 60).padStart(2, '0')}`}</span></h2>
-      <div className="week-grid" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
-        {days.map((d) => (
-          <div key={d} className="wg-col">
-            <div className="wg-h">{wds(d)}</div>
-            <div className="wg-body" style={{ height: Math.round(span * 0.9) }}>
-              {(p.week[d] ?? []).map((b, i) => {
-                const k = b.kind === 'break' ? 'brk' : b.kind === 'test' ? 'tst' : 'trk-' + ((idx[b.kind] ?? 0) % 6)
-                return (
-                  <div key={i} className={'wg-b ' + k} style={{ top: `${((mins(b.start) - lo) / span) * 100}%`, height: `${((mins(b.end) - mins(b.start)) / span) * 100}%` }}
-                    title={`${b.start}–${b.end} ${b.title}`}>
-                    {b.kind !== 'break' && <><span className="wg-t">{b.title}</span><span className="wg-m mono">{b.start}</span></>}
-                  </div>
-                )
-              })}
-            </div>
+      <h2 className="sec-h">{t('Weekly schedule')}<span className="meta mono">{fmtH(weekMinutes(p))}</span></h2>
+      <div className="wkg-scroll">
+        <div className="wkg" style={{ '--wkg-h': `${(hi - lo) * PX}px` } as CSSProperties}>
+          <div className="wkg-axis" aria-hidden>
+            {hours.map((h) => <span key={h} style={{ top: (h - lo) * PX }}>{hm(h)}</span>)}
           </div>
-        ))}
+          {[0, 1, 2, 3, 4, 5, 6].map((d) => {
+            const blocks = p.week[d] ?? []
+            const on = p.study_weekdays.includes(d) && blocks.length > 0
+            const study = blocks.filter((b) => b.kind !== 'break').reduce((s, b) => s + mins(b.end) - mins(b.start), 0)
+            return (
+              <div key={d} className={'wkg-col' + (on ? '' : ' off')}>
+                <div className="wkg-h"><b>{wds(d)}</b><span className="mono">{on ? dur(study) : t('off')}</span></div>
+                <div className="wkg-body">
+                  {hours.map((h) => <i key={h} className="wkg-line" style={{ top: (h - lo) * PX }} />)}
+                  {on && blocks.map((b, i) => {
+                    const s = mins(b.start), e = mins(b.end)
+                    const k = b.kind === 'break' ? 'brk' : b.kind === 'test' ? 'tst' : 'trk-' + ((idx[b.kind] ?? 0) % 6)
+                    const short = (e - s) * PX < 44
+                    return (
+                      <div key={i} className={'wkg-b ' + k + (short ? ' short' : '')} style={{ top: (s - lo) * PX, height: Math.max(6, (e - s) * PX - 3) }}
+                        aria-label={`${b.start}–${b.end} ${b.title}`}>
+                        {b.kind !== 'break' && <>
+                          <span className="wkg-t">{b.title}</span>
+                          {!short && <span className="wkg-m mono">{b.start}–{b.end}</span>}
+                          {(e - s) * PX >= 70 && <span className="wkg-d mono">{dur(e - s)}</span>}
+                        </>}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <div className="wkg-share">
+        <div className="wkg-bar" aria-hidden>{share.map((x) => x.min > 0 && <span key={x.tr.key} className={'trk-' + (x.i % 6)} style={{ flexGrow: x.min }} />)}</div>
+        <ul className="wkg-legend">
+          {share.map((x) => (
+            <li key={x.tr.key}><span className={'trk-dot trk-' + (x.i % 6)} aria-hidden /><span className="wkg-ln">{x.tr.label}</span>
+              <span className="mono t3">{fmtH(x.min)} · {Math.round((x.min / total) * 100)}%</span></li>
+          ))}
+        </ul>
       </div>
     </section>
   )
