@@ -270,7 +270,7 @@ def _runners() -> dict[str, Runner]:
             "go", [go, "build", "-o", "{exe}", "{src}"], ["{exe}"],
             re.compile(r'"(os|os/exec|net|net/\w+|syscall|unsafe|io/ioutil|io/fs|plugin|C)"'),
             re.compile(r'"(math/rand|math/rand/v2|time|crypto/rand|bufio)"|\bfmt\.Scan|\bos\.Stdin\b'),
-            _wrap_go, nofile=64,
+            _wrap_go, mem_mb=2048, nofile=64,   # the Go runtime reserves more than 512 MB of address space at start
             env={"GOCACHE": os.path.join(tempfile.gettempdir(), "ctu-gocache"), "CGO_ENABLED": "0",
                  "GOTOOLCHAIN": "local"})
     if rustc := _tool("rustc"):

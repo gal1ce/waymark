@@ -22,6 +22,8 @@ export type Block = { id: number; start: string; end: string; kind: string; titl
 export type Stuck = { id: number; ts: string; task_id: number | null; source: string; summary: string; detail: string; resolved: number }
 export type Day = {
   date: string; status: 'active' | 'locked' | 'past' | 'closed' | 'off'; weekday: string; week: number; exists: boolean
+  /** not written yet, and the planner is at work right now: it fills in shortly */
+  planning?: boolean
   version?: string; title?: string; adapt_note?: string; summary?: string; blocks?: Block[]; stuck?: Stuck[]
   test?: { id: number; status: string; score: number | null; max: number | null; source: string } | null
   progress?: { done: number; total: number; est_done_min: number; est_total_min: number; spent_sec: number }
@@ -198,10 +200,13 @@ export type Answers = {
   weekdays: number[]; day_start: string; day_end: string; hours: number; start_date: string
   language: ReplyLanguage; code: boolean; plan_text: string; plan_file: string
 }
+export type DraftQuestion = { id: number; question: string; why: string; options: string[] }
 export type Onboarding = {
-  status: 'idle' | 'drafting' | 'ready' | 'failed'; plan: PlanInfo['key']; has_api_key: boolean
+  status: 'idle' | 'asking' | 'drafting' | 'ready' | 'failed'; plan: PlanInfo['key']; has_api_key: boolean
+  /** before a first draft: what the model asks instead of guessing; the answers given to it */
+  questions?: DraftQuestion[]; clarified?: { question: string; answer: string }[]
   /** while drafting: how far the model is (read off its stream); elapsed seconds on the server's own clock */
-  progress?: { phase: 'thinking' | 'writing' | 'checking'; elapsed: number; chars: number; units: number; tracks: string[]; searches?: number }
+  progress?: { phase: 'asking' | 'thinking' | 'writing' | 'checking'; elapsed: number; chars: number; units: number; tracks: string[]; searches?: number }
   answers?: Partial<Answers>; draft?: { plan: DraftPlan; notes: string[]; at: string } | null; error?: string | null; change?: string
   started?: string
 }
@@ -219,6 +224,13 @@ export type AiProvider = {
   web: boolean | null
 }
 export type AiModel = { id: string; name: string; context: number; free: boolean; price: string; chat: boolean; created: number }
+/** The user's library (backend app/library.py): documents read once into text, with a summary for the coach's index. */
+export type DocKind = 'notes' | 'exam' | 'cv' | 'evidence' | 'plan' | 'other'
+export type LibDoc = { id: number; name: string; kind: DocKind; note: string; source: 'text' | 'pdf' | 'scan' | 'image' | 'pasted'
+  size: number; summary: string; topics: string[]; status: 'reading' | 'ready' | 'failed'; error: string | null; created_at: string; chars: number }
+export type GapReview = { summary: string; strengths: { point: string; from: string }[]
+  gaps: { gap: string; why: string; from: string; next_step: string; priority: number }[]; missing_material: string; at: string; docs: number[]; lang: string }
+export type LibraryView = { docs: LibDoc[]; kinds: DocKind[]; max_docs: number; max_mb: number; review: GapReview | null }
 export type AiView = { providers: AiProvider[]; fallback: boolean; local_url: string; local_on: boolean; primary: string | null; env_file: string }
 export type AiPut = { order?: string[]; fallback?: boolean; models?: Record<string, Partial<{ main: string; chat: string }>>; effort?: Record<string, Effort | ''>; web?: Record<string, boolean>; local_url?: string; local_on?: boolean
   cli_on?: Record<string, boolean> }
@@ -472,6 +484,21 @@ export const api = {
   delProjectFile: (id: number, fid: number) => req<ProjectFull>('DELETE', `/projects/${id}/files/${fid}`),
   projectNote: (id: number, text: string) => req<ProjectFull>('POST', `/projects/${id}/memory`, { text }),
   delProjectNote: (id: number, mid: number) => req<ProjectFull>('DELETE', `/projects/${id}/memory/${mid}`),
+  library: () => req<LibraryView>('GET', '/library'),
+  libraryDoc: (id: number) => req<LibDoc & { text: string }>('GET', `/library/${id}`),
+  libraryText: (name: string, text: string, kind: DocKind) => req<LibraryView & { added: LibDoc }>('POST', '/library/texts', { name, text, kind }),
+  libraryEdit: (id: number, b: { name?: string; kind?: DocKind; note?: string }) => req<LibraryView>('PUT', `/library/${id}`, b),
+  libraryDelete: (id: number) => req<LibraryView>('DELETE', `/library/${id}`),
+  libraryRetry: (id: number) => req<LibraryView>('POST', `/library/${id}/retry`),
+  libraryTest: (ids: number[], count: number) => req<{ id: number }>('POST', '/library/test', { ids, count }),
+  libraryReview: (lang: string) => req<LibraryView>('POST', '/library/review', { lang }),
+  libraryUpload: async (file: File, kind: DocKind) => {
+    const r = await fetch('/api/library/files', { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream',
+      'x-name': encodeURIComponent(file.name), 'x-kind': kind, 'x-ctu': '1' }, body: file })
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok) throw new ApiError((data as { error?: string; detail?: string }).error ?? (data as { detail?: string }).detail ?? `HTTP ${r.status}`)
+    return data as LibraryView & { added: LibDoc }
+  },
   projectUpload: async (id: number, file: File) => {
     const r = await fetch(`/api/projects/${id}/files`, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream', 'x-name': encodeURIComponent(file.name), 'x-ctu': '1' }, body: file })
     const data = await r.json().catch(() => ({}))
@@ -495,6 +522,7 @@ export const api = {
   setPlanUnit: (track: string, unit: number, on: boolean) => req<{ changed: boolean; replanned: string[] }>('PUT', '/plan/unit', { track, unit, on }),
   addExtraDay: (ds: string, like: number) => req<{ date: string; like: number; replanned: string[] }>('POST', `/day/${ds}/extra`, { like }),
   removeExtraDay: (ds: string) => req<{ date: string; replanned: string[] }>('DELETE', `/day/${ds}/extra`),
+  clarifyDraft: (answers: { id: number; answer: string }[]) => req<Onboarding>('POST', '/onboarding/clarify', { answers }),
   changeDraft: (change: string) => req<Onboarding>('POST', '/onboarding/change', { change }),
   discardDraft: () => req<Onboarding>('POST', '/onboarding/discard'),
   approvePlan: () => req<Onboarding>('POST', '/onboarding/approve', { confirm: true }),

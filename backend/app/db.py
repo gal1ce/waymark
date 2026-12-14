@@ -445,6 +445,16 @@ def _m17_temp_titles(c: sqlite3.Connection) -> None:
         c.execute("UPDATE convos SET auto_title=0")
 
 
+def _m18_library(c: sqlite3.Connection) -> None:
+    """The user's library (app/library.py): documents that belong to the account, read once into text, with a summary
+    and the topics they cover. source: text | pdf | scan | image | pasted; status: reading | ready | failed."""
+    c.execute("CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, "
+              "note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, file TEXT, mime TEXT NOT NULL DEFAULT '', "
+              "size INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', "
+              "topics TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, error TEXT, created_at TEXT NOT NULL, "
+              "updated_at TEXT NOT NULL)")
+
+
 def drop_temporary(c: sqlite3.Connection | None = None, older_than: str | None = None) -> int:
     """Deletes temporary chats (all, or those idle since before `older_than`, a ts()); on `c`, a copy being written."""
     where = "temporary=1" + (" AND updated_at<?" if older_than else "")
@@ -467,7 +477,8 @@ def drop_temporary(c: sqlite3.Connection | None = None, older_than: str | None =
 
 
 MIGRATIONS = [_m1_convos, _m2_test_cancel, _m3_test_pause, _m4_seed_refresh, _m5_indexes, _m6_khan, _m7_khan_texts, _m8_notes, _m9_notices, _m10_profile,
-              _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects, _m17_temp_titles]
+              _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects, _m17_temp_titles,
+              _m18_library]
 
 
 def _migrate(c: sqlite3.Connection) -> None:

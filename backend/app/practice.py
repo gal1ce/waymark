@@ -230,7 +230,8 @@ def resolve(it: Intent, convo: int | None) -> dict:
 
 def key(spec: dict, copy: int = 0) -> tuple:
     """Same request in one chat turn → same test (the model calling the tool after the app did gets the same one)."""
-    return (tuple(sorted(spec["topic_list"])) or spec["topics"].lower(), spec["count"], spec["level"], spec["follow_of"], copy)
+    return (tuple(sorted(spec["topic_list"])) or spec["topics"].lower(), spec["count"], spec["level"], spec["follow_of"],
+            tuple(spec.get("documents") or ()), copy)
 
 
 def minutes(spec: dict) -> int:

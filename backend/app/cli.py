@@ -453,7 +453,7 @@ async def stream(pid: str, key: str, model: str, *, system, messages, tools=None
         raise CallError("request", f"the {PROVIDERS[pid].command} program isn't installed on this computer")
     web = bool(web) and providers.web_on(pid)
     stall = oai.stall_sec(pid, effort) + 15 + (WEB_WAIT if web else 0)   # the program itself takes a few seconds to start
-    vis, out, shown = Visible(), None, False
+    vis, out, shown, json_seen = Visible(), None, False, False
     async for kind, val in _RUNNERS[pid](exe, model, system, messages, None if schema else tools, effort, schema, stall, web):
         if kind == "web":
             if shown:
@@ -461,6 +461,10 @@ async def stream(pid: str, key: str, model: str, *, system, messages, tools=None
             vis, shown = Visible(), False
             yield "tool", "web_search"
         elif kind == "json" or kind == "text" and schema:
+            if kind == "json" and not json_seen:
+                json_seen = True
+                if shown:   # it wrote the JSON as plain text first; the tool call that follows is the reply
+                    yield "rewind", None
             shown = True
             yield "text", val
         elif kind == "text":

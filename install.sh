@@ -18,6 +18,8 @@ if [ -d frontend/src ]; then (cd backend && uv sync --frozen); else (cd backend 
 if [ "$(uname -s)" = "Linux" ]; then
   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   mkdir -p "$apps"
+  # no terminal: launchers find only a few terminals by name (not kitty or foot) and refuse the entry otherwise;
+  # started again while it runs, run.sh --open only opens the browser
   cat > "$apps/waymark.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -26,7 +28,7 @@ Comment=Your study plan, coach and tests
 Exec=bash -c 'cd "$HERE" && ./run.sh --open'
 Path=$HERE
 Icon=$HERE/frontend/dist/favicon.svg
-Terminal=true
+Terminal=false
 Categories=Education;
 EOF
   echo "install.sh: added Waymark to the applications menu ($apps/waymark.desktop)."

@@ -665,8 +665,8 @@ def _note_change_once() -> None:
     if db.kv_get("khan_inapp_logged"):
         return
     from . import planner
-    if planner.append_coach_log("Plan: Khan ünite testi artık uygulamanın içinde, Khan'ın kendi soruları ile (Kolibri "
-                                "üzerinden) yapılıyor ve otomatik puanlanıyor; eşik aynı (≥ %90). Kullanıcı onayı: 2026-11-22."):
+    if planner.append_coach_log("Plan: the Khan unit test is now taken inside the app, with Khan's own questions (through "
+                                "Kolibri), and scored automatically; the threshold is the same (≥ 90%). Approved by the user: 2026-11-22."):
         db.kv_set("khan_inapp_logged", db.ts())
 
 

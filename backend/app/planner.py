@@ -22,6 +22,9 @@ log = logging.getLogger("ctu.planner")
 # One planner at a time: closing a day, filling the horizon and re-planning a future day all read and move
 # the curriculum cursor. Public coroutines take the lock; the _underscore versions expect it to be held.
 _lock = asyncio.Lock()
+# True while a start over, an account delete or a restore holds _lock to swap the database (main._planning_stopped):
+# backup._check_idle then knows the lock is held for the swap, not by planning
+held_for_swap = False
 
 # ------------------------------------------------------------------ helpers
 ENG_READING = {
@@ -69,7 +72,7 @@ def set_phase(key: str, on: bool) -> list[dict]:
     db.kv_set("approved_phases", sorted(cur))
     state.log_event("phase_" + ("approved" if on else "withdrawn"), None, {"phase": key})
     # the approval is a plan decision: it goes into the coach log as well
-    append_coach_log(f"Plan: '{PHASES[key]['label']}' {'onaylandı' if on else 'onayı geri alındı'} (uygulamadan).")
+    append_coach_log(f"Plan: '{PHASES[key]['label']}' {'approved' if on else 'approval withdrawn'} (in the app).")
     check_runway()
     bus.publish("plan", {"phase": key})
     return phases()
@@ -875,34 +878,34 @@ def check_runway() -> dict:
 
 
 def _fmt_min(sec: int) -> str:
-    return f"{sec // 3600} s {sec % 3600 // 60} dk"
+    return f"{sec // 3600} h {sec % 3600 // 60} min"
 
 
 def _progress_entry(ds: str) -> list[str]:
     day = state.get_day(ds, reveal=True)
-    lines = [f"- Saat: {_fmt_min(day['progress']['spent_sec'])}"]
+    lines = [f"- Time: {_fmt_min(day['progress']['spent_sec'])}"]
     for b in day.get("blocks", []):
         if b["kind"] in ("break", "test"):
             continue
         done = [t["title"] for t in b["tasks"] if t["status"] == "done"]
         left = [t["title"] for t in b["tasks"] if t["status"] != "done"]
-        lines.append(f"- {b['title']}: " + (("bitti: " + ", ".join(done)) if done else "biten yok") +
-                     (("; kalan: " + ", ".join(left)) if left else ""))
+        lines.append(f"- {b['title']}: " + (("done: " + ", ".join(done)) if done else "nothing done") +
+                     (("; left: " + ", ".join(left)) if left else ""))
     for s in db.q("SELECT item,value,max,threshold,passed,note FROM scores WHERE date=? ORDER BY id", (ds,)):
-        res = "" if s["passed"] is None else (" → geçti" if s["passed"] else " → eşik altı")
-        lines.append(f"- Puan: {s['item']} {s['value']:g}/{s['max']:g}{res}" + (f" ({s['note']})" if s["note"] else ""))
+        res = "" if s["passed"] is None else (" → passed" if s["passed"] else " → below the threshold")
+        lines.append(f"- Score: {s['item']} {s['value']:g}/{s['max']:g}{res}" + (f" ({s['note']})" if s["note"] else ""))
     try:
         from . import khan
         k = khan.summary(ds)
         if k["questions"] or k["mastered"]:
-            lines.append(f"- Khan alıştırma: {k['questions']} soru, {k['right']} ilk denemede doğru" +
-                         (f"; ustalaşılan: {', '.join(k['mastered'])}" if k["mastered"] else ""))
+            lines.append(f"- Khan practice: {k['questions']} questions, {k['right']} right first time" +
+                         (f"; mastered: {', '.join(k['mastered'])}" if k["mastered"] else ""))
     except Exception:  # noqa: BLE001 - a missing channel must not block the day's entry
         log.exception("khan summary failed")
     stuck = [s["summary"] for s in day.get("stuck", [])]
-    lines.append("- Takıldığım yer: " + ("; ".join(stuck[:12]) if stuck else "yok"))
+    lines.append("- Stuck on: " + ("; ".join(stuck[:12]) if stuck else "nothing"))
     if day.get("summary"):
-        lines.append("- Notlar:\n" + "\n".join("  " + x for x in day["summary"].splitlines()))
+        lines.append("- Notes:\n" + "\n".join("  " + x for x in day["summary"].splitlines()))
     return lines
 
 
@@ -921,7 +924,7 @@ def progress_text(text: str | None, ds: str, entry: list[str]) -> str:
             j += len(close)
             lines = text[i:j].split("\n")
             nested = len(lines) > 1 and not lines[1].startswith("## ")
-            body = (["#### Uygulama kaydı"] if nested else [header]) + entry
+            body = (["#### App record"] if nested else [header]) + entry
             return text[:i] + "\n".join([open_, *body, close]) + text[j:]
     m = re.search(rf"^## {re.escape(ds)}(?=[ \t]|$)[^\n]*\n?", text, re.M)
     if m:
@@ -929,7 +932,7 @@ def progress_text(text: str | None, ds: str, entry: list[str]) -> str:
         # the header), replace that run of lines; otherwise it's hand-written: keep it and add the app's
         # record at its end, under it, so the date still has a single "## " heading.
         rest = text[m.end():]
-        if rest.startswith("- Saat:"):
+        if rest.startswith(("- Time:", "- Saat:")):
             k = 0
             for line in rest.splitlines(keepends=True):
                 if not line.strip() or line.startswith("#") or not (line.startswith("- ") or line.startswith("  ")):
@@ -940,7 +943,7 @@ def progress_text(text: str | None, ds: str, entry: list[str]) -> str:
         nxt = re.search(r"^## ", rest, re.M)
         cut = m.end() + (nxt.start() if nxt else len(rest))
         section = text[:cut].rstrip("\n")
-        block = "\n".join([open_, "#### Uygulama kaydı", *entry, close])
+        block = "\n".join([open_, "#### App record", *entry, close])
         return section + "\n\n" + block + "\n\n" + text[cut:].lstrip("\n")
     return text.rstrip("\n") + "\n\n" + "\n".join([open_, header, *entry, close]) + "\n"
 
@@ -1013,12 +1016,12 @@ def _weekly_summary(ds: str) -> None:
         append_coach_log(f"Week {n} summary ({ds}): {secs // 3600} h {secs % 3600 // 60} min studied, {done}/{total} "
                          f"tasks done. Scores: {sc}.", heading=f"Week {n} — {start.isoformat()} to {end.isoformat()}")
         return
-    sc = "; ".join(f"{s['item']} {s['value']:g}/{s['max']:g}" for s in scores) or "yok"
-    months = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
+    sc = "; ".join(f"{s['item']} {s['value']:g}/{s['max']:g}" for s in scores) or "none"
+    months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
     span = (f"{start.day}–{end.day} {months[end.month - 1]} {end.year}" if start.month == end.month
             else f"{start.day} {months[start.month - 1]} – {end.day} {months[end.month - 1]} {end.year}")
-    if not append_coach_log(f"Uygulama özeti (Hafta {w}, {ds}): {_fmt_min(secs)} çalışma, {done}/{total} görev bitti. "
-                            f"Puanlar: {sc}.", heading=f"### Hafta {w} — {span}"):
+    if not append_coach_log(f"App summary (week {w}, {ds}): {_fmt_min(secs)} studied, {done}/{total} tasks done. "
+                            f"Scores: {sc}.", heading=f"### Week {w} — {span}"):
         raise RuntimeError("COACH.md not found, weekly summary not written")
 
 

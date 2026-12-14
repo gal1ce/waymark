@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, llm, lessons, monitor, notes, notices, projects,
+from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, library, llm, lessons, monitor, notes, notices, projects,
                lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
@@ -40,6 +40,32 @@ def spawn(coro, name: str | None = None) -> None:
     t = asyncio.create_task(coro, name=name or getattr(coro, "__name__", "task"))
     _bg.add(t)
     t.add_done_callback(_done)
+
+
+# background jobs that only plan days: a start over, an account delete or a restore stops them instead of waiting
+# minutes for the model (each one is spawned on its own, so cancelling it stops nothing else)
+PLANNING_JOBS = ("horizon", "resume_closes", "close_")
+PLANNING_WAIT_SEC = 20   # for planning a request or the minute tick is doing; those are not cancelled
+
+
+@asynccontextmanager
+async def _planning_stopped():
+    """Holds the planner's lock while the database is swapped. Planning running in the background is cancelled: the
+    days it would write belong to the database that is going away. Nothing is half-written by the cancel, since every
+    write happens in one transaction after the model has answered."""
+    for t in list(_bg):
+        if not t.done() and t.get_name().startswith(PLANNING_JOBS):
+            t.cancel()
+    try:
+        await asyncio.wait_for(planner._lock.acquire(), PLANNING_WAIT_SEC)
+    except TimeoutError:
+        raise state.Refused("The app is planning days right now. Try again in a minute.") from None
+    planner.held_for_swap = True
+    try:
+        yield
+    finally:
+        planner.held_for_swap = False
+        planner._lock.release()
 
 
 def _startup_backup() -> None:
@@ -70,6 +96,7 @@ async def lifespan(app: FastAPI):
     for ds in closed:
         await planner._run_steps(ds, only_fast=True)
     _startup_backup()
+    library.resume()
     spawn(monitor.watch_repo(), "watcher")
     spawn(monitor.tick_loop(planner.close_day), "tick")
     spawn(planner.resume_closes(force=True), "resume_closes")
@@ -231,14 +258,21 @@ def overview():
     return state.overview()
 
 
+def _day_view(ds: str) -> dict:
+    """A day; one not written yet while the planner is at work is 'planning' (it fills in when the planner is done),
+    not 'no plan for this day'."""
+    d = state.get_day(ds)
+    return d | {"planning": not d.get("exists") and planner._lock.locked() and not planner.held_for_swap}
+
+
 @app.get("/api/day/{ds}")
 def day(ds: str):
-    return state.get_day(ds)
+    return _day_view(ds)
 
 
 @app.get("/api/today")
 def today_view():
-    return state.get_day(today().isoformat()) | {"now": now().isoformat(timespec="seconds"),
+    return _day_view(today().isoformat()) | {"now": now().isoformat(timespec="seconds"),
                                                  "current": state.current_task()}
 
 
@@ -720,6 +754,117 @@ def project_file_delete(pid: int, fid: int):
     return _project_view(pid)
 
 
+# ------------------------------------------------------------------ the library (app/library.py)
+class LibTextIn(BaseModel):
+    name: str = ""
+    text: str
+    kind: str = ""
+    note: str = ""
+
+
+class LibEditIn(BaseModel):
+    name: str | None = None
+    kind: str | None = None
+    note: str | None = None
+
+
+class LibTestIn(BaseModel):
+    ids: list[int]
+    count: int = 0
+    difficulty: str = "auto"
+
+
+class LibReviewIn(BaseModel):
+    lang: str = "en"
+
+
+def _library_view() -> dict:
+    return {"docs": library.all_docs(), "kinds": list(library.KINDS), "max_docs": library.MAX_DOCS,
+            "max_mb": library.MAX_BYTES // (1024 * 1024), "review": library.review_state()}
+
+
+@app.get("/api/library")
+def library_list():
+    return _library_view()
+
+
+@app.post("/api/library/files")
+async def library_upload(request: Request):
+    """The file is the body; its name, kind and note come in x-name, x-kind and x-note (URL-encoded)."""
+    from urllib.parse import unquote
+    if int(request.headers.get("content-length") or 0) > library.MAX_BYTES:
+        raise state.Refused(f"The file is larger than {library.MAX_BYTES // (1024 * 1024)} MB.")
+    h = request.headers
+    data = await request.body()
+    doc = await asyncio.to_thread(library.add_upload, unquote(h.get("x-name", "")) or "Document", data,
+                                  h.get("content-type", ""), unquote(h.get("x-kind", "")), unquote(h.get("x-note", "")))
+    library.start(doc["id"])
+    bus.publish("library", {"id": doc["id"]})
+    return {**_library_view(), "added": doc}
+
+
+@app.post("/api/library/texts")
+async def library_text(body: LibTextIn):
+    doc = library.add_text(body.name, body.text, body.kind, body.note)
+    library.start(doc["id"])
+    bus.publish("library", {"id": doc["id"]})
+    return {**_library_view(), "added": doc}
+
+
+@app.get("/api/library/{did}")
+def library_doc(did: int):
+    return library.view(did)
+
+
+@app.put("/api/library/{did}")
+def library_edit(did: int, body: LibEditIn):
+    library.update(did, body.name, body.kind, body.note)
+    bus.publish("library", {"id": did})
+    return _library_view()
+
+
+@app.delete("/api/library/{did}")
+def library_delete(did: int):
+    library.remove(did)
+    bus.publish("library", {"id": did})
+    return _library_view()
+
+
+@app.post("/api/library/{did}/retry")
+async def library_retry(did: int):
+    library.retry(did)
+    return _library_view()
+
+
+@app.post("/api/library/review")
+async def library_review(body: LibReviewIn):
+    """What the user's material shows against their goal, and what is missing (one model call, on request)."""
+    if not has_api_key():
+        raise state.Refused("The review needs an AI provider (Settings → AI providers).")
+    try:
+        await library.review(body.lang)
+    except RuntimeError as e:   # no provider answered, a refusal, a reply that wasn't the JSON asked for
+        raise state.Refused(str(e)) from None
+    return _library_view()
+
+
+@app.post("/api/library/test")
+async def library_test(body: LibTestIn):
+    """A practice test written from these documents (an exam paper among them sets the style of the questions)."""
+    from . import agent
+    ids = list(dict.fromkeys(i for i in body.ids if i))[:8]
+    docs = [library.get(i) for i in ids]
+    if not docs or not any(d["text"] for d in docs):
+        raise state.Refused("Pick documents whose text has been read.")
+    if not has_api_key():
+        raise state.Refused("Tests from documents need an AI provider (Settings → AI providers).")
+    diff = body.difficulty if body.difficulty in practice.LEVELS else None
+    it = practice.Intent(label="From " + ", ".join(d["name"] for d in docs)[:160], count=body.count or None, level=diff)
+    spec = {**practice.resolve(it, None), "documents": ids}
+    tid = agent.make_practice_test(spec)
+    return {"id": tid}
+
+
 @app.post("/api/projects/{pid}/memory")
 def project_memory_add(pid: int, body: ProjectNoteIn):
     projects.need(pid)
@@ -1113,7 +1258,8 @@ async def backup_restore(request: Request):
                     raise state.Refused("This backup is too large to restore.")
                 f.write(chunk)
         # runs on the event loop on purpose: nothing else touches the database while it is swapped
-        out = backup.restore(src)
+        async with _planning_stopped():
+            out = backup.restore(src)
     finally:
         src.unlink(missing_ok=True)
     # the backup may have been taken mid-task or mid-test: settle it the way a server start does
@@ -1131,22 +1277,24 @@ class ResetIn(BaseModel):
 
 
 @app.post("/api/account/start-over")
-def account_start_over(body: ResetIn):
+async def account_start_over(body: ResetIn):
     """The plan and everything done under it go; the account and the settings stay (app/reset.py). A backup file of
     the whole install is written to backups/ first."""
     if not body.confirm:
         raise state.Refused("Starting over needs confirming.")
-    out = reset.start_over()
+    async with _planning_stopped():   # on the event loop, like a restore
+        out = reset.start_over()
     bus.publish("restored", {})
     return out
 
 
 @app.post("/api/account/delete")
-def account_delete(body: ResetIn):
+async def account_delete(body: ResetIn):
     """Everything this install recorded goes, automatic backups included (app/reset.py)."""
     if not body.confirm:
         raise state.Refused("Deleting the account needs confirming.")
-    out = reset.delete_account(body.keys)
+    async with _planning_stopped():
+        out = reset.delete_account(body.keys)
     bus.publish("restored", {})
     return out
 
@@ -1254,6 +1402,23 @@ async def onboarding_draft(body: DraftIn):
 @app.post("/api/onboarding/change")
 async def onboarding_change(body: ChangeIn):
     out = onboarding.start({}, change=body.change)
+    spawn(onboarding.run(), "onboarding")
+    return out
+
+
+class ClarifyAnswer(BaseModel):
+    id: int
+    answer: str = ""
+
+
+class ClarifyIn(BaseModel):
+    answers: list[ClarifyAnswer] = []
+
+
+@app.post("/api/onboarding/clarify")
+async def onboarding_clarify(body: ClarifyIn):
+    """The answers to the model's questions before the draft (none: skipped); the draft is written next."""
+    out = onboarding.clarify([x.model_dump() for x in body.answers])
     spawn(onboarding.run(), "onboarding")
     return out
 

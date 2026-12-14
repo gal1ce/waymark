@@ -2,7 +2,7 @@
 
 Start over: the plan and everything done under it go (days, tasks, tests, scores, notes, the coach's conversations,
 sticking points); who the user is and how the app is set up stay (name, picture, GitHub choice, the coach's settings,
-picture and memory notes, the AI providers and their keys). The app then opens on plan setup. A backup file of
+picture and memory notes, the library of documents, the AI providers and their keys). The app then opens on plan setup. A backup file of
 everything as it was is written to backups/ first, so Settings → Data → Restore brings it all back.
 
 Delete the account: everything the app recorded in the data folder goes, automatic backups included, and the app is
@@ -20,7 +20,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from . import account, backup, coach, db, envfile, notes, planlog, profile, providers, state
+from . import account, backup, coach, db, envfile, library, notes, planlog, profile, providers, state
 from .config import DATA_DIR, DB_PATH, now
 
 # settings kept by a start over (kv keys); everything else in kv belongs to the plan or to its days
@@ -48,6 +48,12 @@ def _fresh(stage: Path, keep: bool) -> Path:
             for r in db.q("SELECT text, created_at, updated_at FROM coach_memory WHERE project_id IS NULL ORDER BY id"):
                 c.execute("INSERT INTO coach_memory (text, created_at, updated_at) VALUES (?, ?, ?)",
                           (r["text"], r["created_at"], r["updated_at"]))
+            # the library is the user's material, not the plan's: a CV or notes stay for the next plan
+            cols = ("id", "name", "kind", "note", "source", "file", "mime", "size", "text", "summary", "topics", "status",
+                    "error", "created_at", "updated_at")
+            for r in db.q("SELECT * FROM documents ORDER BY id"):
+                c.execute(f"INSERT INTO documents ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                          tuple(r[k] for k in cols))
     finally:
         c.close()
     return out
@@ -114,7 +120,7 @@ def delete_account(keys: bool) -> dict:
         _swap(_fresh(stage, keep=False))
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    _remove(notes.assets_dir(), coach.avatar_dir(), account.photo_dir(), db.backup_dir(), planlog.path(),
+    _remove(notes.assets_dir(), coach.avatar_dir(), account.photo_dir(), library.folder(), db.backup_dir(), planlog.path(),
             DATA_DIR / ".transfer")
     removed = 0
     if keys:

@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import account, coach, db, notes, profile, state
+from . import account, coach, db, library, notes, profile, state
 from .config import DATA_DIR, DB_PATH, now
 
 FORMAT = "waymark-backup"
@@ -27,7 +27,7 @@ KEEP_FILE_COPIES = 3            # folders of pictures kept from before a restore
 def _folders() -> dict[str, tuple[Path, object]]:
     """Folder name in the backup → (folder in the data folder, the file names it may hold)."""
     return {"notes": (notes.assets_dir(), notes._NAME), "coach": (coach.avatar_dir(), coach._AVATAR),
-            "me": (account.photo_dir(), account.PHOTO_NAME)}
+            "me": (account.photo_dir(), account.PHOTO_NAME), "library": (library.folder(), library._NAME)}
 
 
 def file_name() -> str:
@@ -79,9 +79,10 @@ def _check_idle() -> None:
     """Work the app is doing in the background would write into the database being swapped out, so a restore waits for
     it. An open test or a running timer is only data: it is kept in the copy made first, like everything else."""
     from . import agent, planner, tests_eod
-    if tests_eod._LIVE or any(not t.done() for t in agent._fills.values()):
+    # _running, not _LIVE: _LIVE keeps finished generations too, for the test page to show
+    if tests_eod._running or any(not t.done() for t in agent._fills.values()):
         raise state.Refused("A test is being written right now. Try again when it is ready.")
-    if planner._lock.locked():
+    if planner._lock.locked() and not planner.held_for_swap:
         raise state.Refused("The app is planning days right now. Try again in a minute.")
 
 

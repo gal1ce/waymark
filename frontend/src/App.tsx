@@ -498,7 +498,8 @@ export default function App() {
         <main className={'main' + (onNix ? ' main-nix' : '')} ref={mainRef} onContextMenu={onContext}>
           <Warnings meta={meta} ctx={ctx} />
           {/* a new install has no plan yet: the pages that show one ask for it to be set up first */}
-          {(view.kind === 'setup' || (noPlan && (view.kind === 'nix' || view.kind === 'dash' || view.kind === 'day' || view.kind === 'calendar'))) && <Setup ctx={ctx} />}
+          {view.kind === 'setup' && <Setup ctx={ctx} />}
+          {noPlan && (view.kind === 'nix' || view.kind === 'dash' || view.kind === 'day' || view.kind === 'calendar') && <Setup ctx={ctx} gate={view.kind} />}
           {onNix && <NixPage ctx={ctx} current={current} hasKey={!!meta?.has_api_key} locked={exam} render={pane} openId={view.kind === 'nix' ? view.id : undefined} />}
           {!noPlan && view.kind === 'dash' && <Dashboard ctx={ctx} />}
           {!noPlan && view.kind === 'day' && todayDate && <DayView date={view.date || todayDate} ctx={ctx} />}

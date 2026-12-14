@@ -45,7 +45,15 @@ elif [ ! -f frontend/dist/index.html ]; then
   exit 1
 fi
 
+URL="http://localhost:$PORT"
+open_url() {
+  if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1
+  elif command -v open >/dev/null 2>&1; then open "$URL"
+  else echo "run.sh: open $URL in your browser"; fi
+}
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+  # Waymark already runs there (started from the menu again): open it instead of failing
+  if [ "$OPEN" = 1 ] && curl -s -o /dev/null --max-time 2 "$URL/api/meta"; then open_url; exit 0; fi
   echo "run.sh: something is already listening on port $PORT. Is Waymark already running? Otherwise: PORT=8725 ./run.sh" >&2
   exit 1
 fi
@@ -63,13 +71,10 @@ if [ -n "$KBIN" ] && [ -f "$KHOME/options.ini" ]; then
   fi
 fi
 
-URL="http://localhost:$PORT"
 if [ "$OPEN" = 1 ]; then
   (
     for _ in $(seq 120); do curl -s -o /dev/null --max-time 1 "$URL/api/meta" && break; sleep 0.5; done
-    if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1
-    elif command -v open >/dev/null 2>&1; then open "$URL"
-    else echo "run.sh: open $URL in your browser"; fi
+    open_url
   ) &
 fi
 echo "run.sh: Waymark on $URL (Ctrl+C stops it)"

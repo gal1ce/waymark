@@ -86,6 +86,8 @@ def _fake_model(monkeypatch, draft: dict | None = None):
     calls = []
 
     async def structured(system, prompt, schema, effort="medium", max_tokens=16000):
+        if schema is onboarding.CLARIFY_SCHEMA:
+            return {"questions": []}   # nothing to ask: the draft goes ahead
         calls.append((system, prompt))
         if schema is onboarding.DRAFT_SCHEMA:
             return draft or model_draft()
@@ -383,3 +385,63 @@ def test_the_account_offers_the_computers_user_name(client):
     assert isinstance(me["system_name"], str) and me["system_name"]
     r = client.put("/api/me", json={"name": "  Ada   Lovelace "}, headers=H)
     assert r.json()["name"] == "Ada Lovelace"
+
+
+# ------------------------------------------------------------------ questions before the draft
+def _asking_model(monkeypatch, questions):
+    calls = []
+
+    async def structured(system, prompt, schema, effort="medium", max_tokens=16000):
+        calls.append((system, prompt))
+        if schema is onboarding.CLARIFY_SCHEMA:
+            return {"questions": questions}
+        if schema is onboarding.DRAFT_SCHEMA:
+            return model_draft()
+        raise RuntimeError("no model in tests")
+
+    async def structured_live(system, prompt, schema, on, effort="medium", max_tokens=16000):
+        return await structured(system, prompt, schema, effort, max_tokens)
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm, "structured_live", structured_live)
+    return calls
+
+
+def test_the_model_asks_before_the_first_draft_and_plans_by_the_answers(client, monkeypatch):
+    calls = _asking_model(monkeypatch, [
+        {"question": "Which qualifying exam: the written one or the oral?", "why": "sets the units", "options": ["Written", "Oral", ""]},
+        {"question": "", "why": "", "options": []}])
+    assert client.post("/api/onboarding/draft", json={"answers": ANSWERS}, headers=H).status_code == 200
+    asyncio.run(onboarding.run())
+    st = client.get("/api/onboarding").json()
+    assert st["status"] == "asking" and st.get("draft") is None
+    assert st["questions"] == [{"id": 0, "question": "Which qualifying exam: the written one or the oral?", "why": "sets the units",
+                                "options": ["Written", "Oral"]}]
+    assert len(calls) == 1   # nothing drafted yet
+    r = client.post("/api/onboarding/clarify", json={"answers": [{"id": 0, "answer": "Written"}, {"id": 7, "answer": "x"}]}, headers=H)
+    assert r.status_code == 200 and r.json()["status"] == "drafting"
+    asyncio.run(onboarding.run())
+    assert client.get("/api/onboarding").json()["status"] == "ready"
+    draft_prompt = calls[-1][1]
+    assert "Q: Which qualifying exam: the written one or the oral?\n  A: Written" in draft_prompt
+    assert sum(1 for c in calls if "may ask the user a few questions" in c[0]) == 1
+    # a change keeps the answers and doesn't ask again
+    client.post("/api/onboarding/change", json={"change": "No Fridays"}, headers=H)
+    asyncio.run(onboarding.run())
+    assert client.get("/api/onboarding").json()["status"] == "ready"
+    assert "A: Written" in calls[-1][1] and sum(1 for c in calls if "may ask the user a few questions" in c[0]) == 1
+
+
+def test_questions_can_be_skipped_and_none_means_straight_to_the_draft(client, monkeypatch):
+    _asking_model(monkeypatch, [{"question": "Which edition?", "why": "", "options": []}])
+    client.post("/api/onboarding/draft", json={"answers": ANSWERS}, headers=H)
+    asyncio.run(onboarding.run())
+    assert client.post("/api/onboarding/clarify", json={"answers": []}, headers=H).json()["status"] == "drafting"
+    asyncio.run(onboarding.run())
+    assert client.get("/api/onboarding").json()["status"] == "ready"
+    assert client.post("/api/onboarding/clarify", json={"answers": []}, headers=H).status_code == 409
+    # no questions: the draft is written in the same run
+    _asking_model(monkeypatch, [])
+    client.post("/api/onboarding/discard", headers=H)
+    client.post("/api/onboarding/draft", json={"answers": ANSWERS}, headers=H)
+    asyncio.run(onboarding.run())
+    assert client.get("/api/onboarding").json()["status"] == "ready"

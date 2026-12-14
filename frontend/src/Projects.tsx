@@ -422,7 +422,7 @@ function MemoryDialog({ open, onClose, p, ctx, setP, edit }: {
   )
 }
 
-function TextDialog({ open, onClose, save }: { open: boolean; onClose: () => void; save: (name: string, text: string) => void }) {
+export function TextDialog({ open, onClose, save }: { open: boolean; onClose: () => void; save: (name: string, text: string) => void }) {
   const [name, setName] = useState('')
   const [body, setBody] = useState('')
   useEffect(() => { if (open) { setName(''); setBody('') } }, [open])

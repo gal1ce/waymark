@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArchiveRestore, ArrowLeft, ChevronDown, Search, ChevronRight, Download, FileText, HardDrive, KeyRound, Keyboard, ListChecks, MessageSquareText,
+  ArchiveRestore, ArrowLeft, ChevronDown, Search, ChevronRight, Download, FileText, HardDrive, KeyRound, Keyboard, Library, ListChecks, MessageSquareText,
   Monitor, Moon, Palette, PencilLine, RefreshCw, RotateCcw, Stethoscope, Sun, TabletSmartphone, Trash2, X,
 } from 'lucide-react'
 import type { Ctx } from './App'
@@ -13,6 +13,7 @@ import { busyProps, useBusy } from './interact'
 import { useLoad } from './ui'
 import { ExamDates } from './Setup'
 import { AiProviders } from './AiProviders'
+import LibraryPanel from './Library'
 import { Checkbox, ColorField, Switch } from './controls'
 import { UpdateSection } from './Update'
 import { TabletSection } from './Tablet'
@@ -38,13 +39,15 @@ const KEYS: [Key, [string, Key][]][] = [
   ['Notebook canvas', [['V  H', 'Select, hand'], ['T  G  I', 'Text, graph, image'], ['A  P  E', 'Arrow, pen, eraser'], ['Ctrl Z', 'Undo (Ctrl Shift Z redoes)'], ['Delete', 'Remove the selection'], ['Ctrl + wheel', 'Zoom; Space + drag pans']]],
 ]
 
-type SectionId = 'plan' | 'ai' | 'coach' | 'appearance' | 'keys' | 'tablet' | 'data' | 'updates' | 'health'
+type SectionId = 'plan' | 'library' | 'ai' | 'coach' | 'appearance' | 'keys' | 'tablet' | 'data' | 'updates' | 'health'
 type Section = { id: SectionId; label: Key; about: Key; icon: ReactNode; words: Key[] }
 // the menu's groups, as the sections are thought of: the plan, how the app works for you, your data and the app itself
 const GROUPS: { label: Key; items: Section[] }[] = [
   { label: 'Study', items: [
     { id: 'plan', label: 'Plan', about: 'What you study, by when, and the units in it.', icon: <ListChecks size={16} strokeWidth={1.6} />,
       words: ['Courses and units', 'Exam dates', 'Deadline', 'Change the plan…'] },
+    { id: 'library', label: 'Documents', about: 'Your notes, exam papers, CV and work: the plan, the coach and your tests read them.', icon: <Library size={16} strokeWidth={1.6} />,
+      words: ['Study notes', 'Exam paper', 'CV', 'A practice test from your documents', 'What your material shows, and what is missing'] },
   ] },
   { label: 'App', items: [
     { id: 'ai', label: 'AI providers', about: 'Who writes your plans and tests and answers in the coach chat.', icon: <KeyRound size={16} strokeWidth={1.6} />,
@@ -124,6 +127,7 @@ export default function SettingsView({ ctx, section, sub }: { ctx: Ctx; section?
         <div className="set-content" key={id + (sub ?? '')}>
           {!(id === 'ai' && sub) && <header className="set-head"><h1>{t(cur.label)}</h1><p>{t(cur.about)}</p></header>}
           {id === 'plan' && <PlanSection ctx={ctx} />}
+          {id === 'library' && <LibraryPanel ctx={ctx} />}
           {id === 'ai' && <AiProviders ctx={ctx} detail={sub} />}
           {id === 'coach' && <CoachSettingsView ctx={ctx} split />}
           {id === 'appearance' && <AppearanceSection ctx={ctx} />}

@@ -216,8 +216,8 @@ def test_unit_test_grades_and_records_the_score(kolibri):
     assert r["test"]["results"][first]["solution"]
     s = db.q1("SELECT * FROM scores WHERE kind='khan_unit'")
     assert s["value"] == round(100 * 8 / 9, 1) and s["item"] == "Algebra 1 · Algebra foundations"
-    assert "| Algebra foundations | %88.9 | tekrar |" in (ROOT / "repo" / "math" / "log.md").read_text()
-    assert (ROOT / "COACH.md").read_text().count("Khan ünite testi artık uygulamanın içinde") == 1
+    assert "| Algebra foundations | 88.9% | retake |" in (ROOT / "repo" / "math" / "log.md").read_text()
+    assert (ROOT / "COACH.md").read_text().count("the Khan unit test is now taken inside the app") == 1
     with pytest.raises(state.Refused):
         khan.submit_test(tid, answers)
 

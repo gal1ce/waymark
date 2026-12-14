@@ -100,8 +100,27 @@ def _live_spent(t: dict) -> int:
     return max(s, 0)
 
 
+_SECTION = re.compile(r"(§§?)\s*([\w.]+(?:\s*[–-]\s*[\w.]+)?)")
+
+
+def plain_sections(text: str) -> str:
+    """'§1.1–1.4' as 'sections 1.1–1.4': the sign reads as 'Ss' to many users. Tasks written before the planner was
+    told so are shown this way too."""
+    if "§" not in text:
+        return text
+    return _SECTION.sub(lambda m: ("sections " if len(m[1]) == 2 or re.search(r"[–-]", m[2]) else "section ") + m[2], text)
+
+
 def task_view(t: dict) -> dict:
     t = db.decode(t)
+    for k in ("title", "detail", "tip"):
+        if isinstance(t.get(k), str):
+            t[k] = plain_sections(t[k])
+    if isinstance(t.get("steps"), list):
+        t["steps"] = [plain_sections(x) if isinstance(x, str) else x for x in t["steps"]]
+    if isinstance(t.get("resources"), list):
+        t["resources"] = [{**r, "label": plain_sections(r["label"])} if isinstance(r, dict) and isinstance(r.get("label"), str) else r
+                          for r in t["resources"]]
     t["spent_sec_live"] = _live_spent(t)
     last = db.q1("SELECT type,data,ts FROM events WHERE task_id=? AND type IN ('compile_ok','compile_fail') "
                  "ORDER BY id DESC LIMIT 1", (t["id"],))
@@ -347,12 +366,12 @@ def _unskip_unit_study(ds: str, idx: int) -> None:
             log_event("reopen", t["id"], {"reason": "unit_retake_below"})
 
 
-MATH_LOG_HEAD = "# Khan Academy log\n\n| Tarih | Ünite | Unit test | Sonuç |\n|---|---|---|---|\n"
+MATH_LOG_HEAD = "# Khan Academy log\n\n| Date | Unit | Unit test | Result |\n|---|---|---|---|\n"
 
 
 def math_log_text(old: str | None, ds: str, unit: str, percent: float, passed: bool) -> str:
     """One row per date and unit: entering the score again replaces that day's row instead of adding a second."""
-    row = f"| {ds} | {unit} | %{percent:g} | {'geçti' if passed else 'tekrar'} |"
+    row = f"| {ds} | {unit} | {percent:g}% | {'passed' if passed else 'retake'} |"
     text = old if old is not None else MATH_LOG_HEAD
     pat = re.compile(rf"^\| {re.escape(ds)} \| {re.escape(unit)} \|[^\n]*$", re.M)
     if pat.search(text):

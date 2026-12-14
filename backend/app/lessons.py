@@ -64,6 +64,9 @@ class Live:
         elif kind == "restart":
             self.log(val, "warn")
             self.d["text"] = ""
+        elif kind == "rewind":   # a draft of the same reply came first: its sections are written again
+            self.d["log"] = [e for e in self.d["log"] if e["kind"] != "q"]
+            self.d["text"] = ""
         elif kind == "text":
             before = self.d["text"]
             if not before:

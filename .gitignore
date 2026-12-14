@@ -7,6 +7,9 @@ backend/data/coach/
 backend/data/me/
 backend/data/*.clock.json
 backend/data/beej/
+backend/data/study/
+backend/data/library/
+backend/data/COACH.md
 backend/data/api-key
 backend/.venv/
 backend/.pytest_cache/
