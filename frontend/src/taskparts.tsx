@@ -27,7 +27,13 @@ export function progressOf(t: Task, sec: number): number {
 
 /** The task's control in its row: a ring that fills as it goes, a filled disc with a tick once done. */
 export function TaskRing({ t, sec }: { t: Task; sec: number }) {
-  if (t.status === 'done') return <span className="tring done" aria-hidden="true"><Check size={12} strokeWidth={3} /></span>
+  // the tick is drawn in the ring's own 22px box and centred optically: its heavy lower-left corner sits a little up and right
+  if (t.status === 'done') return (
+    <svg className="tring done" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+      <circle cx="11" cy="11" r="11" className="tr-disc" />
+      <polyline points="7.2,10.8 10.1,13.6 15.6,7.8" className="tr-tick" />
+    </svg>
+  )
   const p = progressOf(t, sec), c = 2 * Math.PI * 9
   return (
     <svg className={'tring ' + t.status} width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">

@@ -233,9 +233,8 @@ body { font-size: 14px; line-height: 20px; letter-spacing: -0.003em; }
 .set-nav a[aria-current='page'] svg { color: var(--accent-text); }
 .set-nav-h { font-size: 11.5px; }
 
-/* the day's two columns follow the page's own width (an open coach panel narrows it), not the window's */
+/* the lead card's two halves follow the page's own width (an open coach panel narrows it), not the window's */
 @container main (max-width: 1000px) {
-  .lv-split { grid-template-columns: minmax(0, 1fr); }
   .lead-top { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .lead-r { align-items: flex-start; }
   .lead-note { text-align: left; }

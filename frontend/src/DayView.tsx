@@ -11,14 +11,14 @@ import type { Ctx } from './App'
 import { beejPage } from './BeejPage'
 import { dayName, getLang, t as tr, tx } from './i18n'
 import { Select } from './controls'
-import { stuckDetail, stuckSummary } from './stuck'
+import { clipTex, stuckDetail, stuckSummary } from './stuck'
 import { bumpXp } from './prefs'
 import { BLOCK_LABEL, KIND_LABEL, ScoreBar, Sec, SOURCE_LABEL } from './ui'
 import { busyProps, useBusy, useShake } from './interact'
 import { KhanTestLauncher, KhanUnitPanel } from './Khan'
 import { Fold } from './Fold'
 import { CoachMd } from './Coach'
-import { fixMathInMd } from './mathtex'
+import { fixMathInMd, MathText } from './mathtex'
 import { useSaved } from './settingsui'
 import { LessonWriting, useLessonLive } from './lessonlive'
 import { carried, splitSource, stepCount, StepList, TaskRing, TaskTip } from './taskparts'
@@ -83,7 +83,7 @@ export default function DayView({ date, ctx }: { date: string; ctx: Ctx }) {
   const details = (id: number) => setPick((p) => ({ id, n: p.n + 1 }))
 
   return (
-    <div className="page lv-page">
+    <div className="page wide lv-page">
       {day.planning && <PlanningPoll ctx={ctx} />}
       <DayHead day={day} ctx={ctx} st={st} ver={ver} verWhy={verWhy}
         brief={open ? dayBrief(day, spent) : null} spent={open ? spent : null} planMin={planMin} />
@@ -791,8 +791,8 @@ export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (
         {shown.map((s) => (
           <div key={s.id} className={'stuck-item res-' + s.resolved} data-ask={`Sticking point: ${s.summary}${s.detail ? `\n${s.detail}` : ''}`}>
             <div>
-              <div className="stuck-sum">{stuckSummary(s)}</div>
-              <div className="src">{SOURCE_LABEL[s.source] ?? s.source} · {showDate && s.date ? `${fmtDate(s.date)} ` : ''}{s.ts.slice(11, 16)}{s.detail && ` · ${stuckDetail(s.detail).slice(0, 120)}`}</div>
+              <div className="stuck-sum"><MathText text={stuckSummary(s)} /></div>
+              <div className="src">{SOURCE_LABEL[s.source] ?? s.source} · {showDate && s.date ? `${fmtDate(s.date)} ` : ''}{s.ts.slice(11, 16)}{s.detail && <> · <MathText text={clipTex(stuckDetail(s.detail), 120)} /></>}</div>
             </div>
             {!s.resolved && canEdit && (
               <ResolveBtn onClick={() => ctx.run(api.resolve(s.id)).then(ctx.refresh)}><Check size={14} strokeWidth={1.5} />{tr('Got past it')}</ResolveBtn>

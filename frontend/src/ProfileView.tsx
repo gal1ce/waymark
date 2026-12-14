@@ -19,7 +19,7 @@ export default function ProfileView({ ctx }: { ctx: Ctx }) {
   const since = g ? `${MONTHS[Number(g.created_at.slice(5, 7)) - 1]} ${g.created_at.slice(0, 4)}` : ''
 
   return (
-    <div className="page prof">
+    <div className="page wide prof">
       <aside className="prof-side">
         {g && p.me.github === 'on' ? (
           <>

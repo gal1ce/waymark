@@ -130,13 +130,26 @@ export function Buddy({ base, openCoach }: {
   useEffect(() => {
     const main = document.querySelector('.main')
     if (!main) return
-    const upd = () => setBox(main.getBoundingClientRect())
+    // the page's own area: without the tab bar a tablet keeps under it (.main's bottom padding) and the scrollbar
+    const upd = () => {
+      const r = main.getBoundingClientRect()
+      const pb = parseFloat(getComputedStyle(main).paddingBottom) || 0
+      const sb = Math.max(0, (main as HTMLElement).offsetWidth - main.clientWidth)
+      setBox(new DOMRect(r.x, r.y, r.width - sb, r.height - pb))
+    }
     upd()
     const ro = new ResizeObserver(upd)
     ro.observe(main)
     window.addEventListener('resize', upd)
     return () => { ro.disconnect(); window.removeEventListener('resize', upd) }
   }, [])
+
+  // a page's end can always be scrolled above her: the page keeps her height free at its bottom when she stands there
+  const reserve = box && box.width >= 360 && corner[0] === 'b' ? Math.round(width(box.width) * 520 / 500) + EDGE : 0
+  useEffect(() => {
+    document.documentElement.style.setProperty('--buddy-room', reserve + 'px')
+    return () => { document.documentElement.style.removeProperty('--buddy-room') }
+  }, [reserve])
 
   // dragged to another corner: she lands in the nearest one; a short press is still a click on her
   const start = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null)
