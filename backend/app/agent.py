@@ -478,9 +478,15 @@ def _status_block(task: dict | None) -> tuple[str, bool]:
                      "worked example of a DIFFERENT problem), then hand the task back with one check question. Still never "
                      "their own exercise's solution or code.")
     if not hint_ok:
-        lines.append(f"If you hold anything back, say what you CAN do now, not what is closed: e.g. \"For now I'll guide you with "
-                     f"questions and point you to the source; I can explain the concept in {NO_HINT_BEFORE_MIN - mins} min.\" "
-                     "Never write \"your hints aren't open\": guiding questions are the help this stage gives.")
+        lines.append("What the wait holds back is help toward THIS task's own exercises (hints, next steps, checking their "
+                     "work). It never holds back understanding: when the user asks what a concept, definition, notation or "
+                     "term means, or says they don't understand it, that is clarifying the task. Explain it yourself, right "
+                     "away, simply: the idea in plain words, then a small concrete example on different data from their "
+                     "exercises, worked to the end. Don't send them back to reread the section, don't quiz them first, don't "
+                     "make them earn it with questions, and never say you'll explain it later. At most one check question at "
+                     "the end; none if they are frustrated.")
+        lines.append("If you hold back exercise help, say what you CAN do now, not what is closed. Never write \"your hints "
+                     "aren't open\" and never announce how many minutes until you'll help.")
     res = [r for r in task.get("resources") or [] if r.get("href") or r.get("kind") == "kintsugi"]
     if res:
         lines.append("Links for this task: " + "; ".join(
