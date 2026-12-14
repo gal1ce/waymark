@@ -10,6 +10,13 @@ export const stuckSummary = (s: Pick<Stuck, 'summary' | 'source'>) => {
   if (u) return tr('{unit} unit test {p}% (threshold {t}%)', { unit: u[1], p: u[2], t: u[3] })
   return s.summary
 }
+/** At most n characters, never cut inside $…$ (a half formula would show as raw TeX), with … when shortened. */
+export const clipTex = (s: string, n: number) => {
+  if (s.length <= n) return s
+  let cut = s.slice(0, n)
+  if ((cut.match(/\$/g) ?? []).length % 2) cut = cut.slice(0, cut.lastIndexOf('$'))
+  return cut.trimEnd() + '…'
+}
 export const stuckDetail = (d: string) => {
   const m = /^Answer: (.*) · Correct: (.*)$/s.exec(d)
   return m ? tr('Your answer: {a} · Correct: {b}', { a: m[1] === '(empty)' ? tr('(empty)') : m[1], b: m[2] }) : d

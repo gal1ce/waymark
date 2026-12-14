@@ -521,7 +521,9 @@ select.input { padding-right: 30px; appearance: none; cursor: pointer;
 /* ------------------------------------------------------------ page frame */
 .page { max-width: 1280px; margin: 0 auto; padding: 32px clamp(16px, 4cqi, 48px) 96px; display: flex; flex-direction: column; gap: 32px; }
 /* pages with columns (the day, the calendar, progress) grow on a big screen instead of leaving its sides empty */
-.page.wide { max-width: clamp(1280px, 70cqi, 1720px); }
+.page.wide { max-width: clamp(1280px, 90cqi, 1800px); }
+/* Waymark-chan in a bottom corner (Buddy.tsx sets her height): a page's last lines can scroll above her */
+.main .page { padding-bottom: max(var(--page-end, 96px), calc(var(--buddy-room, 0px) + 24px)); }
 .page.narrow { max-width: 880px; }
 .page.focus { max-width: 760px; }
 .page > * { animation: enter var(--d-enter) var(--spring) backwards; }
@@ -934,7 +936,8 @@ button.cal-cell:focus-visible { outline-offset: -2px; z-index: 1; }
 .more { align-self: center; }
 
 /* ------------------------------------------------------------ profile */
-.page.prof { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 56px; align-items: start; }
+/* the profile's side column grows a little on a wide page; the heatmap, activity and roadmap take the rest */
+.page.prof { display: grid; grid-template-columns: clamp(264px, 18%, 320px) minmax(0, 1fr); gap: clamp(40px, 3.5cqi, 72px); align-items: start; }
 .prof-side { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 40px; min-width: 0; }
 .avatar { width: 160px; height: 160px; border-radius: 80px; box-shadow: 0 0 0 1px var(--line-strong); margin-bottom: 16px; background: var(--s-raised); }
 .prof-name { font-size: 20px; line-height: 28px; font-weight: 500; letter-spacing: -0.01em; }
@@ -1347,7 +1350,7 @@ button.avatar.me-pic { display: grid; place-items: center; padding: 0; border: 0
   .track-now { grid-column: 1; }
 }
 @container main (max-width: 640px) {
-  .page { padding: 24px 16px 48px; gap: 24px; }
+  .page { padding: 24px 16px 48px; gap: 24px; --page-end: 48px; }
   .title { font-size: 24px; line-height: 30px; }
   .head { flex-direction: column; align-items: flex-start; gap: 16px; }
   .clock { text-align: left; }
@@ -1600,7 +1603,8 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .set-nav-n { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--neg); color: oklch(0.99 0 0); font: 600 11px/18px var(--sans); text-align: center; }
 .set-nav-none { margin: 0; padding: 0 10px; font-size: 13px; color: var(--t3); }
 .set-body { overflow-y: auto; min-height: 0; container: setbody / inline-size; }
-.set-content { max-width: 768px; margin: 0 auto; padding: 36px clamp(16px, 4cqi, 40px) 96px; display: flex; flex-direction: column; gap: 40px; animation: fade var(--d-panel) var(--ease-out); }
+/* settings rows are a label and its control: wider than a reading column on a big screen, never a long stretch */
+.set-content { max-width: clamp(768px, 42vw, 960px); margin: 0 auto; padding: 36px clamp(16px, 4cqi, 40px) 96px; display: flex; flex-direction: column; gap: 40px; animation: fade var(--d-panel) var(--ease-out); }
 .set-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: -8px; }
 .set-head h1 { margin: 0; display: flex; align-items: center; gap: 10px; font: 600 26px/32px var(--display); color: var(--white); letter-spacing: -0.01em; }
 .set-head p { margin: 0; color: var(--t2); font-size: 14px; }
@@ -3583,9 +3587,10 @@ details.task-lesson[open] > .tl-head { border-bottom: 1px solid var(--line); }
 .task-lesson.writing .tl-head { cursor: default; border-bottom: 1px solid var(--line); }
 .task-lesson .tl-body { max-width: 68ch; padding: 6px 24px 20px; font-size: 15px; line-height: 26px; color: var(--t1); }
 .task-lesson .tl-body h1, .task-lesson .tl-body h2, .task-lesson .tl-body h3 {
-  margin: 22px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); font: 600 16px/24px var(--display); color: var(--white); letter-spacing: 0;
+  margin: 22px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); font: 600 1.2em/1.35 var(--display); color: var(--white); letter-spacing: -0.005em;
 }
-.task-lesson .tl-body h3 { border-top: 0; padding-top: 0; margin-top: 16px; font-size: 15px; }
+/* sized from the body text, so a heading stays above it when the lesson's type grows on a wide screen */
+.task-lesson .tl-body h3 { border-top: 0; padding-top: 0; margin-top: 16px; font-size: 1.07em; }
 .task-lesson .tl-body > :first-child { margin-top: 10px; padding-top: 0; border-top: 0; }
 .task-lesson .tl-body p { margin: 0 0 12px; }
 .task-lesson .tl-body ul, .task-lesson .tl-body ol { margin: 0 0 12px; padding-left: 22px; }
@@ -3989,7 +3994,8 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .nix-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .nix-top { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px; }
 .nix-title { flex: 1; min-width: 0; text-align: center; font-size: 13px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nix-col { width: 100%; max-width: 760px; margin: 0 auto; }
+/* the chat column and the first screen's composer grow a little with the window (760px → 920px) */
+.nix-col { width: 100%; max-width: clamp(760px, 42vw, 920px); margin: 0 auto; }
 .nix-scroll { padding: 8px 24px 24px; }
 .nix-scroll .nix-col { display: flex; flex-direction: column; gap: 20px; }
 .nix-main .msg.assistant .md { font-size: 15px; line-height: 25px; }
@@ -4011,10 +4017,10 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
   .nix-hello .waychan { width: 130px; }
   .nix-hello .nix-hi-q { display: none; }
 }
-.nix-hi { margin: 0; font: 600 34px/42px var(--display); color: var(--white); letter-spacing: -0.015em; text-wrap: balance; max-width: 720px; }
+.nix-hi { margin: 0; font: 600 34px/42px var(--display); color: var(--white); letter-spacing: -0.015em; text-wrap: balance; max-width: clamp(720px, 40vw, 880px); }
 .nix-hi-q { display: block; margin-top: 6px; font: 400 17px/26px var(--sans); color: var(--t2); letter-spacing: 0; }
-.nix-hello .composer { width: 100%; max-width: 720px; padding: 0; margin-top: 6px; }
-.nix-sugg { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 720px; }
+.nix-hello .composer { width: 100%; max-width: clamp(720px, 40vw, 880px); padding: 0; margin-top: 6px; }
+.nix-sugg { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: clamp(720px, 40vw, 880px); }
 .nix-sugg .chip { height: 34px; padding: 0 14px; font-size: 13px; }
 
 /* the big box: a card with the text on top and the send button in its corner */
@@ -4289,7 +4295,8 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .lv-fig b { font: 500 28px/34px var(--figs); letter-spacing: -0.02em; color: var(--t1); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lv-fig span { font-size: 13px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lv-empty { margin: 0; font-size: 13px; color: var(--t3); }
-.lv-split { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 48px; align-items: start; }
+/* the tasks take what is left; the side column grows a little with the page and never past 440px */
+.lv-split { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 27%, 440px); gap: clamp(32px, 3cqi, 56px); align-items: start; }
 .lv-side { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .lv-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .lv-rows li { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--t2); min-width: 0; }
@@ -4312,6 +4319,9 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .drail-seg { position: absolute; top: 0; height: 34px; min-width: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--s-raised); color: var(--t2);
   font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; transition: background-color var(--d-hover) var(--ease-out), border-color var(--d-hover) var(--ease-out); }
 .drail-seg span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a block too short for a word shows no stub like "C…": its time and title are in its tooltip and label */
+.drail-seg { container-type: inline-size; }
+@container (max-width: 52px) { .drail-seg span { visibility: hidden; } }
 .drail-seg:hover { border-color: var(--line-hover); }
 .drail-seg.done { background: var(--pos-soft); color: var(--t1); }
 .drail-seg.doing { background: var(--accent-soft); border-color: var(--accent-edge); color: var(--t1); }
@@ -4416,7 +4426,6 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .lv-none span { color: var(--t3); font-size: 13px; }
 
 @media (max-width: 1100px) {
-  .lv-split { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .lv-tiles { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
@@ -4544,6 +4553,8 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .lv-nav { flex-wrap: nowrap; }
 .lv-nav .eyebrow { flex: 0 1 auto; min-width: 0; }
 .lv-nav .btn { flex: none; }
+/* one rule for the day's two columns: side by side while the tasks keep about 60ch for an open lesson beside a 280px
+   side column, whatever narrows the page: the window, the nav, the coach panel */
 @container lvpage (max-width: 900px) {
   .lv-split { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .lv-tiles { grid-template-columns: minmax(0, 1fr); }
@@ -5327,16 +5338,32 @@ html, body { overscroll-behavior: none; }
 .tring .tr-bg { fill: none; stroke: var(--line-mark); stroke-width: 2; }
 .tring .tr-fg { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray var(--d-panel) var(--ease-out); }
 .tring .tr-dot { fill: var(--accent); }
-.tring.done { display: grid; place-items: center; border-radius: 50%; background: var(--t2); color: var(--s-page); }
-.tring.done svg { animation: pop var(--d-menu) var(--spring-pop); }
+.tring .tr-disc { fill: var(--t2); }
+.tring .tr-tick { fill: none; stroke: var(--s-page); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+  transform-box: fill-box; transform-origin: center; animation: pop var(--d-menu) var(--spring-pop); }
 .task-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
 .task-meta .steps-n { color: var(--accent-text); }
 /* opened, the task is a card of its own */
 .task.open { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--s-card); box-shadow: var(--shadow-card); margin: 8px 0; }
 .task.open + .task { border-top-color: transparent; }
 .task.open > .task-row { border-radius: 16px 16px 0 0; padding-top: 14px; }
+/* inside the open card the ring keeps the same inset from the card's edge as from its top, and the body starts under the time */
+.lv-tasks .task.open > .task-row { padding-left: 15px; padding-right: 15px; }
+.lv-tasks .task.open .task-body { padding-left: 47px; padding-right: 20px; }
 .task.open > .task-row .task-title { font-weight: 600; white-space: normal; }
 .task.open .task-body { padding: 2px 20px 18px 50px; gap: 14px; }
+/* the lesson is what the open task is read for: it starts at the card's edge, is as wide as its text, and its type
+   grows with the page (15px in a narrow one, 17px on a wide screen), so the reading width grows with it */
+.task.open .task-body > .task-lesson { margin-left: -30px; width: fit-content; max-width: calc(100% + 30px); }
+.lv-page .task-lesson .tl-body { font-size: clamp(15px, 12.5px + 0.25cqi, 17px); line-height: 1.7; }
+/* a very wide day: the open task reads as two columns, the lesson on the left at its reading width and the task's
+   own parts (what to do, steps, tip, sources, files) beside it, instead of a wide empty strip right of the lesson */
+@container lvpage (min-width: 1640px) {
+  .task.open .task-body:has(> .task-lesson) { display: grid; grid-template-columns: auto minmax(260px, 1fr); grid-template-rows: repeat(7, auto) 1fr;
+    column-gap: 32px; row-gap: 0; align-items: start; grid-auto-flow: row dense; }
+  .task.open .task-body:has(> .task-lesson) > * { grid-column: 2; margin-bottom: 14px; min-width: 0; }
+  .task.open .task-body:has(> .task-lesson) > .task-lesson { grid-column: 1; grid-row: 1 / -1; margin-bottom: 0; max-width: none; }
+}
 .carried-tag { align-self: flex-start; font-size: 12px; line-height: 18px; padding: 2px 9px; border-radius: 999px; color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
 /* the steps: numbers that turn into ticks; the first one left is lit */
 .tsteps { list-style: none; margin: 0 0 0 -10px; padding: 0; display: flex; flex-direction: column; gap: 2px; }

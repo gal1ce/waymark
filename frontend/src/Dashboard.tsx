@@ -11,7 +11,7 @@ import { busyProps, useBusy } from './interact'
 export default function Dashboard({ ctx }: { ctx: Ctx }) {
   const d = useLoad(() => api.dashboard(), [ctx.version])
   return (
-    <div className="page lv-page">
+    <div className="page wide lv-page">
       <HomeLead ctx={ctx} />
       {d && (
         <div className="lv-tiles">
