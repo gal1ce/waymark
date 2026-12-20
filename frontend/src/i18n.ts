@@ -655,6 +655,7 @@ const TR = {
   'Colour': 'Renk', 'Ink': 'Mürekkep', 'Muted': 'Soluk', 'Headings': 'Başlıklar', 'A line under each heading': 'Her başlığın altına çizgi',
   '1 line could not be drawn': '1 satır çizilemedi', '3D scene': '3B sahne', 'Added to “{t}”': '“{t}” sayfasına eklendi',
   'Add the picture to a page': 'Resmi bir sayfaya ekle', 'Add to notes': 'Notlara ekle', 'A new page': 'Yeni bir sayfa',
+  'Edit scene': 'Sahneyi düzenle', '3D scene here': 'Buraya 3B sahne',
   'Answer in the chat': 'Sohbette cevapla', 'Check question': 'Kontrol sorusu', 'Copied to the notes page “{t}”': '“{t}” not sayfasına kopyalandı',
   'Copy to notes': 'Notlara kopyala', 'Explanation': 'Anlatım', 'I don’t get this step': 'Bu adımı anlamadım',
   'In the explanation “{t}”, step {k} of {n} (“{h}”) is not clear to me:': '“{t}” anlatımında {n} adımdan {k}. adımı (“{h}”) anlamadım:',

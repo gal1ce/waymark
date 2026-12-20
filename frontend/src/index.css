@@ -5507,3 +5507,8 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .ex-copy { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; background: none; border: 0; padding: 4px 0; font-size: 12.5px; cursor: pointer; }
 .ex-copy:hover { color: var(--t1); }
 @media (max-width: 520px) { .ex-nav .ex-ask { order: 3; width: 100%; margin-right: 0; justify-content: center; } }
+
+/* a 3D scene on a board (Board.tsx): a still picture in a card; its editor turns and zooms it */
+.item.scene { background: var(--s-card); padding: 0; border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; }
+.item.scene .scfig, .item.scene .scene { height: 100% !important; border-radius: 12px; }
+.look-chalk .item.scene { background: none; box-shadow: none; }

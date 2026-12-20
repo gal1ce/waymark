@@ -304,6 +304,8 @@ export type CanvasItem = { id: string; x: number; y: number; w: number; h: numbe
        *  The font of its code: 'same' the card's, or any font; unset, the typewriter one */
       math?: FontKey | 'tex' | 'same'; code?: FontKey | 'same' }
   | { type: 'graph'; fns: GraphFn[]; view?: GraphView; look?: GraphLook }
+  /** a 3D scene (scenecore.ts lines) and the way it is looked at */
+  | { type: 'scene'; src: string; cam?: { az: number; el: number; zoom?: number } }
   | { type: 'image'; src: string; caption?: string
       /** the part of the picture shown, as fractions of it (x, y from its top-left corner; w, h of its size) */
       crop?: { x: number; y: number; w: number; h: number }
