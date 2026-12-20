@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, health, insights, khan, library, llm, lessons, monitor, notes, notices, projects,
+from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, explainers, health, insights, khan, library, llm, lessons, monitor, notes, notices, projects,
                lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
@@ -1030,6 +1030,14 @@ async def test_rewrite(tid: int):
 @app.get("/api/tests")
 def tests_list():
     return db.q("SELECT id,date,kind,status,cancelled,used_sec,score,max,source,created_at FROM tests ORDER BY id DESC LIMIT 50")
+
+
+@app.get("/api/explainers/{eid}")
+def explainer_get(eid: int):
+    e = explainers.get(eid)
+    if not e:
+        raise HTTPException(404, "No such explanation.")
+    return e
 
 
 @app.get("/api/tests/{tid}")

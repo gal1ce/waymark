@@ -12,6 +12,7 @@ import { t } from './i18n'
 function title(v: View): string {
   switch (v.kind) {
     case 'test': return t('Test {n}', { n: v.id })
+    case 'explain': return t('Explanation')
     case 'khanTest': return t('Unit test')
     case 'day': return v.date ? fmtDate(v.date) : t('Today')
     case 'notes': return t('Notes')

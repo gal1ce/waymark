@@ -387,6 +387,8 @@ export type TextStyle = { font?: PageFont; size?: TextSize; talign?: TextAlign; 
 export type TextTone = 'muted' | 'accent'
 export type TextSize = 's' | 'l' | 'xl'
 export type TextAlign = 'center' | 'right' | 'justify'
+/** a step-by-step explanation the coach wrote (create_explainer); each step's text is Markdown that may hold pictures */
+export type Explainer = { id: number; title: string; convo_id: number | null; created_at: string; steps: { heading: string; text: string }[]; check: string }
 export type PageBody = { blocks: DocBlock[]; page?: PageSetup; ink?: Stroke[] } | { canvas: Board }
 export type NotePage = { id: number; title: string; kind: 'doc' | 'canvas'; topic: string; created_at: string; updated_at: string; preview?: string }
 export type NotePageFull = NotePage & { body: PageBody }
@@ -543,6 +545,7 @@ export const api = {
   rewriteTest: (id: number) => req<{ id: number }>('POST', `/tests/${id}/rewrite`),
   tests: () => req<{ id: number; date: string; kind: string; status: string; cancelled?: number; used_sec?: number; score: number | null; max: number | null }[]>('GET', '/tests'),
   test: (id: number) => req<Test>('GET', `/tests/${id}`),
+  explainer: (id: number) => req<Explainer>('GET', `/explainers/${id}`),
   startTest: (id: number) => req<Test>('POST', `/tests/${id}/start`),
   saveAnswers: (id: number, answers: Record<string, string>, trace?: QTrace) => req('PUT', `/tests/${id}/answers`, { answers, trace }),
   submit: (id: number, answers: Record<string, string>, trace?: QTrace) => req<Test>('POST', `/tests/${id}/submit`, { answers, trace }),

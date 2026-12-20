@@ -26,7 +26,9 @@ export const fixMathInMd = (md: string) => texDelims(md).replace(/\$\$[\s\S]+?\$
 export const texDelims = (md: string) => md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((part, i) => i % 2 ? part : part
   .replace(/(\$\$?)\s*\\[([]([\s\S]*?)\\[)\]]\s*\1/g, '$1$2$1')
   .replace(/\\\[([\s\S]+?)\\\]/g, (_, x: string) => `$$${x}$$`)
-  .replace(/\\\(([^\n]+?)\\\)/g, (_, x: string) => `$${x.trim()}$`)).join('')
+  .replace(/\\\(([^\n]+?)\\\)/g, (_, x: string) => `$${x.trim()}$`)
+  // $$x$$ alone on its line is a display formula; remark-math only sets it apart when the $$ are on lines of their own
+  .replace(/^([ \t]*)\$\$([^\n$]+?)\$\$[ \t]*$/gm, (_, ind: string, x: string) => `${ind}$$\n${ind}${x.trim()}\n${ind}$$`)).join('')
 
 /** Plain-text math → LaTeX. Anything that already has a LaTeX command is returned as is. */
 function toTex(src: string): string {

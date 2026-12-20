@@ -5490,3 +5490,20 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 /* a board whose view is moving (Board.tsx viewMoving): glows, chalk grain and hand-drawn wobble are left off until
    it stops, so a tablet redraws only plain paths while panning and zooming */
 .board.view-moving svg [style*="filter"], .board.view-moving svg [filter] { filter: none !important; }
+
+/* an explanation page (Explainer.tsx): one step at a time, the steps as numbered dots above it */
+.explainer .ex-title { margin-bottom: 14px; }
+.ex-dots { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 22px; }
+.ex-dot { display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 15px; border: 1px solid var(--line);
+  background: none; color: var(--t3); font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ex-dot:hover { color: var(--t1); border-color: var(--t3); }
+.ex-dot.done { color: var(--t2); border-color: var(--t3); }
+.ex-dot.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.ex-step { min-height: 200px; }
+.ex-step h2 { margin: 2px 0 10px; }
+.ex-k { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ex-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ex-nav .ex-ask { margin-right: auto; }
+.ex-copy { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; background: none; border: 0; padding: 4px 0; font-size: 12.5px; cursor: pointer; }
+.ex-copy:hover { color: var(--t1); }
+@media (max-width: 520px) { .ex-nav .ex-ask { order: 3; width: 100%; margin-right: 0; justify-content: center; } }

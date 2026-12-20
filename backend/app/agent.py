@@ -51,6 +51,18 @@ TOOLS = [
                                                        "documents": {"type": "array", "items": {"type": "integer"},
                                                                      "description": "ids of documents in the user's library to write the questions from (their notes; an exam paper sets the style); [] = none"}},
                       "required": ["topics", "count", "difficulty", "follow_of", "documents"], "additionalProperties": False}},
+    {"name": "create_explainer", "description": "Open a step-by-step explanation page beside the chat for a new idea that needs several steps "
+                                                "(it reads one step at a time, with Back/Next, an 'I don't get this step' button and the check question at the end, "
+                                                "and can be copied to the notes). Each step teaches one thing in a few sentences and usually has one picture "
+                                                "(a graph, diagram or scene block, with its title) that the text refers to. Use it when the user asks you to explain "
+                                                "a topic, or when a lesson would otherwise be one long message. Returns its link.",
+     "input_schema": {"type": "object", "properties": {"title": {"type": "string", "description": "the idea, a few words, in the reply language"},
+                                                       "steps": {"type": "array", "description": "3-10 steps in teaching order: why it exists, its parts, a small worked case, the rule, the result",
+                                                                 "items": {"type": "object", "properties": {"heading": {"type": "string"},
+                                                                                                             "text": {"type": "string", "description": "Markdown with $LaTeX$; may hold one ```graph, ```diagram or ```scene block"}},
+                                                                           "required": ["heading", "text"], "additionalProperties": False}},
+                                                       "check": {"type": "string", "description": "one check question for the end, without its answer"}},
+                      "required": ["title", "steps", "check"], "additionalProperties": False}},
     {"name": "get_test", "description": "One test question by question: the question, the user's answer, the right answer, the explanation, "
                                         "seconds spent and how often the answer was changed. Use it whenever the user talks about a test or a question "
                                         "number (\"I couldn't do 4 and 5\"): you never need to ask them which ones they got wrong.",
@@ -97,7 +109,7 @@ TOOL_LABEL = {
     "list_files": "Browsing files", "add_stuck_point": "Logging a sticking point", "resolve_stuck_point": "Closing a sticking point",
     "add_day_note": "Adding a day note", "append_coach_log": "Writing to the coach log", "update_future_day": "Re-planning a future day",
     "remember": "Saving a memory note", "create_practice_test": "Creating a practice test", "get_test": "Reading your test",
-    "get_activity": "Reading what you did", "read_document": "Reading your document",
+    "get_activity": "Reading what you did", "read_document": "Reading your document", "create_explainer": "Writing an explanation",
 }
 
 
@@ -220,6 +232,10 @@ async def run_tool(name: str, args: dict) -> str:
             spec = {**spec, "documents": docs}
         tid = make_practice_test(spec)
         return f"Created practice test #{tid} (link #/test/{tid})."
+    if name == "create_explainer":
+        from . import explainers
+        turn = _turn_tests.get()
+        return explainers.create_tool(args, turn["convo"] if turn else None)
     if name == "get_test":
         tid = int(args.get("id") or 0)
         t = (db.q1("SELECT id FROM tests WHERE id=?", (tid,)) if tid else

@@ -1465,6 +1465,13 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     if (!page || !onPreview) return
     for (const x of draft?.tests ?? []) if (!seenTests.current.has(x.id)) { seenTests.current.add(x.id); onPreview(`#/test/${x.id}`) }
   }, [draft?.tests, page, onPreview])
+  // and so does an explanation page it writes, once its link is in the reply
+  const seenExplain = useRef(new Set<string>())
+  const draftText = draft?.text ?? ''
+  useEffect(() => {
+    if (!page || !onPreview) return
+    for (const m of draftText.matchAll(/\(#\/explain\/(\d+)\)/g)) if (!seenExplain.current.has(m[1])) { seenExplain.current.add(m[1]); onPreview(`#/explain/${m[1]}`) }
+  }, [draftText, page, onPreview])
   useEffect(() => { if (page && openId != null && openId !== cid) open(openId) }, [page, openId])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!page) return
