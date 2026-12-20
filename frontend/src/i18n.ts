@@ -616,7 +616,7 @@ const TR = {
   'Pen': 'Kalem', 'Eraser': 'Silgi', 'Move the paper': 'Kâğıdı kaydır', 'Select and move': 'Seç ve taşı', 'Move the board': 'Panoyu kaydır',
   'Text card (Markdown + LaTeX)': 'Metin kartı (Markdown + LaTeX)', 'Image (or paste one)': 'Görsel (ya da yapıştır)',
   'Arrow: drag from one card to another': 'Ok: bir karttan diğerine sürükle', 'Eraser (ink and arrows)': 'Silgi (mürekkep ve oklar)',
-  'Duplicate  Ctrl D': 'Çoğalt  Ctrl D', 'Duplicate': 'Çoğalt', 'Label': 'Etiket', 'Straight': 'Düz', 'Curved': 'Eğri', 'Delete arrow': 'Oku sil',
+  'Duplicate  Ctrl D': 'Çoğalt  Ctrl D', 'Duplicate': 'Çoğalt', 'Label': 'Etiket', 'Straight': 'Düz', 'Curved': 'Eğri', 'Delete arrow': 'Oku sil', 'Reverse the arrow': 'Okun yönünü çevir', 'Tied to two cards: drag an end to move it': 'İki karta bağlı: taşımak için bir ucunu sürükle', 'Clear the page': 'Sayfayı temizle', 'Clear the page (Ctrl Z brings it back)': 'Sayfayı temizle (Ctrl Z geri getirir)', 'The page is cleared': 'Sayfa temizlendi',
   'Double-click for a text card · T text · G graph · A arrow · P pen': 'Metin kartı için çift tık · T metin · G grafik · A ok · P kalem',
   'Double-click anywhere to write.': 'Yazmak için herhangi bir yere çift tıkla.',
   'T text · G graph · I image · A arrow · P pen. Maths goes in $…$.': 'T metin · G grafik · I görsel · A ok · P kalem. Matematik $…$ içine yazılır.',

@@ -3,7 +3,7 @@ import { isTouch } from './interact'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
+  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine, ArrowLeftRight,
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
   ChartSpline, Copy, Expand, LayoutGrid, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
@@ -202,6 +202,8 @@ type Drag =
   | { k: 'erase'; start: Board; hit: boolean }
   | { k: 'arrow'; from: End; to: Pt }
   | { k: 'bend'; start: Board; id: string }
+  /** an arrow's end dragged to a new place: onto a card it ties to the card, on empty board it is a free point */
+  | { k: 'end'; start: Board; id: string; which: 'from' | 'to' }
   | { k: 'rotate'; start: Board; id: string; cx: number; cy: number }
   | { k: 'crop'; start: Board; id: string; dir: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'cropPan'; start: Board; id: string; full: Rect; r0: Rect; sx: number; sy: number }
@@ -330,6 +332,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [full, setFull] = useState<null | 'api' | 'css'>(null)
   const [fullZoom, setFullZoom] = useState(1)
   const [note, setNote] = useState<string | null>(null)   // a line over the board: how to leave, or a message the app sent
+  const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null)   // a button in that line (Undo)
   /** the board's size as last seen, and until when a change of size should keep the middle in the middle */
   const lastSize = useRef<{ w: number; h: number } | null>(null)
   /** the board's size on screen: the background layers cover exactly this */
@@ -457,6 +460,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
   const undo = () => { const p = hx.past.pop(); if (!p) return; hx.future.push(b); setB(p); onChange(p); setSel([]) }
   const redo = () => { const n = hx.future.pop(); if (!n) return; hx.past.push(b); setB(n); onChange(n) }
+  const undoNow = useRef(undo)   // for a button that outlives this render (the note's Undo)
+  undoNow.current = undo
 
   const toWorld = (cx: number, cy: number): Pt => {
     // a board inside a page is scaled with the sheet: screen pixels → the board's own pixels first
@@ -506,6 +511,19 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       strokes: b.strokes.filter((s) => !set.has(s.id)),
     })
     setSel([])
+  }
+  /** everything on the board goes (its look stays): one undo step, and the line that says so has an Undo button */
+  const clearAll = () => {
+    if (!b.items.length && !b.strokes.length && !b.arrows.length) return
+    commit({ ...b, items: [], strokes: [], arrows: [] })
+    setSel([]); setEditing(null); setCropId(null)
+    say(tr('The page is cleared'), 6000, { label: tr('Undo'), run: () => { undoNow.current(); setNote(null); setNoteAct(null) } })
+  }
+  const selectAll = () => setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id))
+  /** an arrow turned round: its head points the other way, its curve stays where it was */
+  const reverseArrows = (ids: string[]) => {
+    const set = new Set(ids)
+    commit({ ...b, arrows: b.arrows.map((a) => (set.has(a.id) ? { ...a, from: a.to, to: a.from, bend: -(a.bend ?? 0.12) || 0 } : a)) })
   }
   /** the parts named by `ids`, with the arrows whose two ends are among them */
   const partsOf = (ids: string[]): Parts => {
@@ -752,7 +770,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (mod && e.shiftKey && e.key.toLowerCase() === 'e' && mode !== 'scratch') { e.preventDefault(); setLookOpen(false); setInkOpen(false); setExp((x) => ({ ...x, area: sel.length ? 'selection' : 'all' })); setExportOpen(true); return }
     if (mod && e.key.toLowerCase() === 'c' && sel.length) { e.preventDefault(); copy(sel); return }
     if (mod && e.key.toLowerCase() === 'x' && sel.length) { e.preventDefault(); copy(sel, true); return }
-    if (mod && e.key.toLowerCase() === 'a' && mode !== 'scratch') { e.preventDefault(); setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)); return }
+    if (mod && e.key.toLowerCase() === 'a' && mode !== 'scratch') { e.preventDefault(); selectAll(); return }
     if (mod || e.altKey) return
     if (e.key === ' ') { e.preventDefault(); setSpace(true); return }
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); remove(sel); return }
@@ -777,7 +795,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (k) { e.preventDefault(); if (k === 'image') pickImage(); else setTool(k) }
   }
 
-  const say = (text: string, ms = 2600) => { setNote(text); window.setTimeout(() => setNote((n) => (n === text ? null : n)), ms) }
+  const say = (text: string, ms = 2600, act?: { label: string; run: () => void }) => {
+    setNote(text); setNoteAct(act ?? null)
+    window.setTimeout(() => setNote((n) => { if (n !== text) return n; setNoteAct(null); return null }), ms)
+  }
   /** what goes full screen: the split page when this is one of its views, else this board */
   const fullEl = () => fullHost?.current ?? box.current
   const enterFull = async () => {
@@ -1004,8 +1025,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       return
     }
     if (target.closest('.bend-handle')) { setDrag({ k: 'bend', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')! }); return }
+    const endHandle = target.closest<HTMLElement>('.end-handle')
+    if (endHandle) { setDrag({ k: 'end', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')!, which: endHandle.dataset.end as 'from' | 'to' }); return }
     const arrowId = target.closest('[data-arrow]')?.getAttribute('data-arrow')
-    if (arrowId) { setSel(e.shiftKey ? [...sel, arrowId] : [arrowId]); return }
+    if (arrowId) {
+      // an arrow is picked up like a card: its free ends move, ends tied to cards stay on them
+      const ids = sel.includes(arrowId) ? sel : e.shiftKey ? [...sel, arrowId] : [arrowId]
+      setSel(ids)
+      setDrag({ k: 'move', sx: fp.x, sy: fp.y, start: b, ids, moved: false })
+      return
+    }
     const id = cardAt(target, p)
     if (id) {
       if (editing === id) return
@@ -1222,6 +1251,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         setB({ ...drag.start, items: drag.start.items.map((i) => { if (i.id !== drag.id) return i; const { rot: _, ...rest } = i; return (deg && deg !== -180 ? { ...rest, rot: deg } : deg === -180 ? { ...rest, rot: 180 } : rest) as CanvasItem }) })
         break
       }
+      case 'end': {
+        const a = drag.start.arrows.find((x) => x.id === drag.id)
+        if (!a) return
+        const other = drag.which === 'from' ? a.to : a.from
+        const id = e.altKey ? null : itemAt(e.clientX, e.clientY)
+        // onto a card (not the one the other end is on): tied to it; elsewhere a free point
+        const end: End = id && !('item' in other && other.item === id) ? { item: id } : { x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 }
+        setB({ ...drag.start, arrows: drag.start.arrows.map((x) => (x.id === drag.id ? { ...x, [drag.which]: end } : x)) })
+        break
+      }
       case 'bend': {
         const a = drag.start.arrows.find((x) => x.id === drag.id)!
         const g = arrowGeo({ ...a, bend: 0 }, rect)
@@ -1290,7 +1329,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
       case 'erase': if (erased.current) commit(b, d.start); break
       case 'move': if (d.moved) commit(b, d.start); break
-      case 'resize': case 'bend': case 'rotate': case 'crop': case 'cropPan': commit(b, d.start); break
+      case 'resize': case 'bend': case 'rotate': case 'crop': case 'cropPan': case 'end': commit(b, d.start); break
       case 'arrow': {
         const id = itemAt(e.clientX, e.clientY)
         const to: End = id ? { item: id } : { x: d.to.x, y: d.to.y }
@@ -1464,9 +1503,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             const on = sel.includes(a.id)
             return (
               <g key={a.id} data-arrow={a.id} className={'arrow' + (on ? ' on' : '')}>
-                <path d={g.d} className="arrow-hit" />
+                {/* the line takes a touch this wide on screen, whatever the zoom */}
+                <path d={g.d} className="arrow-hit" style={{ strokeWidth: 24 / cam.z }} />
                 <ArrowView a={a} g={g} color={ink(a.color)} />
-                {on && one === a.id && tool === 'select' && <circle className="bend-handle" cx={g.mid.x} cy={g.mid.y} r={6 / cam.z} />}
+                {on && one === a.id && tool === 'select' && <>
+                  {([['from', g.a], ['to', g.b]] as const).map(([w, q]) => (
+                    <g key={w} className={'end-handle' + ('item' in a[w] ? ' tied' : '')} data-end={w}>
+                      <circle className="handle-hit" cx={q.x} cy={q.y} r={16 / cam.z} />
+                      <circle className="handle-dot" cx={q.x} cy={q.y} r={6.5 / cam.z} style={{ strokeWidth: 2 / cam.z }} />
+                    </g>
+                  ))}
+                  <g className="bend-handle">
+                    <circle className="handle-hit" cx={g.mid.x} cy={g.mid.y} r={16 / cam.z} />
+                    <circle className="handle-dot" cx={g.mid.x} cy={g.mid.y} r={6 / cam.z} style={{ strokeWidth: 2 / cam.z }} />
+                  </g>
+                </>}
               </g>
             )
           })}
@@ -1727,7 +1778,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               <span className="st-group">
                 <button className="btn ghost sm" onClick={() => setLabelEdit(selArrow.id)}>{tr('Label')}</button>
                 <button className="btn ghost sm" onClick={() => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })}>{(selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved')}</button>
+                <button className="icon-btn sm" title={tr('Reverse the arrow')} aria-label={tr('Reverse the arrow')} onClick={() => reverseArrows([selArrow.id])}><ArrowLeftRight size={14} strokeWidth={1.7} /></button>
               </span>
+              {'item' in selArrow.from && 'item' in selArrow.to && <span className="st-hint">{tr('Tied to two cards: drag an end to move it')}</span>}
             </>}
             {placeable.length > 1 && <>
               {!inkOnly && <span className="st-sep st-lead" />}
@@ -1821,7 +1874,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           <button className="tool" onClick={redo} disabled={!hx.future.length} title={tr('Redo  Ctrl Shift Z')} aria-label={tr('Redo')}><Redo2 size={17} strokeWidth={1.7} /></button>
           {mode === 'scratch'
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
-            : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
+            : sel.length || (!b.items.length && !b.strokes.length && !b.arrows.length)
+              ? <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>
+              : <button className="tool danger" onClick={clearAll} title={tr('Clear the page (Ctrl Z brings it back)')} aria-label={tr('Clear the page')}><Trash2 size={17} strokeWidth={1.7} /></button>}
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
           {turn !== 0 && (
             <button className="tool zoom mono turn-chip" onClick={() => setTurn(0)} title={tr('The view is turned {d}°: click to straighten it', { d: turn })} aria-label={tr('Straighten the view')}>
@@ -2003,7 +2058,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               item(<ChartSpline {...I} />, tr('Graph here'), () => add({ id: uid(), type: 'graph', fns: STARTER, x: Math.round(menu.at.x), y: Math.round(menu.at.y), w: 640, h: 320 }), 'G'),
               item(<ImagePlus {...I} />, tr('Image here'), () => pickImage(menu.at), 'I'),
               sep('s1'),
-              item(<SquareDashedMousePointer {...I} />, tr('Select all'), () => setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)), 'Ctrl A'),
+              item(<SquareDashedMousePointer {...I} />, tr('Select all'), selectAll, 'Ctrl A'),
               item(<Presentation {...I} />, tr('Board look…'), () => setLookOpen(true)),
               (b.items.length > 0 || b.strokes.length > 0) && item(<Expand {...I} />, tr('Fit everything in view'), fitAll, 'Shift 1'),
               (b.items.length > 0 || b.strokes.length > 0) && item(<ImageDown {...I} />, tr('Export as a picture…'), () => { setExp((x) => ({ ...x, area: 'all' })); setExportOpen(true) }, 'Ctrl Shift E'),
@@ -2012,6 +2067,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               item(<RotateCcw {...I} />, tr('Turn the view left'), () => setTurn(turn - 15), 'Shift R'),
               item(<RotateCw {...I} />, tr('Turn the view right'), () => setTurn(turn + 15), 'R'),
               turn !== 0 && item(<Compass {...I} />, tr('Straighten the view'), () => setTurn(0)),
+              (b.items.length > 0 || b.strokes.length > 0 || b.arrows.length > 0) && sep('s3'),
+              (b.items.length > 0 || b.strokes.length > 0 || b.arrows.length > 0) && item(<Trash2 {...I} />, tr('Clear the page'), clearAll, undefined, true),
             ]
             const text = selItem?.type === 'text' ? selItem : null
             return [
@@ -2029,6 +2086,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               selItem?.type === 'graph' && item(<Pencil {...I} />, tr('Edit graph'), () => setGraphEdit(selItem.id)),
               selArrow && item(<Type {...I} />, tr('Label'), () => setLabelEdit(selArrow.id)),
               selArrow && item(<MoveUpRight {...I} />, (selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved'), () => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })),
+              selArrows.length > 0 && item(<ArrowLeftRight {...I} />, tr('Reverse the arrow'), () => reverseArrows(selArrows.map((a) => a.id))),
               (text || selItem?.type === 'image' || selItem?.type === 'graph' || selArrow) && sep('s0'),
               item(<Scissors {...I} />, tr('Cut'), () => copy(sel, true), 'Ctrl X'),
               item(<Copy {...I} />, tr('Copy'), () => copy(sel), 'Ctrl C'),
@@ -2046,7 +2104,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             ]
           }}
         </BoardMenu>, overlayRoot())}
-      {note && <div className="board-note" role="status">{note}</div>}
+      {note && <div className={'board-note' + (noteAct ? ' has-act' : '')} role="status">{note}
+        {noteAct && <button className="btn ghost sm" onPointerDown={(e) => e.stopPropagation()} onClick={noteAct.run}>{noteAct.label}</button>}</div>}
       {mode === 'block' && onHeight && !full && (
         <div className="block-resize" aria-hidden onPointerDown={(e) => {
           e.stopPropagation()

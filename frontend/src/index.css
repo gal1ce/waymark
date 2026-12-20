@@ -1874,7 +1874,11 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .arrow-line { fill: none; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
 .arrow.on .arrow-line { stroke-width: 2.6; filter: drop-shadow(0 0 3px oklch(from var(--accent) l c h / 0.45)); }
 .arrow-line.preview { stroke-dasharray: 6 5; }
-.bend-handle { fill: var(--s-raised); stroke: var(--accent); stroke-width: 2; cursor: grab; pointer-events: all; }
+.bend-handle, .end-handle { cursor: grab; pointer-events: all; }
+.bend-handle .handle-dot, .end-handle .handle-dot { fill: var(--s-raised); stroke: var(--accent); }
+/* an end tied to a card: a filled dot */
+.end-handle.tied .handle-dot { fill: var(--accent); stroke: var(--s-raised); }
+.handle-hit { fill: transparent; stroke: none; }
 .marquee { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
 .arrow-label { position: absolute; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 999px; background: var(--s-raised); border: 1px solid var(--line-strong); font: italic 14px var(--serif); color: var(--t1); white-space: nowrap; cursor: pointer; }
 .arrow-label-ed { position: absolute; transform: translate(-50%, -50%); width: 160px; height: 28px; border-radius: 999px; border: 1px solid var(--accent-line); background: var(--field); text-align: center; font: italic 14px var(--serif); color: var(--t1); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -2623,6 +2627,8 @@ body .sheet.upd, body.coach-on[data-coach] .sheet.upd { inset: 0; border: 0; z-i
 @media (hover: none) { .gfig-btn { opacity: 1; } }
 .item.graph { background: none; box-shadow: none; border-radius: 10px; }
 .item.graph .gfig, .item.graph .gplot { height: 100%; }
+/* on a board the graph's Edit is in the selection toolbar (and a double click): no second one on the card */
+.item.graph .gfig-btn:not(.warn) { display: none; }
 .gx-modal { width: min(1040px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px; border-radius: var(--r-dialog); background: var(--s-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-modal); animation: modal-in var(--d-panel) var(--spring); display: flex; flex-direction: column; gap: 12px; }
 .gx-modal-h { display: flex; align-items: center; gap: 12px; }
 .gx-modal-h h2 { margin: 0; font: 600 19px/24px var(--display); color: var(--white); }
@@ -4693,6 +4699,7 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 /* selected ink: a dashed box round it */
 .stroke-sel { fill: oklch(from var(--accent) l c h / 0.06); stroke: var(--accent-edge); stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .sel-tools .st-sep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 3px; flex: none; }
+.sel-tools .st-hint { font: 12px var(--sans); color: var(--t2); padding: 0 6px; white-space: nowrap; }
 .sel-tools .st-l { font-size: 11px; color: var(--t3); margin: 0 2px 0 4px; }
 .sel-tools .btn.sm { white-space: nowrap; }
 /* a picture's caption being written */
@@ -4778,6 +4785,7 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .board-note { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 8; max-width: calc(100% - 32px); padding: 7px 14px; border-radius: 999px;
   background: var(--s-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); color: var(--t1); font: 13px var(--sans); pointer-events: none;
   animation: fade var(--d-menu) var(--ease-out); }
+.board-note.has-act { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; }
 @media (prefers-reduced-motion: reduce) { .board-note { animation: none; } }
 
 /* ---------------------------------------------------------------- a text card's own type (step 2+3) */
