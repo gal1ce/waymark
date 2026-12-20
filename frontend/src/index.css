@@ -5512,3 +5512,12 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .item.scene { background: var(--s-card); padding: 0; border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; }
 .item.scene .scfig, .item.scene .scene { height: 100% !important; border-radius: 12px; }
 .look-chalk .item.scene { background: none; box-shadow: none; }
+
+/* the scene editor's note mode (figure.tsx SceneEditor): a click on the shape asks for the note's words */
+.sc-preview { display: flex; flex-direction: column; gap: 8px; }
+.sc-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
+.sc-tip { font-size: 12.5px; }
+.sc-note { display: flex; gap: 6px; flex: 1; min-width: 240px; }
+.sc-note input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--line-strong); background: var(--s-card); color: var(--t1); font-size: 13px; }
+.scene.picking { cursor: crosshair; }
+.scene-tag.axis { font-size: 12px; color: var(--t3); }

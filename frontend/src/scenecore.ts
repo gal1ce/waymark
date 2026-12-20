@@ -1,6 +1,11 @@
 /* 3D scenes written line by line, like graphs and diagrams; Scene.tsx draws them with three.js. Coordinates are
    maths ones: x and y across, z up. Numbers may be expressions and use the block's sliders (a = 2).
 
+     box (0, 0, 0) (2, 2, 2) blue                                  a box between two opposite corners
+     sphere (0, 0, 0) 1.5                                          a ball: centre and radius
+     cylinder (0, 0, 0) (0, 0, 2) 1                                bottom centre, top centre, radius (any direction)
+     cone (0, 0, 0) (0, 0, 2) 1                                    base centre, tip, radius
+     torus (0, 0, 0) 2 0.6                                         centre, ring radius, tube radius (around z)
      surface z = sin(x) cos(y) {-3 < x < 3, -3 < y < 3} blue        z over a rectangle
      surface z = abs(gamma(x + i y)) {-4 < x < 4, -3 < y < 3, 0 < z < 6} heat   i makes it complex; z is cut to 0..6
      surface (cos u (2 + cos v), sin u (2 + cos v), sin v) {0 < u < 2pi, 0 < v < 2pi} wire    a parametric surface
@@ -15,20 +20,23 @@
      look chalk                                                    a blackboard: black ground, chalk lines
      view 30 20                                                    the camera's turn and height in degrees
 
-   Words after a shape: a colour (blue red green orange purple ink gray), wire (lines only), solid (no lines),
+   Words after a shape: a colour (blue red green orange purple ink gray), glass (see-through), wire (lines only), solid (no lines),
    heat (coloured by height), dashed, thick, res 80 (grid size of a surface). */
 
 import { compileExpr, evalNum, type Anchor } from './graphcore'
 
 export type V3 = [number, number, number]
 export type SLabel = { text: string; anchor: Anchor }
-export type SStyle = { color: string; wire?: boolean; solid?: boolean; heat?: boolean; dashed?: boolean; thick?: boolean }
+export type SStyle = { color: string; wire?: boolean; solid?: boolean; heat?: boolean; dashed?: boolean; thick?: boolean; glass?: boolean }
+export type SolidKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus'
 export type SPrim =
   /** a grid of nu × nv points, row by row (u slow, v fast); NaN where the formula has no value */
   | { t: 'surface'; nu: number; nv: number; pts: Float32Array; s: SStyle; zr?: [number, number] }
   | { t: 'line'; pts: V3[]; s: SStyle; arrow?: boolean; label?: SLabel; segs?: boolean }
   | { t: 'point'; p: V3; s: SStyle; label?: SLabel }
   | { t: 'note'; p: V3; s: SStyle; label: SLabel }
+  /** a named solid: a box between corners a and b; a sphere round a; a cylinder or cone from a to b; a torus round a (r: ring, r2: tube) */
+  | { t: 'solid'; kind: SolidKind; a: V3; b: V3; r: number; r2: number; s: SStyle; label?: SLabel }
 export type SceneLine = { prims: SPrim[]; error?: string }
 export type SceneSetup = { chalk: boolean; view?: { az: number; el: number }; lines: SceneLine[] }
 
@@ -107,6 +115,7 @@ function style(words: string[], fallback: string): { s: SStyle; res?: number; re
     if ((SCENE_COLORS as readonly string[]).includes(w)) s.color = w
     else if (w === 'wire') s.wire = true
     else if (w === 'solid') s.solid = true
+    else if (w === 'glass') s.glass = true
     else if (w === 'heat') s.heat = true
     else if (w === 'dashed') s.dashed = true
     else if (w === 'thick') s.thick = true
@@ -258,6 +267,19 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
         out.prims.push({ t: 'line', pts: pts.map((p) => point(p, vars)), s, arrow: head === 'arrow', label: lab }); continue
       }
+      if (head === 'box' || head === 'sphere' || head === 'cylinder' || head === 'cone' || head === 'torus') {
+        const { s, rest } = style(words, nextColour())
+        const ns = rest.map((w) => num(w, vars))
+        const need = head === 'box' ? [2, 0] : head === 'sphere' ? [1, 1] : head === 'torus' ? [1, 2] : [2, 1]
+        if (pts.length !== need[0] || ns.length !== need[1]) {
+          throw new Error({ box: 'box (corner) (opposite corner)', sphere: 'sphere (centre) radius', cylinder: 'cylinder (bottom centre) (top centre) radius',
+            cone: 'cone (base centre) (tip) radius', torus: 'torus (centre) ring-radius tube-radius' }[head])
+        }
+        const a = point(pts[0], vars), b = pts[1] ? point(pts[1], vars) : a
+        if ([...a, ...b, ...ns].some((x) => !Number.isFinite(x))) throw new Error('A number here has no value')
+        if (ns.some((x) => x <= 0)) throw new Error('A radius is more than 0')
+        out.prims.push({ t: 'solid', kind: head, a, b, r: ns[0] ?? 0, r2: ns[1] ?? 0, s, label: lab }); continue
+      }
       if (head === 'axes') {
         const L = restSrc ? num(restSrc.split(/\s+/)[0], vars) : 2
         const s: SStyle = { color: 'gray' }
@@ -288,7 +310,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
         continue
       }
-      throw new Error(`Unknown shape "${head}": surface, curve, point, arrow, line, note, axes, polytope`)
+      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, polytope`)
     } catch (e) {
       out.error = (e as Error).message
       out.prims = []
@@ -297,7 +319,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
   return setup
 }
 
-const STYLE_WORD = new RegExp(`^(${[...SCENE_COLORS, 'wire', 'solid', 'heat', 'dashed', 'thick', 'res', '\\d+'].join('|')})$`, 'i')
+const STYLE_WORD = new RegExp(`^(${[...SCENE_COLORS, 'wire', 'solid', 'glass', 'heat', 'dashed', 'thick', 'res', '\\d+'].join('|')})$`, 'i')
 
 function surface(src: string, vars: Record<string, number>, colour: string): SPrim {
   const names = Object.keys(vars)
@@ -344,4 +366,15 @@ function surface(src: string, vars: Record<string, number>, colour: string): SPr
     pts[(i * (n + 1) + j) * 3 + 2] = Number.isFinite(p[2]) ? p[2] : NaN
   }
   return { t: 'surface', nu: n + 1, nv: n + 1, pts, s, zr }
+}
+
+/** points on a solid's outside, for fitting the camera round it */
+export function solidPoints(p: Extract<SPrim, { t: 'solid' }>): V3[] {
+  const [ax, ay, az] = p.a, [bx, by, bz] = p.b
+  if (p.kind === 'box') { const out: V3[] = []; for (const x of [ax, bx]) for (const y of [ay, by]) for (const z of [az, bz]) out.push([x, y, z]); return out }
+  const R = p.kind === 'torus' ? p.r + p.r2 : p.r
+  const out: V3[] = []
+  const ends = p.kind === 'cylinder' || p.kind === 'cone' ? [p.a, p.b] : [p.a]
+  for (const [x, y, z] of ends) for (const dx of [-R, R]) for (const dy of [-R, R]) for (const dz of p.kind === 'torus' ? [-p.r2, p.r2] : [-R, R]) out.push([x + dx * 0.8, y + dy * 0.8, z + dz * 0.8])
+  return out
 }

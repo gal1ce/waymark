@@ -7,7 +7,7 @@
 import katex from 'katex'
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { BookPlus, ChevronLeft, ChevronRight, CircleAlert, FilePlus, Maximize2, Pause, Play, RotateCcw, WandSparkles } from 'lucide-react'
+import { BookPlus, ChevronLeft, ChevronRight, CircleAlert, FilePlus, MapPin, Maximize2, Pause, Play, RotateCcw, WandSparkles } from 'lucide-react'
 import { api, type DocBlock, type GraphFn, type GraphView, type NotePage } from './api'
 import { CodeBlock } from './CodeBlock'
 import { GraphEditor, GraphPlot } from './Graph'
@@ -292,11 +292,26 @@ export function SceneEditor({ src, cam, onSrc, onCam, onClose }: { src: string; 
   const narrow = typeof window !== 'undefined' && window.innerWidth < 760
   const [text, setText] = useState(src)
   const [box, w] = useWidth(200)
+  // notes put on the shape by hand: in note mode a click on it asks for the words, then adds a note line there
+  const [noting, setNoting] = useState(false)
+  const [spot, setSpot] = useState<{ p: [number, number, number]; side: string } | null>(null)
+  const [words, setWords] = useState('')
+  const addNote = () => {
+    if (!spot) return
+    const [x, y, z] = spot.p, w0 = words.trim().replace(/"/g, '”')
+    const line = w0 ? `note (${x}, ${y}, ${z}) "${w0}" ${spot.side}` : `point (${x}, ${y}, ${z})`
+    setText((tx) => tx.replace(/\s*$/, '') + '\n' + line)
+    setSpot(null); setWords('')
+  }
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault(); e.stopPropagation()
+      if (spot) setSpot(null); else if (noting) setNoting(false); else onClose()
+    }
     window.addEventListener('keydown', k, true)
     return () => window.removeEventListener('keydown', k, true)
-  }, [onClose])
+  }, [onClose, spot, noting])
   // the drawing follows the typing a moment later, so a half-typed line isn't drawn on every key
   const [shown, setShown] = useState(src)
   useEffect(() => { const id = window.setTimeout(() => { setShown(text); onSrc(text) }, 350); return () => window.clearTimeout(id) }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -320,18 +335,32 @@ export function SceneEditor({ src, cam, onSrc, onCam, onClose }: { src: string; 
             <details className="gx-more">
               <summary>{t('What can be drawn')}</summary>
               <ul className="sc-help">
+                <li><code>{'box (0,0,0) (2,2,2)'}</code> · <code>{'sphere (0,0,0) 1.5'}</code> · <code>{'cylinder (0,0,0) (0,0,2) 1'}</code> · <code>{'cone (0,0,0) (0,0,2) 1'}</code> · <code>{'torus (0,0,0) 2 0.5'}</code></li>
                 <li><code>{'surface z = sin(x) cos(y) {-3 < x < 3, -3 < y < 3}'}</code></li>
                 <li><code>{'surface (cos u, sin u, v) {0 < u < 2pi, 0 < v < 1} wire'}</code></li>
                 <li><code>{'curve (cos t, sin t, t/4) {0 < t < 12} red'}</code></li>
                 <li><code>{'point (0,0,1) "A" ne'}</code> · <code>{'arrow (0,0,0) (1,0,1) "$F$"'}</code> · <code>{'note (1,0,1) "here" e'}</code></li>
                 <li><code>axes 3</code> · <code>look chalk</code> · <code>view 30 20</code> · <code>polytope tesseract</code> · <code>rotate4 xw 0.5</code></li>
-                <li>{t('Words after a shape: a colour, wire, solid, heat (coloured by height), dashed, thick, res 80')}</li>
+                <li>{t('Words after a shape: a colour, glass, wire, solid, heat (coloured by height), dashed, thick, res 80')}</li>
               </ul>
             </details>
           </div>
-          <div className="dg-preview" ref={box}>
+          <div className="dg-preview sc-preview" ref={box}>
+            <div className="sc-tools">
+              <button className={'btn sm' + (noting ? ' primary' : ' ghost')} aria-pressed={noting} onClick={() => { setNoting(!noting); setSpot(null) }}>
+                <MapPin size={14} strokeWidth={1.8} />{t('Add a note')}
+              </button>
+              {noting && !spot && <span className="t3 sc-tip">{t('Click the place on the shape the note is about')}</span>}
+              {spot && (
+                <form className="sc-note" onSubmit={(e) => { e.preventDefault(); addNote() }}>
+                  <input autoFocus value={words} onChange={(e) => setWords(e.target.value)} placeholder={t('The note ($maths$ works; empty: a dot)')} aria-label={t('The note')} />
+                  <button className="btn primary sm" type="submit">{t('Add')}</button>
+                  <button className="btn ghost sm" type="button" onClick={() => setSpot(null)}>{t('Cancel')}</button>
+                </form>
+              )}
+            </div>
             <Suspense fallback={<div className="scene scene-wait" style={{ height: narrow ? 300 : 460 }} />}>
-              <SceneView src={shown} height={narrow ? 300 : 460} cam={cam} onCam={onCam} big />
+              <SceneView src={shown} height={narrow ? 300 : 460} cam={cam} onCam={onCam} big onPick={noting ? (p, side) => { setSpot({ p, side }); setWords('') } : undefined} />
             </Suspense>
           </div>
         </div>

@@ -10,7 +10,8 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { labelHtml, type Anchor } from './graphcore'
-import { readScene, type SceneSetup, type SPrim, type V3 } from './scenecore'
+import { readScene, solidPoints, type SceneSetup, type SPrim, type SStyle, type V3 } from './scenecore'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { t } from './i18n'
 
 export type SceneCam = { az: number; el: number; zoom?: number }
@@ -42,13 +43,14 @@ function heat(k: number, out: THREE.Color) {
   out.setRGB(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, THREE.SRGBColorSpace)
 }
 
-type Tag = { p: V3; text: string; anchor: Anchor; note?: boolean }
+type Tag = { p: V3; text: string; anchor: Anchor; note?: boolean; axis?: boolean; from?: V3 }
 
 function bounds(prims: SPrim[]): { c: THREE.Vector3; r: number; box: THREE.Box3 } {
   const box = new THREE.Box3(), v = new THREE.Vector3()
   const add = (x: number, y: number, z: number) => { if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) box.expandByPoint(v.set(x, y, z)) }
   for (const p of prims) {
     if (p.t === 'surface') for (let i = 0; i < p.pts.length; i += 3) add(p.pts[i], p.pts[i + 1], p.pts[i + 2])
+    else if (p.t === 'solid') solidPoints(p).forEach((q) => add(...q))
     else if (p.t === 'line') p.pts.forEach((q) => add(...q))
     else add(...p.p)
   }
@@ -73,6 +75,7 @@ function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: numb
   const add = (x: number, y: number, z: number) => { if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) corners.push(new THREE.Vector3(x, y, z)) }
   for (const p of prims) {
     if (p.t === 'surface') { const k = Math.max(1, Math.floor(p.pts.length / 3 / 1500)); for (let i = 0; i < p.pts.length; i += 3 * k) add(p.pts[i], p.pts[i + 1], p.pts[i + 2]) }
+    else if (p.t === 'solid') solidPoints(p).forEach((q) => add(...q))
     else if (p.t === 'line') { const k = Math.max(1, Math.floor(p.pts.length / 300)); p.pts.forEach((q, i) => { if (i % k === 0 || i === p.pts.length - 1) add(...q) }) }
     else add(...p.p)
   }
@@ -87,6 +90,15 @@ function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: numb
   return { c, r, dist }
 }
 
+/** a lit, slightly rough surface (see-through when glass): the look of a model on a teacher's desk */
+function meshMat(col: THREE.Color, o: { vc?: boolean; glass?: boolean; chalk?: boolean } = {}) {
+  return new THREE.MeshStandardMaterial({
+    color: o.vc ? 0xffffff : col, vertexColors: !!o.vc, side: THREE.DoubleSide, roughness: o.chalk ? 0.85 : 0.5, metalness: 0.02,
+    transparent: !!o.glass, opacity: o.glass ? 0.3 : 1, depthWrite: !o.glass,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  })
+}
+
 /** the scene's objects, and the labels to place over them */
 function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, mats: LineMaterial[]): { group: THREE.Group; tags: Tag[] } {
   const group = new THREE.Group(), tags: Tag[] = []
@@ -96,6 +108,8 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
     const c = cssColour(NAMED[name] ?? name, host)
     return chalk ? c.lerp(new THREE.Color('#ffffff'), 0.3) : c
   }
+  /** a colour's edge: darker on paper, lighter on a blackboard */
+  const edgeOf = (c: THREE.Color) => (chalk ? c.clone().lerp(new THREE.Color('#ffffff'), 0.45) : c.clone().multiplyScalar(0.45))
   const lineMat = (col: THREE.Color, width: number, dashed?: boolean, alpha = 1) => {
     const m = new LineMaterial({ color: col, linewidth: width, dashed: !!dashed, dashSize: size * 0.05, gapSize: size * 0.035, transparent: alpha < 1, opacity: alpha, worldUnits: false })
     mats.push(m)
@@ -107,7 +121,61 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
     if (mat.dashed) l.computeLineDistances()
     return l
   }
+  const Y = new THREE.Vector3(0, 1, 0)
+  /** an arrow as an object: a round shaft and a cone, lit like the rest (a vector, a force, a velocity) */
+  const arrow3d = (a: THREE.Vector3, b: THREE.Vector3, col: THREE.Color, thick: boolean, fine: boolean) => {
+    const dir = b.clone().sub(a), len = dir.length()
+    if (len < 1e-9) return
+    dir.normalize()
+    const rad = size * (fine ? 0.006 : 0.0105) * (thick ? 1.6 : 1)
+    const h = Math.min(size * (fine ? 0.07 : 0.11), len * 0.4), hr = rad * (fine ? 3.2 : 2.7)
+    const mat = meshMat(col, { chalk })
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len - h * 0.95, 20), mat)
+    shaft.quaternion.setFromUnitVectors(Y, dir)
+    shaft.position.copy(a).addScaledVector(dir, (len - h * 0.95) / 2)
+    const head = new THREE.Mesh(new THREE.ConeGeometry(hr, h, 28), mat)
+    head.quaternion.setFromUnitVectors(Y, dir)
+    head.position.copy(b).addScaledVector(dir, -h / 2)
+    group.add(shaft, head)
+  }
+  /** a solid with its edges drawn crisp (the creases, not every triangle) */
+  const withEdges = (geo: THREE.BufferGeometry, mesh: THREE.Mesh, col: THREE.Color, st: SStyle) => {
+    if (!st.wire) group.add(mesh)
+    const eg = new LineSegmentsGeometry().fromEdgesGeometry(new THREE.EdgesGeometry(geo, 28))
+    const l = new LineSegments2(eg, lineMat(st.wire ? col : edgeOf(col), st.wire ? 1.6 : 1.4, st.dashed))
+    l.position.copy(mesh.position); l.quaternion.copy(mesh.quaternion)
+    if (st.wire) {
+      const wg = new LineSegmentsGeometry().fromWireframeGeometry(new THREE.WireframeGeometry(geo))
+      const w = new LineSegments2(wg, lineMat(col, 1, false, 0.55))
+      w.position.copy(mesh.position); w.quaternion.copy(mesh.quaternion)
+      group.add(w)
+    }
+    if (!st.solid || st.wire) group.add(l)
+  }
   for (const line of setup.lines) for (const p of line.prims) {
+    if (p.t === 'solid') {
+      const col = colourOf(p.s.color), A = new THREE.Vector3(...p.a), B = new THREE.Vector3(...p.b)
+      let geo: THREE.BufferGeometry, at = A.clone(), top: THREE.Vector3
+      const turnTo = (m: THREE.Object3D) => { const d = B.clone().sub(A); if (d.lengthSq() > 1e-12) m.quaternion.setFromUnitVectors(Y, d.normalize()) }
+      if (p.kind === 'box') {
+        geo = new THREE.BoxGeometry(Math.abs(B.x - A.x) || 1e-3, Math.abs(B.y - A.y) || 1e-3, Math.abs(B.z - A.z) || 1e-3)
+        at = A.clone().add(B).multiplyScalar(0.5); top = new THREE.Vector3(at.x, at.y, Math.max(A.z, B.z))
+      } else if (p.kind === 'sphere') {
+        geo = new THREE.SphereGeometry(p.r, 72, 48); top = A.clone().add(new THREE.Vector3(0, 0, p.r))
+      } else if (p.kind === 'torus') {
+        geo = new THREE.TorusGeometry(p.r, p.r2, 48, 120); top = A.clone().add(new THREE.Vector3(p.r, 0, p.r2))
+      } else {
+        const len = A.distanceTo(B)
+        geo = new THREE.CylinderGeometry(p.kind === 'cone' ? 0 : p.r, p.r, len, 96, 1, false)
+        at = A.clone().add(B).multiplyScalar(0.5); top = B.clone()
+      }
+      const mesh = new THREE.Mesh(geo, meshMat(col, { glass: p.s.glass, chalk }))
+      mesh.position.copy(at)
+      if (p.kind === 'cylinder' || p.kind === 'cone') turnTo(mesh)
+      withEdges(geo, mesh, col, p.s)
+      if (p.label) tags.push({ p: [top.x, top.y, top.z], text: p.label.text, anchor: p.label.anchor })
+      continue
+    }
     if (p.t === 'surface') {
       const { nu, nv, pts } = p
       const pos = new Float32Array(pts.length)
@@ -135,20 +203,19 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
           for (let k = 0; k < nu * nv; k++) { heat((pos[k * 3 + 2] - lo) / Math.max(1e-9, hi - lo), c); cols.set([c.r, c.g, c.b], k * 3) }
           g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); vc = true
         }
-        const m = new THREE.MeshPhongMaterial({ color: vc ? 0xffffff : col, vertexColors: vc, side: THREE.DoubleSide, shininess: 40, specular: 0x222222,
-          transparent: true, opacity: 0.92, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
-        group.add(new THREE.Mesh(g, m))
+        group.add(new THREE.Mesh(g, meshMat(col, { vc, glass: p.s.glass, chalk })))
       }
       if (!p.s.solid) {
-        // the grid's lines: every one on a wire surface, about twenty each way on a filled one
-        const step = p.s.wire ? Math.max(1, Math.round((nu - 1) / 40)) : Math.max(1, Math.round((nu - 1) / 20))
+        // the grid: every line of a wire surface; on a filled one a light grid of about a dozen lines each way, enough
+        // to read the shape's bend without hiding its colour
+        const step = p.s.wire ? Math.max(1, Math.round((nu - 1) / 40)) : Math.max(1, Math.round((nu - 1) / 12))
         const pairs: number[] = []
         const seg = (a: number, b: number) => { if (ok[a] && ok[b]) pairs.push(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]) }
         for (let i = 0; i < nu; i += step) for (let j = 0; j < nv - 1; j++) seg(i * nv + j, i * nv + j + 1)
         for (let j = 0; j < nv; j += step) for (let i = 0; i < nu - 1; i++) seg(i * nv + j, (i + 1) * nv + j)
         if (pairs.length) {
-          const wc = p.s.wire ? col : p.s.heat ? ink.clone() : col.clone().multiplyScalar(chalk ? 1.25 : 0.6)
-          group.add(segs(pairs, lineMat(wc, p.s.wire ? 1.4 : 1, false, p.s.wire ? 1 : 0.45)))
+          const wc = p.s.wire ? col : p.s.heat ? (chalk ? ink.clone() : new THREE.Color('#1d2333')) : edgeOf(col)
+          group.add(segs(pairs, lineMat(wc, p.s.wire ? 1.4 : 0.9, false, p.s.wire ? 1 : 0.3)))
         }
       }
       continue
@@ -156,36 +223,47 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
     if (p.t === 'line') {
       const col = colourOf(p.s.color)
       const P = p.pts.map((q) => new THREE.Vector3(...q))
-      let tip: { at: THREE.Vector3; dir: THREE.Vector3 } | null = null
-      if (p.arrow && P.length >= 2) {
-        const a = P[P.length - 2], b = P[P.length - 1], dir = b.clone().sub(a)
-        const len = dir.length()
-        if (len > 1e-9) {
-          dir.normalize()
-          const h = Math.min(size * 0.07, len * 0.4)
-          tip = { at: b.clone(), dir }
-          P[P.length - 1] = b.clone().addScaledVector(dir, -h * 0.9)
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(h * 0.36, h, 18), new THREE.MeshBasicMaterial({ color: col }))
-          cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
-          cone.position.copy(b).addScaledVector(dir, -h / 2)
-          group.add(cone)
+      const fine = p.s.color === 'gray' && !!p.arrow   // the axes: thin, quiet, out of the way
+      let tip: THREE.Vector3 | null = null
+      if (p.arrow && P.length === 2 && !fine) {
+        arrow3d(P[0], P[1], col, !!p.s.thick, false)
+        tip = P[1]
+      } else {
+        if (p.arrow && P.length >= 2) {
+          const a = P[P.length - 2], b = P[P.length - 1], dir = b.clone().sub(a), len = dir.length()
+          if (len > 1e-9) {
+            dir.normalize()
+            const h = Math.min(size * 0.06, len * 0.3)
+            tip = b.clone()
+            P[P.length - 1] = b.clone().addScaledVector(dir, -h * 0.9)
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(h * 0.3, h, 24), meshMat(col, { chalk }))
+            cone.quaternion.setFromUnitVectors(Y, dir)
+            cone.position.copy(b).addScaledVector(dir, -h / 2)
+            group.add(cone)
+          }
+        }
+        const finite = (q: THREE.Vector3) => Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z)
+        if (!p.segs && !p.s.dashed && P.length > 2 && P.every(finite)) {
+          // a curve in space as a tube: it has depth and light like the surface it runs on
+          const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P), Math.min(600, P.length * 2), size * 0.006 * (p.s.thick ? 1.7 : 1), 10, false)
+          group.add(new THREE.Mesh(tube, meshMat(col, { chalk })))
+        } else {
+          const pairs: number[] = []
+          if (p.segs) P.forEach((q) => pairs.push(q.x, q.y, q.z))
+          else for (let i = 0; i + 1 < P.length; i++) if (finite(P[i]) && finite(P[i + 1])) pairs.push(P[i].x, P[i].y, P[i].z, P[i + 1].x, P[i + 1].y, P[i + 1].z)
+          if (pairs.length) group.add(segs(pairs, lineMat(col, p.s.thick ? 3.5 : fine ? 1.2 : p.segs ? 1.6 : 2.2, p.s.dashed, fine ? 0.8 : 1)))
         }
       }
-      const pairs: number[] = []
-      if (p.segs) P.forEach((q) => pairs.push(q.x, q.y, q.z))
-      else for (let i = 0; i + 1 < P.length; i++) {
-        if ([P[i], P[i + 1]].every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z))) pairs.push(P[i].x, P[i].y, P[i].z, P[i + 1].x, P[i + 1].y, P[i + 1].z)
-      }
-      if (pairs.length) group.add(segs(pairs, lineMat(col, p.s.thick ? 4 : p.segs ? 1.6 : 2.4, p.s.dashed)))
       if (p.label) {
         // an arrow's label at its tip, a segment's at its middle, a curve's at its end
-        const v = tip ? tip.at : p.pts.length === 2 ? new THREE.Vector3(...p.pts[0]).lerp(new THREE.Vector3(...p.pts[1]), 0.5) : new THREE.Vector3(...p.pts[p.pts.length - 1])
-        tags.push({ p: [v.x, v.y, v.z], text: p.label.text, anchor: p.label.anchor })
+        const v = tip ?? (p.pts.length === 2 ? new THREE.Vector3(...p.pts[0]).lerp(new THREE.Vector3(...p.pts[1]), 0.5) : new THREE.Vector3(...p.pts[p.pts.length - 1]))
+        const from = tip && P.length >= 2 ? new THREE.Vector3(...p.pts[p.pts.length - 2]) : null
+        tags.push({ p: [v.x, v.y, v.z], text: p.label.text, anchor: p.label.anchor, axis: fine, ...(from ? { from: [from.x, from.y, from.z] as V3 } : {}) })
       }
       continue
     }
     const col = colourOf(p.s.color)
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(size * (p.t === 'note' ? 0.018 : 0.025), 16, 12), new THREE.MeshBasicMaterial({ color: col }))
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(size * (p.t === 'note' ? 0.016 : 0.022), 20, 14), meshMat(col, { chalk }))
     dot.position.set(...p.p)
     group.add(dot)
     if (p.label) tags.push({ p: p.p, text: p.label.text, anchor: p.label.anchor, note: p.t === 'note' })
@@ -206,8 +284,10 @@ function disposeGroup(g: THREE.Object3D) {
 
 /** The scene at a size. `src` is the scene's lines (sliders already set). Dragging turns it unless `still`;
  *  on a touch screen a scene in the flow of a page turns only sideways, so the page still scrolls through it. */
-export default function SceneView({ src, height, cam, onCam, still, big }: {
+export default function SceneView({ src, height, cam, onCam, still, big, onPick }: {
   src: string; height: number; cam?: SceneCam; onCam?: (c: SceneCam) => void
+  /** set: a click (not a drag) on the shape gives the point it hit, and the side of the picture it is on */
+  onPick?: (p: V3, side: Anchor) => void
   /** a picture of the scene (a card on a board, a page being read): it doesn't turn */
   still?: boolean
   /** shown on its own (enlarged): the wheel zooms and a finger turns it any way */
@@ -220,6 +300,8 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
   const [live, setLive] = useState(false)
   const [shot, setShot] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
+  // a context the browser took back while the scene was on screen (too many at once) is made again, a few times at most
+  const [again, setAgain] = useState(0)
   const setup = useMemo(() => readScene(src), [src])
   const chalk = setup.chalk
   const view = useRef<SceneCam>({ ...SCENE_CAM, ...setup.view, ...cam })
@@ -248,29 +330,40 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
     let r: THREE.WebGLRenderer
     try { r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }) } catch { setFailed(true); return }
     r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    r.toneMapping = THREE.NeutralToneMapping
     r.domElement.className = 'scene-canvas'
     el.prepend(r.domElement)
     const scene = new THREE.Scene()
+    // soft light from all round (a room's reflections) and a key light over the viewer's shoulder: shapes read by
+    // their shading, the way a model on a desk does
+    const pm = new THREE.PMREMGenerator(r)
+    const env = pm.fromScene(new RoomEnvironment(), 0.04).texture
+    pm.dispose()
+    scene.environment = env
+    scene.environmentIntensity = 0.75
     const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000)
     camera.up.set(0, 0, 1)
     scene.add(camera)
-    scene.add(new THREE.AmbientLight(0xffffff, 1.4))
-    const sun = new THREE.DirectionalLight(0xffffff, 1.8)
-    sun.position.set(2, 3, 4)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 0.5))
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5)
+    sun.position.set(-1.5, 2.5, 3)
     camera.add(sun)
     three.current = { r, scene, camera, group: null, mats: [], fit: { c: new THREE.Vector3(), r: 2, dist: 8 } }
-    const lost = (e: Event) => { e.preventDefault(); setFailed(true) }
+    const lost = (e: Event) => { e.preventDefault(); setAgain((n) => (n < 3 ? n + 1 : n)) }
     r.domElement.addEventListener('webglcontextlost', lost)
     return () => {
       const th = three.current
+      // giving the context back on purpose is not a loss to report
+      r.domElement.removeEventListener('webglcontextlost', lost)
       if (th) {
         try { setShot(th.r.domElement.toDataURL('image/png')) } catch { /* a lost context has no picture */ }
         if (th.group) disposeGroup(th.group)
+        env.dispose()
         th.r.dispose(); th.r.forceContextLoss(); th.r.domElement.remove()
       }
       three.current = null
     }
-  }, [live])
+  }, [live, again])
 
   // what to draw: rebuilt when the lines (or the theme's ink) change
   useEffect(() => {
@@ -294,7 +387,7 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
     tagsRef.current = tags
     setTags(tags)
     redraw.current()
-  }, [setup, chalk, live]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [setup, chalk, live, again]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // drawing once: the camera from the view, the canvas, then the labels where their points landed
   redraw.current = () => {
@@ -315,6 +408,7 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
     const tb = tagBox.current, svg = leaders.current
     if (!tb || !svg) return
     const q = new THREE.Vector3()
+    const placed: { l: number; t: number; r: number; b: number }[] = []
     tagsRef.current.forEach((g, i) => {
       const node = tb.children[i] as HTMLElement | undefined
       const ln = svg.children[i] as SVGLineElement | undefined
@@ -322,19 +416,38 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
       q.set(...g.p).project(camera)
       const behind = q.z > 1
       const x = (q.x + 1) / 2 * w, y = (1 - q.y) / 2 * height
-      const [dx, dy] = DIRS[g.anchor] ?? DIRS.ne
-      const off = g.note ? 46 : 9
+      let [dx, dy] = DIRS[g.anchor] ?? DIRS.ne
+      if (g.from) {
+        // an arrow's label goes on past its tip, the way the arrow points on screen, so it never sits on the head
+        const f = new THREE.Vector3(...g.from).project(camera)
+        const sx = (q.x - f.x) * w, sy = -(q.y - f.y) * height, L = Math.hypot(sx, sy)
+        if (L > 1) { dx = sx / L; dy = sy / L }
+      }
+      const off = g.note ? 46 : g.axis ? 16 : g.from ? 12 : 9
       const bx = x + dx * off, by = y + dy * off
       node.style.visibility = behind ? 'hidden' : 'visible'
       // the label on its side of the spot, but kept inside the picture (a note near the edge slides back in)
       const ow = node.offsetWidth, oh = node.offsetHeight
       const left = Math.max(4, Math.min(w - ow - 4, dx > 0.1 ? bx : dx < -0.1 ? bx - ow : bx - ow / 2))
-      const top = Math.max(4, Math.min(height - oh - 4, dy > 0.1 ? by : dy < -0.1 ? by - oh : by - oh / 2))
+      let top = Math.max(4, Math.min(height - oh - 4, dy > 0.1 ? by : dy < -0.1 ? by - oh : by - oh / 2))
+      const top0 = top
+      // a label never covers another one: it moves down (or up near the bottom) until it is clear
+      if (!behind) {
+        const down = top + oh < height * 0.8
+        for (let k = 0; k < 8; k++) {
+          const hit = placed.find((o) => left < o.r + 4 && left + ow > o.l - 4 && top < o.b + 4 && top + oh > o.t - 4)
+          if (!hit) break
+          top = down ? hit.b + 6 : hit.t - oh - 6
+        }
+        top = Math.max(4, Math.min(height - oh - 4, top))
+      }
+      if (!behind) placed.push({ l: left, t: top, r: left + ow, b: top + oh })
       node.style.left = left + 'px'; node.style.top = top + 'px'
       if (ln) {
         ln.setAttribute('x1', String(x)); ln.setAttribute('y1', String(y))
         ln.setAttribute('x2', String(Math.max(left, Math.min(left + ow, bx)))); ln.setAttribute('y2', String(Math.max(top, Math.min(top + oh, by))))
-        ln.style.visibility = g.note && !behind ? 'visible' : 'hidden'
+        // a note always has its leader; a label gets one when it had to move off its spot
+        ln.style.visibility = (g.note || Math.abs(top - top0) > 1) && !behind ? 'visible' : 'hidden'
       }
     })
   }
@@ -351,9 +464,23 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
     commit.current = window.setTimeout(() => onCam?.({ az: Math.round(nv.az), el: Math.round(nv.el), ...(nv.zoom && Math.abs(nv.zoom - 1) > 0.01 ? { zoom: +nv.zoom.toFixed(2) } : {}) }), 300)
   }
   const spread = () => { const p = [...touch.current.values()]; return p.length >= 2 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 }
+  const downAt = useRef<{ x: number; y: number } | null>(null)
+  const pick = (e: React.PointerEvent) => {
+    const th = three.current, el = box.current
+    if (!onPick || !th?.group || !el) return
+    const r = el.getBoundingClientRect()
+    const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -((e.clientY - r.top) / r.height) * 2 + 1
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(new THREE.Vector2(nx, ny), th.camera)
+    const hit = ray.intersectObjects(th.group.children.filter((o) => (o as THREE.Mesh).isMesh), false)[0]
+    if (!hit) return
+    const k = (v: number) => Math.round(v * 100) / 100
+    onPick([k(hit.point.x), k(hit.point.y), k(hit.point.z)], (nx > 0.2 ? 'nw' : 'ne') as Anchor)
+  }
   const handlers = still ? {} : {
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button !== 0) return
+      downAt.current = { x: e.clientX, y: e.clientY }
       e.stopPropagation()
       e.currentTarget.setPointerCapture(e.pointerId)
       touch.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
@@ -373,6 +500,9 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
       moved({ ...s.v, az: s.v.az - dx * 0.5, el: level ? s.v.el : Math.max(-89, Math.min(89, s.v.el + dy * 0.4)) })
     },
     onPointerUp: (e: React.PointerEvent) => {
+      const d = downAt.current
+      if (d && touch.current.size === 1 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) pick(e)
+      downAt.current = null
       touch.current.delete(e.pointerId)
       start.current = touch.current.size ? { v: { ...view.current }, d: undefined } : null
       if (touch.current.size === 1) { const [id, p] = [...touch.current.entries()][0]; touch.current.set(id, p) }
@@ -382,13 +512,13 @@ export default function SceneView({ src, height, cam, onCam, still, big }: {
   }
   const html = useMemo(() => tags.map((g) => labelHtml(g.text, katexHtml)), [tags])
   return (
-    <div className={'scene' + (chalk ? ' chalk' : '') + (still ? ' still' : '') + (big ? ' big' : '')} ref={box} style={{ height }} role="img"
+    <div className={'scene' + (chalk ? ' chalk' : '') + (still ? ' still' : '') + (big ? ' big' : '') + (onPick ? ' picking' : '')} ref={box} style={{ height }} role="img"
       aria-label={t('3D scene')} {...handlers}>
       {!three.current && shot && <img className="scene-shot" src={shot} alt="" draggable={false} />}
       {failed && <div className="scene-fail">{t('This device could not draw the 3D scene')}</div>}
       <svg ref={leaders} className="scene-leaders" width={w} height={height}>{tags.map((_, i) => <line key={i} />)}</svg>
       <div ref={tagBox} className="scene-tags">
-        {tags.map((g, i) => <span key={i} className={'scene-tag' + (g.note ? ' note' : '')} dangerouslySetInnerHTML={{ __html: html[i] }} />)}
+        {tags.map((g, i) => <span key={i} className={'scene-tag' + (g.note ? ' note' : '') + (g.axis ? ' axis' : '')} dangerouslySetInnerHTML={{ __html: html[i] }} />)}
       </div>
     </div>
   )
