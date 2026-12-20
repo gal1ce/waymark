@@ -159,7 +159,7 @@ export function Picture({ kind, src }: { kind: PicKind; src: string }) {
     if (kind === 'diagram') return <DiagramSvg src={shownText} cam={cam ?? (flat ? CAM_FLAT : CAM_3D)} width={w} height={h} onCam={flat || still ? undefined : setCam} />
     return (
       <Suspense fallback={<div className="scene scene-wait" style={{ height: h }} />}>
-        <SceneView src={shownText} height={h} cam={scam} onCam={setScam} still={still} />
+        <SceneView src={shownText} height={h} cam={scam} onCam={setScam} still={still} title={meta.title} />
       </Suspense>
     )
   }

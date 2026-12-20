@@ -17,7 +17,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { t } from './i18n'
+import { t, useLang } from './i18n'
 
 export type SceneCam = { az: number; el: number; zoom?: number }
 export const SCENE_CAM: SceneCam = { az: 35, el: 24 }
@@ -71,12 +71,13 @@ type Fit = { c: THREE.Vector3; r: number; dist: number }
 /** where the camera stands so the scene fills most of the view: the corners
  *  of its points are projected (seen from the scene's first view) and the distance scaled until the widest one sits at the edge (a sphere round the
  *  scene is too loose for most shapes) */
-function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: number, from: SceneCam, room: [number, number] = [0.8, 0.8]): Fit {
+function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: number, from: SceneCam, room: [number, number] = [0.8, 0.8], whole = false): Fit {
   const { c, r } = bounds(prims)
   const cam = camera.clone()
   cam.aspect = aspect
   const az = (from.az * Math.PI) / 180, el = (from.el * Math.PI) / 180
   const dir = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el))
+  cam.clearViewOffset()
   let dist = r / Math.sin((cam.fov * Math.PI) / 360)
   // the shape's own points (a surface's every few), not its box: a box's corners stick out past most shapes
   const corners: THREE.Vector3[] = []
@@ -87,7 +88,7 @@ function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: numb
     else if (p.t === 'line') { const k = Math.max(1, Math.floor(p.pts.length / 300)); p.pts.forEach((q, i) => { if (i % k === 0 || i === p.pts.length - 1) add(...q) }) }
     else if (p.t === 'text') continue
     else if (p.t === 'beam') { add(...p.a); add(...p.b) }
-    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * 0.75, y + dy * p.out * 0.75, z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
+    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * (whole ? 0.92 : 0.75), y + dy * p.out * (whole ? 0.92 : 0.75), z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
     else add(...p.p)
   }
   for (let pass = 0; pass < 3 && corners.length; pass++) {
@@ -533,9 +534,46 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
   return { group, tags }
 }
 
-/** wide enough for a board: notes in columns either side of the shape, with curved arrows to their spots */
-const BOARD_W = 560
-const isBoard = (w: number, prims: SPrim[]) => w >= BOARD_W && prims.some((p) => p.t === 'note' || p.t === 'text')
+/** A wide scene with notes is laid out as a blackboard, as a teacher fills one: the shape on the left, its notes in a
+ *  column beside it with short arrows to their spots, and, when there are words tied to no point, the board itself on
+ *  the right under a title. Fractions of the width; null when the scene is drawn plainly. */
+type Board = { mx: number; room: number; cx: number; cw: number; px: number } | null
+const BOARD_W = 640
+function boardOf(w: number, prims: SPrim[]): Board {
+  if (w < BOARD_W || !prims.some((p) => p.t === 'note' || p.t === 'text')) return null
+  const panel = prims.some((p) => p.t === 'text')
+  // shape centre and its share of the half-width; the notes' column; the board's left edge
+  return panel ? { mx: 0.215, room: 0.33, cx: 0.415, cw: 0.2, px: 0.635 } : { mx: 0.3, room: 0.52, cx: 0.6, cw: 0.37, px: 1 }
+}
+const boardKey = (b: Board) => (b ? `${b.mx}` : '')
+
+/** A note's words as a board shows them: its **heading**, its formulas large, the rest small. A short bit of words
+ *  right after a formula (a unit, a comma) stays on the formula's line. Off a board the parts run on as one line. */
+function noteHtml(text: string, render: (tex: string) => string): string {
+  const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const m = /^\s*\*\*(.+?)\*\*\s*([\s\S]*)$/.exec(text)
+  const head = m ? `<span class="bh">${esc(m[1])}</span>` : ''
+  const parts = (m ? m[2] : text).split('$')
+  let out = '', open = false
+  for (let i = 0; i < parts.length; i++) {
+    const x = parts[i]
+    if (i % 2) {
+      const big = x.trim().length > 5 && /=|\\approx|\\propto|\\[dt]?frac|\\sqrt|\\int|\\sum/.test(x)
+      if (big) { out += `<span class="bf">${render(x)}`; open = true; continue }
+      out += render(x)
+    } else {
+      if (open) {
+        // a unit or a comma right after the formula ("$r_s \approx 3$ km,") stays on its line; words go below it
+        const keep = /^\s*(?:[,.;:]|\S{1,3}(?:[,.;:]|(?=\s*$)))/.exec(x)?.[0] ?? ''
+        out += esc(keep) + '</span>'; open = false
+        const rest = x.slice(keep.length)
+        if (rest.trim()) out += `<span class="bs">${esc(rest)}</span>`
+      } else if (x.trim()) out += `<span class="bs">${esc(x)}</span>`
+    }
+  }
+  if (open) out += '</span>'
+  return head + out
+}
 
 const DIRS: Record<Anchor, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0], ne: [0.75, -0.75], nw: [-0.75, -0.75], se: [0.75, 0.75], sw: [-0.75, 0.75], c: [0, 0] }
 
@@ -550,8 +588,10 @@ function disposeGroup(g: THREE.Object3D) {
 
 /** The scene at a size. `src` is the scene's lines (sliders already set). Dragging turns it unless `still`;
  *  on a touch screen a scene in the flow of a page turns only sideways, so the page still scrolls through it. */
-export default function SceneView({ src, height, cam, onCam, still, big, onPick }: {
+export default function SceneView({ src, height, cam, onCam, still, big, onPick, title }: {
   src: string; height: number; cam?: SceneCam; onCam?: (c: SceneCam) => void
+  /** the picture's title: written at the head of the board when the scene is laid out as one */
+  title?: string
   /** set: a click (not a drag) on the shape gives the point it hit, and the side of the picture it is on */
   onPick?: (p: V3, side: Anchor) => void
   /** a picture of the scene (a card on a board, a page being read): it doesn't turn */
@@ -575,6 +615,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
   const redraw = useRef<() => void>(() => {})
   const tagsRef = useRef<Tag[]>([])
   const [tags, setTags] = useState<Tag[]>([])
+  const titleEl = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const el = box.current
@@ -642,12 +683,12 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     // the camera is fitted to the shape once: moving a slider or playing an animation changes only numbers,
     // and refitting on every frame would make the scene swim
     const shape = src.split('\n').filter((l) => !/^\s*[a-zA-Zα-ω](?:_\w+)?\s*=\s*[^{}]*$/.test(l) || /^\s*[xyz]\s*=/.test(l)).join('\n')
-    const board = isBoard(w, prims)
-    if (fitFor.current !== shape + board || !th.fitted) {
-      // on a board the shape keeps to the middle and leaves the sides to its notes
-      th.fit = fitCamera(prims, th.camera, w / height, view.current, board ? [0.46, 0.84] : [0.8, 0.8])
+    const board = boardOf(w, prims)
+    if (fitFor.current !== shape + boardKey(board) || !th.fitted) {
+      // on a board the shape keeps to its own part of the picture and leaves the rest to the notes and the board
+      th.fit = fitCamera(prims, th.camera, w / height, view.current, board ? [board.room, 0.8] : [0.8, 0.8], !!board)
       th.fitted = true
-      fitFor.current = shape + board
+      fitFor.current = shape + boardKey(board)
     }
     const fit = th.fit
     th.mats = []
@@ -661,7 +702,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     tagsRef.current = tags
     setTags(tags)
     redraw.current()
-  }, [setup, chalk, live, again, isBoard(w, setup.lines.flatMap((l) => l.prims))]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [setup, chalk, live, again, boardKey(boardOf(w, setup.lines.flatMap((l) => l.prims)))]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // drawing once: the camera from the view, the canvas, then the labels where their points landed
   redraw.current = () => {
@@ -674,6 +715,10 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     camera.position.set(fit.c.x + dist * Math.cos(el) * Math.cos(az), fit.c.y + dist * Math.cos(el) * Math.sin(az), fit.c.z + dist * Math.sin(el))
     camera.near = dist / 100; camera.far = Math.max(dist * 10, fit.r * 40)
     camera.lookAt(fit.c)
+    // on a board the shape is drawn left of the middle: the picture is the same, moved over
+    const shift = boardOf(w, setup.lines.flatMap((l) => l.prims))
+    if (shift) camera.setViewOffset(w, height, (0.5 - shift.mx) * w, 0, w, height)
+    else camera.clearViewOffset()
     camera.updateProjectionMatrix()
     r.setSize(w, height, false)
     r.domElement.style.width = w + 'px'; r.domElement.style.height = height + 'px'
@@ -695,8 +740,10 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     if (!tb || !svg) return
     const q = new THREE.Vector3()
     const placed: { l: number; t: number; r: number; b: number }[] = []
-    const board = w >= BOARD_W && tagsRef.current.some((g) => g.note)
-    tb.parentElement?.classList.toggle('board', board)
+    const bd = boardOf(w, setup.lines.flatMap((l) => l.prims)), board = !!bd
+    const root = tb.parentElement, ttl = titleEl.current
+    root?.classList.toggle('board', board)
+    root?.classList.toggle('panel', !!bd && bd.px < 1)
     // a note's leader: a gentle curve from the words to the spot, with an open arrowhead there (as drawn in chalk)
     const curve = (x1: number, y1: number, x2: number, y2: number, bend: number, head: boolean) => {
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, L = Math.hypot(x2 - x1, y2 - y1) || 1
@@ -708,50 +755,64 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
       }
       return d
     }
-    if (board) {
-      // the board: notes in a column on the side of the shape their spot is on, each at its spot's height where it can,
-      // never over the shape; free words under the notes on the right
-      const colW = Math.round(Math.min(300, w * 0.27))
-      const cols: { left: typeof tagsRef.current; right: typeof tagsRef.current } = { left: [], right: [] }
+    if (bd) {
       const spot = new Map<number, { x: number; y: number; behind: boolean }>()
+      const notes: number[] = [], free: number[] = []
       tagsRef.current.forEach((g, i) => {
-        if (!g.note) return
-        if (g.free) { cols.right.push(g); return }
+        if (!g.note || !tb.children[i]) return
+        if (g.free) { free.push(i); return }
         q.set(...g.p).project(camera)
-        const x = (q.x + 1) / 2 * w, y = (1 - q.y) / 2 * height
-        spot.set(i, { x, y, behind: q.z > 1 })
-        // the column on the side the spot is on screen (so no arrow crosses the shape); the note's own side when central
-        const side = Math.abs(x - w / 2) > w * 0.06 ? (x < w / 2 ? 'left' : 'right') : g.anchor.includes('w') ? 'left' : 'right'
-        cols[side].push(g)
+        spot.set(i, { x: (q.x + 1) / 2 * w, y: (1 - q.y) / 2 * height, behind: q.z > 1 })
+        notes.push(i)
       })
-      const idx = new Map(tagsRef.current.map((g, i) => [g, i] as const))
-      for (const side of ['left', 'right'] as const) {
-        const items = cols[side].filter((g) => tb.children[idx.get(g)!]).map((g) => {
-          const i = idx.get(g)!, node = tb.children[i] as HTMLElement
-          node.style.maxWidth = colW + 'px'; node.style.visibility = 'visible'
-          return { g, i, node, want: g.free ? Infinity : spot.get(i)!.y, h: node.offsetHeight }
-        }).sort((a, b) => a.want - b.want)
-        const gap = 14
-        let y = 10
-        const tops = items.map((it) => { const t = Math.max(y, Number.isFinite(it.want) ? it.want - it.h / 2 : y); y = t + it.h + gap; return t })
-        const over = y - gap - (height - 10)
-        if (over > 0) for (let k = tops.length - 1, floor = height - 10; k >= 0; k--) { tops[k] = Math.max(10, Math.min(tops[k] - over, floor - items[k].h)); floor = tops[k] - gap }
-        // the right column starts at one edge, as a column written on a board does
-        const colLeft = w - 14 - Math.max(0, ...items.map((it) => it.node.offsetWidth))
-        items.forEach((it, k) => {
-          const ow = it.node.offsetWidth, left = side === 'left' ? 14 : colLeft, top = tops[k]
-          it.node.style.left = left + 'px'; it.node.style.top = top + 'px'
-          placed.push({ l: left, t: top, r: left + ow, b: top + it.h })
-          const ln = svg.children[it.i] as SVGPathElement | undefined
-          const sp = spot.get(it.i)
-          if (!ln) return
-          if (!sp || sp.behind) { ln.style.visibility = 'hidden'; return }
-          const x1 = side === 'left' ? left + ow + 6 : left - 6, y1 = top + Math.min(it.h / 2, 14)
-          ln.setAttribute('d', curve(x1, y1, sp.x, sp.y, side === 'left' ? 0.12 : -0.12, true))
-          ln.style.visibility = 'visible'
-        })
-      }
-    }
+      const node = (i: number) => tb.children[i] as HTMLElement
+      // the board: its title, then each block of words in the order written; made smaller if it would run off the bottom
+      if (bd.px < 1) {
+        const left = Math.round(bd.px * w), width = w - left - 22
+        // a long title is written smaller, so it takes two lines at most
+        const tl = (title ?? '').replace(/:\s.*$/, '').replace(/\$[^$]*\$/g, 'xx').length
+        root?.style.setProperty('--tsize', Math.round(Math.max(20, Math.min(32, (width / Math.max(1, tl)) * 2.5))) + 'px')
+        let scale = 1
+        for (let pass = 0; pass < 2; pass++) {
+          root?.style.setProperty('--bscale', String(scale))
+          let y = 18
+          if (ttl) { ttl.style.left = left + 'px'; ttl.style.top = y + 'px'; ttl.style.maxWidth = width + 'px'; y += ttl.offsetHeight + 22 * scale }
+          for (const i of free) {
+            const n = node(i)
+            n.style.maxWidth = width + 'px'; n.style.left = left + 'px'; n.style.top = y + 'px'; n.style.visibility = 'visible'
+            y += n.offsetHeight + 18 * scale
+            const ln = svg.children[i] as SVGPathElement | undefined
+            if (ln) ln.style.visibility = 'hidden'
+          }
+          if (y <= height - 8 || scale < 0.7) break
+          scale = Math.max(0.62, scale * (height - 26) / y)
+        }
+      } else root?.style.removeProperty('--bscale')
+      // the notes: a column beside the shape, each at its spot's height where it can, never one over another
+      const colL = Math.round(bd.cx * w), colW = Math.round(bd.cw * w)
+      const items = notes.map((i) => {
+        const n = node(i)
+        n.style.maxWidth = colW + 'px'; n.style.visibility = 'visible'
+        return { i, n, want: spot.get(i)!.y, h: n.offsetHeight }
+      }).sort((a, b) => a.want - b.want)
+      const gap = 16
+      let y = 12
+      const tops = items.map((it) => { const t = Math.max(y, it.want - Math.min(it.h / 2, 16)); y = t + it.h + gap; return t })
+      const over = y - gap - (height - 12)
+      if (over > 0) for (let k = tops.length - 1, floor = height - 12; k >= 0; k--) { tops[k] = Math.max(12, Math.min(tops[k] - over, floor - items[k].h)); floor = tops[k] - gap }
+      items.forEach((it, k) => {
+        const top = tops[k]
+        it.n.style.left = colL + 'px'; it.n.style.top = top + 'px'
+        placed.push({ l: colL, t: top, r: colL + it.n.offsetWidth, b: top + it.h })
+        const ln = svg.children[it.i] as SVGPathElement | undefined, sp = spot.get(it.i)!
+        if (!ln) return
+        if (sp.behind) { ln.style.visibility = 'hidden'; return }
+        // a short arrow from the note's heading to its spot, bowed a little, as drawn by hand
+        const x1 = colL - 8, y1 = top + 12
+        ln.setAttribute('d', curve(x1, y1, sp.x + (sp.x < x1 ? 6 : -6), sp.y, y1 < sp.y ? -0.14 : 0.14, true))
+        ln.style.visibility = 'visible'
+      })
+    } else root?.style.removeProperty('--bscale')
     tagsRef.current.forEach((g, i) => {
       if (board && g.note) return
       const node = tb.children[i] as HTMLElement | undefined
@@ -803,7 +864,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
       }
     })
   }
-  useEffect(() => { redraw.current() }, [w, height, tags])
+  useEffect(() => { redraw.current() }, [w, height, tags, title])
 
   // turning: one finger or the mouse; two fingers (or the wheel in a big view) zoom
   const touch = useRef(new Map<number, { x: number; y: number }>())
@@ -883,13 +944,23 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     onPointerCancel: (e: React.PointerEvent) => { touch.current.delete(e.pointerId); start.current = null },
     onWheel: big ? (e: React.WheelEvent) => { e.stopPropagation(); moved({ ...view.current, zoom: Math.min(8, Math.max(0.3, (view.current.zoom ?? 1) * Math.exp(-e.deltaY * 0.0015))) }) } : undefined,
   }
-  const html = useMemo(() => tags.map((g) => labelHtml(g.text, katexHtml)), [tags])
+  const html = useMemo(() => tags.map((g) => (g.note ? noteHtml(g.text, katexHtml) : labelHtml(g.text, katexHtml))), [tags])
+  const [lang] = useLang()
+  // the board's title in capitals, as chalked at the head of a board (its formulas left as they are)
+  // a title "Name: what it says" is the name in capitals with what it says under it, smaller
+  const titleHtml = useMemo(() => {
+    if (!title) return ''
+    const up = (x: string) => x.split('$').map((y, i) => (i % 2 ? y : y.toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US'))).join('$')
+    const cut = /^([^$:]{3,60}):\s+(.+)$/.exec(title)
+    return cut ? `${labelHtml(up(cut[1]), katexHtml)}<span class="sub">${labelHtml(cut[2], katexHtml)}</span>` : labelHtml(up(title), katexHtml)
+  }, [title, lang])
   return (
     <div className={'scene' + (chalk ? ' chalk' : '') + (setup.look === 'space' ? ' space' : '') + (still ? ' still' : '') + (big ? ' big' : '') + (onPick ? ' picking' : '')} ref={box} style={{ height }} role="img"
       aria-label={t('3D scene')} {...handlers}>
       {!three.current && shot && <img className="scene-shot" src={shot} alt="" draggable={false} />}
       {failed && <div className="scene-fail">{t('This device could not draw the 3D scene')}</div>}
       <svg ref={leaders} className="scene-leaders" width={w} height={height}>{tags.map((_, i) => <path key={i} />)}</svg>
+      {title && <div ref={titleEl} className="scene-btitle" dangerouslySetInnerHTML={{ __html: titleHtml }} />}
       <div ref={tagBox} className="scene-tags">
         {tags.map((g, i) => <span key={i} className={'scene-tag' + (g.note ? ' note' : '') + (g.free ? ' free' : '') + (g.axis ? ' axis' : '')} dangerouslySetInnerHTML={{ __html: html[i] }} />)}
       </div>

@@ -5536,15 +5536,26 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
   box-shadow: 0 0 18px rgba(90, 140, 255, 0.18); backdrop-filter: blur(3px); text-shadow: none; }
 .scene.space .scene-leaders path { stroke: rgba(170, 200, 255, 0.7); }
 
-/* a scene drawn as a board: the notes are written on the board in columns beside the shape, without boxes, and tied to
-   their spots by curved arrows; words tied to no point are written larger, as a block of their own */
-.scene.board .scene-tag.note { background: none; border: none; box-shadow: none; padding: 2px 0; max-width: none; font-size: 15px; line-height: 1.45; white-space: normal; }
-.scene.board .scene-tag.note .katex { font-size: 1.12em; }
-.scene.board .scene-tag.note.free { font-size: 14px; color: var(--t2); }
-.scene.board .scene-leaders path { stroke-width: 1.5; }
-.scene.space.board .scene-tag.note { background: none; border: none; color: #f1f4fb; text-shadow: 0 0 6px #000, 0 0 12px #000; }
-.scene.space.board .scene-tag.note.free { color: rgba(225, 232, 248, 0.82); }
-.scene.space.board .scene-leaders path { stroke: rgba(236, 240, 250, 0.78); }
-.scene.chalk.board .scene-tag.note { background: none; border: none; }
-.scene.board .scene-tag.note b { display: block; font-weight: 600; letter-spacing: 0.01em; margin-bottom: 1px; }
-.scene.board .scene-tag.note .katex { white-space: nowrap; }
+/* the blackboard layout (replaces the two-column notes): three sizes of writing, so what matters reads first.
+   A heading in chalk hand, the formula large, the words about it small; the board's title larger still, underlined */
+.scene-tag .bh { font-weight: 600; margin-right: 0.35em; }
+.scene-btitle { display: none; position: absolute; pointer-events: none; }
+.scene.board .scene-tag.note { font-size: calc(13px * var(--bscale, 1)); line-height: 1.4; max-width: none; white-space: normal; padding: 0;
+  background: none; border: none; border-radius: 0; box-shadow: none; backdrop-filter: none; }
+.scene.board .scene-tag.note .bh { display: block; font-family: 'Patrick Hand', var(--sans); font-weight: 400; font-size: calc(21px * var(--bscale, 1)); line-height: 1.1; letter-spacing: 0.01em; margin: 0 0 3px; color: var(--t1); }
+.scene.board .scene-tag.note.free .bh { font-size: calc(23px * var(--bscale, 1)); }
+.scene.board .scene-tag.note .bf { display: block; font-size: 1.42em; line-height: 1.5; margin: 1px 0 2px; color: var(--t1); }
+.scene.board .scene-tag.note.free .bf { font-size: 1.6em; }
+.scene.board .scene-tag.note .bs { color: var(--t3); }
+.scene.board .scene-tag.note .bf .katex, .scene.board .scene-tag.note .bf { white-space: nowrap; }
+.scene.board.panel .scene-btitle { display: block; font-family: 'Patrick Hand', var(--sans); font-size: calc(var(--tsize, 30px) * var(--bscale, 1)); line-height: 1.15; letter-spacing: 0.07em; color: var(--t1);
+  padding-bottom: 8px; background: linear-gradient(90deg, currentColor 0 72%, transparent) bottom left / 100% 2px no-repeat; }
+.scene.board .scene-leaders path { stroke-width: 1.6; }
+.scene.space.board .scene-tag.note, .scene.space.board .scene-btitle { background-color: transparent; border: none; text-shadow: 0 0 6px #000, 0 0 14px #000; }
+.scene.space.board .scene-tag.note .bh, .scene.space.board .scene-tag.note .bf, .scene.space.board .scene-btitle { color: #f2f4f8; }
+.scene.space.board .scene-tag.note .bs { color: rgba(226, 232, 246, 0.6); }
+.scene.space.board .scene-leaders path { stroke: rgba(240, 243, 250, 0.82); }
+/* the title is on the board: not again under it */
+.chat-fig:has(.scene.board.panel) > .pic-title { display: none; }
+.scene-btitle .sub { display: block; font-family: var(--sans); font-size: 13.5px; letter-spacing: 0; color: var(--t3); margin-top: 4px; }
+.scene.space .scene-btitle .sub { color: rgba(226, 232, 246, 0.62); }
