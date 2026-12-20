@@ -18,7 +18,7 @@
      axes 3                                                        x y z axes of this length
      polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
      rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
-     blackhole (0, 0, 0) 1 10                                      a black hole: centre, horizon radius, outer edge of its disk (lit, bent light)
+     blackhole (0, 0, 0) 1 10                                      a black hole: centre, horizon radius, outer edge of its disk (drawn: rings, grains)
      wormhole 1 2.5 blue flow                                      a wormhole in folded space: throat radius, half the gap between the sheets
      glow (0, 0, 2) 0.8 blue                                       a light: a glowing star of this size
      beam (0, 0, 2) (0, 0, 5) 1.5 blue                             a spray of light rays from a point, spreading to this radius

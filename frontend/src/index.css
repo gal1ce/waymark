@@ -5559,3 +5559,9 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .chat-fig:has(.scene.board) > .pic-title { display: none; }
 .scene-btitle .sub { display: block; font-family: var(--sans); font-size: 13.5px; letter-spacing: 0; color: var(--t3); margin-top: 4px; }
 .scene.space .scene-btitle .sub { color: rgba(226, 232, 246, 0.62); }
+/* on a board the formulas are written in the same hand as the headings, as one person wrote the whole board
+   (KaTeX keeps the layout: fractions, roots, sub- and superscripts; only the letters change) */
+.scene.board .scene-tag.note .katex :is(.mathnormal, .mord, .mrel, .mbin, .mop, .mopen, .mclose, .mpunct, .text, .mathrm) { font-family: 'Patrick Hand', var(--sans); font-style: normal; }
+.scene.board .scene-tag.note .katex .mathnormal { font-style: italic; }
+.scene.board .scene-tag.note .bs { font-family: 'Patrick Hand', var(--sans); font-size: max(14px, calc(16px * var(--bscale, 1))); }
+.scene-btitle .sub { font-family: 'Patrick Hand', var(--sans); font-size: 16px; }

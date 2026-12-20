@@ -206,61 +206,54 @@ const BH_FS = `
 uniform float uTime; uniform vec3 uCenter; uniform float uRs; uniform float uOut; uniform vec3 uCol;
 uniform mat4 uInvProj; uniform mat4 uCamWorld;
 varying vec2 vNdc;
-float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float noise(vec3 x) {
-  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
-// the disk at a point: hot matter going round, faster inside (Kepler), in streaks along its orbit with grains in them
-vec4 disk(vec3 q, vec3 dir) {
-  float r = length(q.xy);
-  float rin = 3.0;
-  if (r < rin * 0.92 || r > uOut) return vec4(0.0);
-  float w = 0.9 * pow(r, -1.5);
-  float a = atan(q.y, q.x) - w * uTime;
-  vec3 c3 = vec3(cos(a) * 2.5, sin(a) * 2.5, r * 7.0);           // fine across the radius, coarse round the orbit: streaks
-  float n = noise(c3) * 0.5 + noise(c3 * 2.03 + 7.0) * 0.3 + noise(c3 * 4.1 + 3.0) * 0.2;
-  float grain = noise(vec3(cos(a) * 40.0, sin(a) * 40.0, r * 30.0));
-  float bands = 0.55 + 0.45 * sin(r * 2.2 + n * 3.0);
-  float dens = smoothstep(rin * 0.92, rin * 1.15, r) * smoothstep(uOut, uOut * 0.55, r) * mix(0.35, 1.0, n) * bands;
-  dens *= mix(0.7, 1.15, step(0.62, grain));
-  // hotter inside, and the side coming towards the viewer brighter (beaming)
-  float hot = pow(rin / r, 1.6);
-  vec3 t = normalize(vec3(-q.y, q.x, 0.0));
-  float beta = clamp(0.75 / sqrt(r), 0.0, 0.6);
-  float g = 1.0 / (1.0 + beta * dot(t, dir));
-  vec3 col = mix(uCol, vec3(1.0, 0.97, 0.92), 0.35 + 0.5 * hot) * (0.06 + 0.95 * hot) * min(pow(g, 3.0), 2.5);
-  return vec4(col, clamp(dens * 1.4, 0.0, 0.97));
-}
+float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(float x, float seed) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h1(i + seed), h1(i + 1.0 + seed), f); }
 void main() {
   vec4 pv = uInvProj * vec4(vNdc, 1.0, 1.0);
   vec3 rd = normalize((uCamWorld * vec4(pv.xyz / pv.w, 0.0)).xyz);
-  vec3 p = (cameraPosition - uCenter) / uRs, v = rd;
-  float h2 = dot(cross(p, v), cross(p, v));
-  vec3 col = vec3(0.0); float trans = 1.0; bool caught = false;
-  for (int i = 0; i < 260; i++) {
-    float r = length(p);
-    if (r < 1.0) { caught = true; break; }
-    if (r > uOut * 3.0 && dot(p, v) > 0.0) break;
-    float dt = clamp(0.06 * r, 0.015, 1.5);
-    // light bends round the hole: the Schwarzschild term of a photon's path, as an acceleration
-    v += -1.5 * h2 * p / pow(r, 5.0) * dt;
-    vec3 pn = p + normalize(v) * dt;
-    if (p.z * pn.z <= 0.0 && p.z != pn.z) {
-      vec3 q = mix(p, pn, p.z / (p.z - pn.z));
-      vec4 d = disk(q, normalize(v));
-      col += trans * d.rgb * d.a; trans *= 1.0 - d.a;
-      if (trans < 0.02) break;
-    }
-    p = pn;
-  }
-  float alpha = caught ? 1.0 : 1.0 - trans;
-  gl_FragColor = vec4(col, alpha);
+  vec3 o = (cameraPosition - uCenter) / uRs;
+  // where this pixel's line of sight meets the plane of the disk (drawn flat, as in a drawing, not bent)
+  float t = -o.z / rd.z;
+  if (t <= 0.0 || abs(rd.z) < 1e-5) { gl_FragColor = vec4(0.0); return; }
+  vec2 q = o.xy + rd.xy * t;
+  float r = length(q);
+  float rin = 3.0;
+  float fr = max(fwidth(r), 1e-4);                 // how much radius one pixel covers here
+  // the hole: black, with a crisp edge
+  float hole = 1.0 - smoothstep(rin - fr, rin + fr, r);
+  float spin = 0.9 * pow(max(r, rin), -1.5) * uTime;
+  float a = atan(q.y, q.x) - spin;
+  // many thin rings, each broken into arcs of its own, brighter near the hole and thinning out to the edge
+  float D = 7.0;
+  float k = r * D, id = floor(k), fk = fract(k);
+  float lb = h1(id), lw = 0.55 + 0.9 * h1(id + 7.3);
+  float dpx = abs(fk - 0.5) / D / fr;              // distance to the ring's centre, in pixels
+  float line = 1.0 - smoothstep(0.45 * lw, 0.45 * lw + 0.9, dpx);
+  float arcs = smoothstep(0.35, 0.55, vnoise(a * (3.0 + 9.0 * h1(id + 3.1)) + 6.2831 * h1(id + 1.7), id * 13.0));
+  float crowd = clamp(fr * D * 1.6, 0.0, 1.0);      // rings closer than a pixel: their average, not a moire
+  float rings = mix(line * arcs * (0.35 + 0.65 * lb), 0.32 * (0.35 + 0.65 * lb), crowd);
+  // bands: wide light and dark zones across the radius, as in the drawing
+  float band = 0.45 + 0.55 * vnoise(r * 1.6, 11.0);
+  float env = smoothstep(rin, rin + 0.25, r) * (1.0 - smoothstep(uOut * 0.7, uOut, r));
+  float inner = 1.0 + 1.6 * exp(-(r - rin) * 1.1);
+  float lum = (rings * 1.5 + 0.08) * band * env * inner;
+  // grains: dots scattered through the disk, and sprayed thinly past its edge
+  vec2 g = vec2(cos(a), sin(a)) * r * 6.0;      // grains fixed in the turning disk
+  vec2 cell = floor(g), fc = fract(g);
+  float pick = h2(cell);
+  vec2 at = vec2(h2(cell + 3.7), h2(cell + 9.1)) * 0.8 + 0.1;
+  float grain = 1.0 - smoothstep(0.5, 1.3, length((fc - at) / max(fwidth(g), vec2(1e-4))));
+  float spray = smoothstep(rin, rin + 0.5, r) * (r < uOut ? 0.07 : 0.07 * exp(-(r - uOut) * 0.8));
+  lum += step(1.0 - spray, pick) * grain * (0.5 + 0.5 * h2(cell + 1.3));
+  vec3 col = mix(uCol, vec3(1.0), 0.75) * min(lum, 1.4);
+  float alpha = max(hole, clamp(lum, 0.0, 1.0));
+  gl_FragColor = vec4(col * (1.0 - hole), alpha);
 }`
 
-/** a black hole drawn as light would show it: every pixel's ray is traced backwards and bent round the hole, so the
- *  shadow, the thin ring of light round it and the far side of the disk lifted over the top all come out of the maths */
+/** a black hole drawn as an illustrator draws one: a black hole in the middle of a tilted disk of fine rings broken
+ *  into arcs and scattered grains, turning faster inside; each pixel finds its point on the disk, so lines stay a
+ *  pixel thin at any size */
 function blackHole(p: { p: V3; r: number; out: number }, col: THREE.Color, time: { value: number }) {
   const m = new THREE.ShaderMaterial({
     uniforms: { uTime: time, uCenter: { value: new THREE.Vector3(...p.p) }, uRs: { value: p.r }, uOut: { value: p.out / p.r }, uCol: { value: col },
@@ -700,8 +693,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
     const { group, tags } = build(setup, el, fit.r, chalk, th.mats, th.time)
     const hole = prims.some((q) => q.t === 'blackhole')
     th.scene.background = setup.look === 'space' ? new THREE.Color(hole ? '#000000' : '#05070c') : null
-    // tracing light for every pixel is the heaviest thing drawn: fewer pixels (a tablet keeps up), the glow hides the difference
-    th.r.setPixelRatio(Math.min(hole ? 1.25 : 2, window.devicePixelRatio || 1))
+    th.r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
     th.group = group
     th.scene.add(group)
     tagsRef.current = tags
@@ -729,7 +721,8 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
     r.setSize(w, height, false)
     r.domElement.style.width = w + 'px'; r.domElement.style.height = height + 'px'
     mats.forEach((m) => m.resolution.set(w, height))
-    if (setup.look === 'space') {
+    // a drawn black hole is crisp lines: no glow round them
+    if (setup.look === 'space' && !setup.lines.some((l) => l.prims.some((p) => p.t === 'blackhole'))) {
       // deep space: what gives light blooms a little into the dark round it
       if (!th.comp) {
         const comp = new EffectComposer(r)
