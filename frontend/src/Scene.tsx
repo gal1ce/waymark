@@ -88,7 +88,7 @@ function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: numb
     else if (p.t === 'line') { const k = Math.max(1, Math.floor(p.pts.length / 300)); p.pts.forEach((q, i) => { if (i % k === 0 || i === p.pts.length - 1) add(...q) }) }
     else if (p.t === 'text') continue
     else if (p.t === 'beam') { add(...p.a); add(...p.b) }
-    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * (whole ? 0.92 : 0.75), y + dy * p.out * (whole ? 0.92 : 0.75), z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
+    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * (whole ? 0.82 : 0.75), y + dy * p.out * (whole ? 0.82 : 0.75), z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
     else add(...p.p)
   }
   for (let pass = 0; pass < 3 && corners.length; pass++) {
@@ -534,16 +534,15 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
   return { group, tags }
 }
 
-/** A wide scene with notes is laid out as a blackboard, as a teacher fills one: the shape on the left, its notes in a
- *  column beside it with short arrows to their spots, and, when there are words tied to no point, the board itself on
- *  the right under a title. Fractions of the width; null when the scene is drawn plainly. */
-type Board = { mx: number; room: number; cx: number; cw: number; px: number } | null
+/** A wide scene with notes is laid out as a board split in two: the shape in the left half, the title and the notes
+ *  in the right half, with arrows from the notes about parts of the shape. Fractions of the width; null when the
+ *  scene is drawn plainly (narrow, or nothing written on it). */
+type Board = { mx: number; room: number } | null
 const BOARD_W = 640
 function boardOf(w: number, prims: SPrim[]): Board {
   if (w < BOARD_W || !prims.some((p) => p.t === 'note' || p.t === 'text')) return null
-  const panel = prims.some((p) => p.t === 'text')
-  // shape centre and its share of the half-width; the notes' column; the board's left edge
-  return panel ? { mx: 0.215, room: 0.33, cx: 0.415, cw: 0.2, px: 0.635 } : { mx: 0.3, room: 0.52, cx: 0.6, cw: 0.37, px: 1 }
+  // the left half, less its margins, is the shape's
+  return { mx: 0.25, room: 0.42 }
 }
 const boardKey = (b: Board) => (b ? `${b.mx}` : '')
 
@@ -684,11 +683,17 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
     // and refitting on every frame would make the scene swim
     const shape = src.split('\n').filter((l) => !/^\s*[a-zA-Zα-ω](?:_\w+)?\s*=\s*[^{}]*$/.test(l) || /^\s*[xyz]\s*=/.test(l)).join('\n')
     const board = boardOf(w, prims)
-    if (fitFor.current !== shape + boardKey(board) || !th.fitted) {
+    // refitted when the shape, the layout or the picture's proportions change (a box settling into its size)
+    const fitKey = shape + boardKey(board) + '|' + Math.round((w / height) * 8)
+    if (fitFor.current !== fitKey || !th.fitted) {
       // on a board the shape keeps to its own part of the picture and leaves the rest to the notes and the board
-      th.fit = fitCamera(prims, th.camera, w / height, view.current, board ? [board.room, 0.8] : [0.8, 0.8], !!board)
+      // a black hole on a board is turned on its side, tall in its half (the camera rolled a quarter turn), so its
+    // width on screen is what the fit sees as height: the room is given the other way round
+    const tall = !!board && prims.some((p) => p.t === 'blackhole')
+    const room: [number, number] = !board ? [0.8, 0.8] : tall ? [0.62 * height / w, 0.7 * board.room * w / height] : [board.room, 0.84]
+    th.fit = fitCamera(prims, th.camera, w / height, view.current, room, !!board)
       th.fitted = true
-      fitFor.current = shape + boardKey(board)
+      fitFor.current = fitKey
     }
     const fit = th.fit
     th.mats = []
@@ -702,7 +707,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
     tagsRef.current = tags
     setTags(tags)
     redraw.current()
-  }, [setup, chalk, live, again, boardKey(boardOf(w, setup.lines.flatMap((l) => l.prims)))]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [setup, chalk, live, again, boardKey(boardOf(w, setup.lines.flatMap((l) => l.prims))), Math.round((w / height) * 8)]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // drawing once: the camera from the view, the canvas, then the labels where their points landed
   redraw.current = () => {
@@ -717,6 +722,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
     camera.lookAt(fit.c)
     // on a board the shape is drawn left of the middle: the picture is the same, moved over
     const shift = boardOf(w, setup.lines.flatMap((l) => l.prims))
+    if (shift && setup.lines.some((l) => l.prims.some((p) => p.t === 'blackhole'))) { camera.rotateZ(-Math.PI / 2 + 0.25); camera.updateMatrixWorld() }
     if (shift) camera.setViewOffset(w, height, (0.5 - shift.mx) * w, 0, w, height)
     else camera.clearViewOffset()
     camera.updateProjectionMatrix()
@@ -743,7 +749,6 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
     const bd = boardOf(w, setup.lines.flatMap((l) => l.prims)), board = !!bd
     const root = tb.parentElement, ttl = titleEl.current
     root?.classList.toggle('board', board)
-    root?.classList.toggle('panel', !!bd && bd.px < 1)
     // a note's leader: a gentle curve from the words to the spot, with an open arrowhead there (as drawn in chalk)
     const curve = (x1: number, y1: number, x2: number, y2: number, bend: number, head: boolean) => {
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, L = Math.hypot(x2 - x1, y2 - y1) || 1
@@ -756,62 +761,45 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
       return d
     }
     if (bd) {
+      // the board: the picture split in two, with a margin all round. The shape is drawn in the left half; the right
+      // half has the title, then the notes about parts of the shape (in the order of their spots, top to bottom, so
+      // their arrows don't cross), then the other notes, one under another. A note about a part has an arrow to it.
+      const pad = 24, left = Math.round(w / 2 + pad / 2), width = w - left - pad
       const spot = new Map<number, { x: number; y: number; behind: boolean }>()
-      const notes: number[] = [], free: number[] = []
+      const tied: number[] = [], free: number[] = []
       tagsRef.current.forEach((g, i) => {
         if (!g.note || !tb.children[i]) return
         if (g.free) { free.push(i); return }
         q.set(...g.p).project(camera)
         spot.set(i, { x: (q.x + 1) / 2 * w, y: (1 - q.y) / 2 * height, behind: q.z > 1 })
-        notes.push(i)
+        tied.push(i)
       })
+      tied.sort((a, b) => spot.get(a)!.y - spot.get(b)!.y)
       const node = (i: number) => tb.children[i] as HTMLElement
-      // the board: its title, then each block of words in the order written; made smaller if it would run off the bottom
-      if (bd.px < 1) {
-        const left = Math.round(bd.px * w), width = w - left - 22
-        // a long title is written smaller, so it takes two lines at most
-        const tl = (title ?? '').replace(/:\s.*$/, '').replace(/\$[^$]*\$/g, 'xx').length
-        root?.style.setProperty('--tsize', Math.round(Math.max(20, Math.min(32, (width / Math.max(1, tl)) * 2.5))) + 'px')
-        let scale = 1
-        for (let pass = 0; pass < 2; pass++) {
-          root?.style.setProperty('--bscale', String(scale))
-          let y = 18
-          if (ttl) { ttl.style.left = left + 'px'; ttl.style.top = y + 'px'; ttl.style.maxWidth = width + 'px'; y += ttl.offsetHeight + 22 * scale }
-          for (const i of free) {
-            const n = node(i)
-            n.style.maxWidth = width + 'px'; n.style.left = left + 'px'; n.style.top = y + 'px'; n.style.visibility = 'visible'
-            y += n.offsetHeight + 18 * scale
-            const ln = svg.children[i] as SVGPathElement | undefined
-            if (ln) ln.style.visibility = 'hidden'
-          }
-          if (y <= height - 8 || scale < 0.7) break
-          scale = Math.max(0.62, scale * (height - 26) / y)
+      let scale = 1
+      for (let pass = 0; pass < 3; pass++) {
+        root?.style.setProperty('--bscale', String(scale))
+        let y = pad
+        if (ttl) { ttl.style.left = left + 'px'; ttl.style.top = y + 'px'; ttl.style.maxWidth = width + 'px'; y += ttl.offsetHeight + 20 * scale }
+        for (const i of [...tied, ...free]) {
+          const n = node(i)
+          n.style.maxWidth = width + 'px'; n.style.left = left + 'px'; n.style.top = y + 'px'; n.style.visibility = 'visible'
+          y += n.offsetHeight + 16 * scale
         }
-      } else root?.style.removeProperty('--bscale')
-      // the notes: a column beside the shape, each at its spot's height where it can, never one over another
-      const colL = Math.round(bd.cx * w), colW = Math.round(bd.cw * w)
-      const items = notes.map((i) => {
-        const n = node(i)
-        n.style.maxWidth = colW + 'px'; n.style.visibility = 'visible'
-        return { i, n, want: spot.get(i)!.y, h: n.offsetHeight }
-      }).sort((a, b) => a.want - b.want)
-      const gap = 16
-      let y = 12
-      const tops = items.map((it) => { const t = Math.max(y, it.want - Math.min(it.h / 2, 16)); y = t + it.h + gap; return t })
-      const over = y - gap - (height - 12)
-      if (over > 0) for (let k = tops.length - 1, floor = height - 12; k >= 0; k--) { tops[k] = Math.max(12, Math.min(tops[k] - over, floor - items[k].h)); floor = tops[k] - gap }
-      items.forEach((it, k) => {
-        const top = tops[k]
-        it.n.style.left = colL + 'px'; it.n.style.top = top + 'px'
-        placed.push({ l: colL, t: top, r: colL + it.n.offsetWidth, b: top + it.h })
-        const ln = svg.children[it.i] as SVGPathElement | undefined, sp = spot.get(it.i)!
-        if (!ln) return
-        if (sp.behind) { ln.style.visibility = 'hidden'; return }
-        // a short arrow from the note's heading to its spot, bowed a little, as drawn by hand
-        const x1 = colL - 8, y1 = top + 12
-        ln.setAttribute('d', curve(x1, y1, sp.x + (sp.x < x1 ? 6 : -6), sp.y, y1 < sp.y ? -0.14 : 0.14, true))
+        if (y - 16 * scale <= height - pad || scale <= 0.6) break
+        scale = Math.max(0.6, scale * (height - pad * 2) / (y - pad))
+      }
+      for (const i of free) { const ln = svg.children[i] as SVGPathElement | undefined; if (ln) ln.style.visibility = 'hidden' }
+      for (const i of tied) {
+        const ln = svg.children[i] as SVGPathElement | undefined, sp = spot.get(i)!, n = node(i)
+        if (!ln) continue
+        if (sp.behind) { ln.style.visibility = 'hidden'; continue }
+        // from just left of the note's heading to the spot, bowed gently, with its head at the spot
+        const x1 = left - 8, y1 = n.offsetTop + Math.min(13, n.offsetHeight / 2)
+        const L = Math.hypot(sp.x - x1, sp.y - y1) || 1, x2 = sp.x - ((sp.x - x1) / L) * 5, y2 = sp.y - ((sp.y - y1) / L) * 5
+        ln.setAttribute('d', curve(x1, y1, x2, y2, y1 < sp.y ? 0.1 : -0.1, true))
         ln.style.visibility = 'visible'
-      })
+      }
     } else root?.style.removeProperty('--bscale')
     tagsRef.current.forEach((g, i) => {
       if (board && g.note) return

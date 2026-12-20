@@ -5540,15 +5540,15 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
    A heading in chalk hand, the formula large, the words about it small; the board's title larger still, underlined */
 .scene-tag .bh { font-weight: 600; margin-right: 0.35em; }
 .scene-btitle { display: none; position: absolute; pointer-events: none; }
-.scene.board .scene-tag.note { font-size: calc(13px * var(--bscale, 1)); line-height: 1.4; max-width: none; white-space: normal; padding: 0;
+.scene.board .scene-tag.note { font-family: var(--sans); font-size: calc(13.5px * var(--bscale, 1)); line-height: 1.4; text-align: left; max-width: none; white-space: normal; padding: 0;
   background: none; border: none; border-radius: 0; box-shadow: none; backdrop-filter: none; }
-.scene.board .scene-tag.note .bh { display: block; font-family: 'Patrick Hand', var(--sans); font-weight: 400; font-size: calc(21px * var(--bscale, 1)); line-height: 1.1; letter-spacing: 0.01em; margin: 0 0 3px; color: var(--t1); }
-.scene.board .scene-tag.note.free .bh { font-size: calc(23px * var(--bscale, 1)); }
-.scene.board .scene-tag.note .bf { display: block; font-size: 1.42em; line-height: 1.5; margin: 1px 0 2px; color: var(--t1); }
-.scene.board .scene-tag.note.free .bf { font-size: 1.6em; }
+.scene.board .scene-tag.note .bh { display: block; font-family: 'Patrick Hand', var(--sans); font-weight: 400; font-size: calc(23px * var(--bscale, 1)); line-height: 1.1; letter-spacing: 0.01em; margin: 0 0 3px; color: var(--t1); }
+.scene.board .scene-tag.note.free .bh { font-size: calc(25px * var(--bscale, 1)); }
+.scene.board .scene-tag.note .bf { display: block; font-size: 1.6em; line-height: 1.5; margin: 1px 0 2px; color: var(--t1); }
+.scene.board .scene-tag.note.free .bf { font-size: 1.8em; }
 .scene.board .scene-tag.note .bs { color: var(--t3); }
 .scene.board .scene-tag.note .bf .katex, .scene.board .scene-tag.note .bf { white-space: nowrap; }
-.scene.board.panel .scene-btitle { display: block; font-family: 'Patrick Hand', var(--sans); font-size: calc(var(--tsize, 30px) * var(--bscale, 1)); line-height: 1.15; letter-spacing: 0.07em; color: var(--t1);
+.scene.board .scene-btitle { display: block; font-family: 'Patrick Hand', var(--sans); font-size: calc(var(--tsize, 30px) * var(--bscale, 1)); line-height: 1.15; letter-spacing: 0.07em; color: var(--t1);
   padding-bottom: 8px; background: linear-gradient(90deg, currentColor 0 72%, transparent) bottom left / 100% 2px no-repeat; }
 .scene.board .scene-leaders path { stroke-width: 1.6; }
 .scene.space.board .scene-tag.note, .scene.space.board .scene-btitle { background-color: transparent; border: none; text-shadow: 0 0 6px #000, 0 0 14px #000; }
@@ -5556,6 +5556,6 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .scene.space.board .scene-tag.note .bs { color: rgba(226, 232, 246, 0.6); }
 .scene.space.board .scene-leaders path { stroke: rgba(240, 243, 250, 0.82); }
 /* the title is on the board: not again under it */
-.chat-fig:has(.scene.board.panel) > .pic-title { display: none; }
+.chat-fig:has(.scene.board) > .pic-title { display: none; }
 .scene-btitle .sub { display: block; font-family: var(--sans); font-size: 13.5px; letter-spacing: 0; color: var(--t3); margin-top: 4px; }
 .scene.space .scene-btitle .sub { color: rgba(226, 232, 246, 0.62); }
