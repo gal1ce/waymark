@@ -622,7 +622,8 @@ export function lineTex(src: string, lines: Line[] = []): string | null {
 /** A label as HTML: plain text, with $…$ parts set as maths. */
 export function labelHtml(text: string, render: (tex: string) => string): string {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return text.split('$').map((part, i) => (i % 2 ? render(part) : esc(part))).join('')
+  // **words** are bold (a note's heading on a board)
+  return text.split('$').map((part, i) => (i % 2 ? render(part) : esc(part).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'))).join('')
 }
 
 /** Grid step for a span: 1, 2 or 5 times a power of ten, about `n` lines across. */

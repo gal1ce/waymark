@@ -14,6 +14,7 @@
      arrow (0, 0, 0) (1, 0, 1) green "$\vec F$" n                  an arrow with a label at its tip
      line (0, 0, 0) (1, 1, 0) (1, 1, 1) dashed                     a polyline
      note (1, 0, 0.8) "$K = \frac{1}{R_1 R_2}$ here" e             a callout: a dot, a leader line and a bubble
+     text "$S = \frac{k_B A}{4 \ell_P^2}$ entropy"                  words or a formula on the board beside the shape, tied to no point
      axes 3                                                        x y z axes of this length
      polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
      rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
@@ -51,6 +52,8 @@ export type SPrim =
   | { t: 'solid'; kind: SolidKind; a: V3; b: V3; r: number; r2: number; s: SStyle; label?: SLabel }
   /** a black hole at p: horizon radius r, its disk of hot matter out to `out`, drawn by tracing bent light */
   | { t: 'blackhole'; p: V3; r: number; out: number; s: SStyle; label?: SLabel }
+  /** words on the board beside the shape, tied to no point */
+  | { t: 'text'; label: SLabel }
   /** a light: a glowing star of radius r at p */
   | { t: 'glow'; p: V3; r: number; s: SStyle; label?: SLabel }
   /** rays of light from a, spreading to radius r round b */
@@ -305,8 +308,12 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
         out.prims.push({ t: 'line', pts: pts.map((p) => point(p, vars)), s, arrow: head === 'arrow', label: lab }); continue
       }
+      if (head === 'text') {
+        if (!lab || pts.length) throw new Error('text takes only its words: text "$E = mc^2$ energy"')
+        out.prims.push({ t: 'text', label: lab }); continue
+      }
       if (head === 'blackhole') {
-        const { s, rest } = style(words, 'orange')
+        const { s, rest } = style(words, 'ink')
         const ns = rest.map((w) => num(w, vars))
         if (pts.length !== 1 || ns.length > 2) throw new Error('blackhole (centre) horizon-radius disk-edge: blackhole (0, 0, 0) 1 10')
         const r = ns[0] ?? 1, o = ns[1] ?? 10 * r
@@ -391,7 +398,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
         continue
       }
-      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, blackhole, wormhole, glow, beam, polytope`)
+      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, text, blackhole, wormhole, glow, beam, polytope`)
     } catch (e) {
       out.error = (e as Error).message
       out.prims = []
@@ -404,7 +411,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
 
 const STYLE_WORD = new RegExp(`^(${[...SCENE_COLORS, 'wire', 'solid', 'glass', 'heat', 'dashed', 'thick', 'res', 'flow', 'lines', '-?\\d*\\.?\\d+'].join('|')})$`, 'i')
 
-function surface(src: string, vars: Record<string, number>, colour: string, dflt = 60): SPrim {
+function surface(src: string, vars: Record<string, number>, colour: string, dflt = 60): Extract<SPrim, { s: SStyle }> {
   const names = Object.keys(vars)
   let body = src.trim(), brace = '', tail = ''
   const b = body.indexOf('{')

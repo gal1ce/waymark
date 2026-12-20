@@ -5343,8 +5343,8 @@ html, body { overscroll-behavior: none; }
 .scene-canvas, .scene-shot { position: absolute; inset: 0; display: block; }
 .scene-shot { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .scene-leaders { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.scene-leaders line { stroke: var(--t3); stroke-width: 1.2; }
-.scene.chalk .scene-leaders line { stroke: rgba(236, 235, 228, 0.6); }
+.scene-leaders path { stroke: var(--t3); stroke-width: 1.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.scene.chalk .scene-leaders path { stroke: rgba(236, 235, 228, 0.6); }
 .scene-tags { position: absolute; inset: 0; pointer-events: none; }
 .scene-tag { position: absolute; white-space: nowrap; font-size: 13px; color: var(--t1); text-shadow: 0 0 3px var(--s-raised), 0 0 3px var(--s-raised); }
 .scene.chalk .scene-tag { color: #ecebe4; text-shadow: 0 0 3px #191b1a, 0 0 3px #191b1a; }
@@ -5534,4 +5534,17 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .scene.space .scene-tag.axis { color: rgba(220, 230, 255, 0.55); }
 .scene.space .scene-tag.note { background: rgba(10, 16, 34, 0.72); border-color: rgba(140, 175, 255, 0.4); color: #eef3ff;
   box-shadow: 0 0 18px rgba(90, 140, 255, 0.18); backdrop-filter: blur(3px); text-shadow: none; }
-.scene.space .scene-leaders line { stroke: rgba(170, 200, 255, 0.7); }
+.scene.space .scene-leaders path { stroke: rgba(170, 200, 255, 0.7); }
+
+/* a scene drawn as a board: the notes are written on the board in columns beside the shape, without boxes, and tied to
+   their spots by curved arrows; words tied to no point are written larger, as a block of their own */
+.scene.board .scene-tag.note { background: none; border: none; box-shadow: none; padding: 2px 0; max-width: none; font-size: 15px; line-height: 1.45; white-space: normal; }
+.scene.board .scene-tag.note .katex { font-size: 1.12em; }
+.scene.board .scene-tag.note.free { font-size: 14px; color: var(--t2); }
+.scene.board .scene-leaders path { stroke-width: 1.5; }
+.scene.space.board .scene-tag.note { background: none; border: none; color: #f1f4fb; text-shadow: 0 0 6px #000, 0 0 12px #000; }
+.scene.space.board .scene-tag.note.free { color: rgba(225, 232, 248, 0.82); }
+.scene.space.board .scene-leaders path { stroke: rgba(236, 240, 250, 0.78); }
+.scene.chalk.board .scene-tag.note { background: none; border: none; }
+.scene.board .scene-tag.note b { display: block; font-weight: 600; letter-spacing: 0.01em; margin-bottom: 1px; }
+.scene.board .scene-tag.note .katex { white-space: nowrap; }
