@@ -733,9 +733,10 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: i
 
 
 def _system(cid: int | None = None, closed: bool = False) -> list[dict]:
-    """Closed book (a graded test is running): no library either; even its summaries could answer a question."""
+    """Closed book (a graded test is running): no library either; even its summaries could answer a question. No
+    teaching section: a reference page is short."""
     from . import coach, library
-    out = [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": prompts.REVIEW + prompts.VISUALS},
+    out = [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": ("" if closed else prompts.TEACH) + prompts.REVIEW + prompts.VISUALS},
            {"type": "text", "text": coach.style_block(cid)}]
     if not closed and (idx := library.index_block()):
         out.append({"type": "text", "text": idx})
@@ -791,7 +792,8 @@ async def chat_events(user_text: str, cid: int, closed: bool = False, files: lis
         except Exception as e:  # noqa: BLE001 - the chat still answers
             fail = e
     turn["router"] = bool(made)
-    max_tokens = coach.VERBOSITY_TOKENS[coach.settings()["verbosity"]] + 4000
+    # a short Length setting still leaves room for a new idea explained in full (prompts.TEACH)
+    max_tokens = max(coach.VERBOSITY_TOKENS[coach.settings()["verbosity"]], 5000) + 4000
     bus.publish("chat", {"state": "thinking", "convo": cid})
     yield {"type": "start", "convo_id": cid, "user_id": uid}
     texts: list[str] = []

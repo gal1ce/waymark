@@ -7,15 +7,17 @@ import re
 import time
 from typing import Callable
 
-from . import bus, llm, profile
+from . import bus, llm, profile, prompts
 
-SYSTEM = """You are the user's study coach and you write a SHORT lesson (350–550 words) that starts a study session. Write in ENGLISH. Markdown with these headings, in this order:
+SYSTEM = """You are the user's study coach and you write a lesson (600–900 words) that starts a study session. Assume the student meets this idea for the first time: never skip a step or a word as obvious. Write in ENGLISH. Markdown with these headings, in this order:
+## Why this exists
+Two to four plain sentences: the problem this idea solves and how awkward things are without it (adding 2 + 2 + 2 + 2 + 2 one by one before multiplication says "five twos" at once). No symbols yet.
+## Building blocks
+Each earlier idea it rests on, in one plain sentence with a concrete number or object. Assume none of them is known.
 ## The idea
-Two to four plain sentences: what this is and why it matters, before any symbols.
-## Definitions
-The precise statements the unit needs, each with one sentence saying what it means.
+What it is, built from the blocks above, in plain words and with a picture (see below). The precise definition comes at the end of this section, each symbol tied to something in the picture or the numbers.
 ## Worked example
-One fully worked example, step by step, each step with its reason. It must NOT be one of the problems the task asks the user to solve; pick a different, simpler one of the same kind.
+One fully worked example, step by step, each step with its reason ("…, because …"). It must NOT be one of the problems the task asks the user to solve; pick a different, simpler one of the same kind. The result comes at the end, as the conclusion of the steps.
 ## Common mistakes
 Two or three, each with how to notice it.
 ## Read next
@@ -23,7 +25,10 @@ Which part of the task's sources to read (chapter or section by name). Use a lin
 ## Check yourself
 Two short questions the user answers alone (no answers here; the coach checks them).
 
-Math in LaTeX between $...$ or $$...$$ (always with the backslash: \\varepsilon, \\delta, \\frac{a}{b}). No code that solves an exercise."""
+Math in LaTeX between $...$ or $$...$$ (always with the backslash: \\varepsilon, \\delta, \\frac{a}{b}). No code that solves an exercise.
+
+At least one picture, in The idea or the Worked example, when the topic has anything to see (a function, geometry, vectors, forces, a 3D shape, memory and pointers, a value changing step by step); a table where cases are compared. The text says what to look at in it.
+""" + prompts.VISUALS.split("\n", 2)[2].split("\n\n## Files")[0]
 
 
 class Live:
@@ -96,7 +101,7 @@ async def write(task: dict, tr: dict, on: Callable[[str, object], None] | None =
               f"Sources: {src}\nThe student: {a.get('level') or 'not said'}; {a.get('background') or 'background not said'}")
     resp = None
     async for kind, val in llm.stream(system=SYSTEM, messages=[{"role": "user", "content": prompt}], effort="medium",
-                                      max_tokens=4000):
+                                      max_tokens=9000):
         if kind == "final":
             resp = val
         elif on:
