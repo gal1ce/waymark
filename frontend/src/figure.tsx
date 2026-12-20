@@ -143,7 +143,7 @@ export function Picture({ kind, src }: { kind: PicKind; src: string }) {
     return (kind === 'diagram' ? readDiagram(all) : readScene(all).lines).some((l) => l.prims.length)
   }, [kind, meta])
   const flat = kind === 'diagram' && !/\([^()]*,[^()]*,[^()]*\)/.test(shownText)
-  const h = kind === 'diagram' && flat ? clamp(Math.round(w * 0.5), 180, 360) : clamp(Math.round(w * 0.62), 220, kind === 'scene' ? 460 : 480)
+  const h = kind === 'diagram' && flat ? clamp(Math.round(w * 0.5), 180, 360) : clamp(Math.round(w * 0.62), 220, kind === 'scene' ? 640 : 480)
 
   if (!drawable) {
     return (

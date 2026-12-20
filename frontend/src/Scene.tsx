@@ -58,7 +58,7 @@ function bounds(prims: SPrim[]): { c: THREE.Vector3; r: number; box: THREE.Box3 
     else if (p.t === 'solid') solidPoints(p).forEach((q) => add(...q))
     else if (p.t === 'line') p.pts.forEach((q) => add(...q))
     else if (p.t === 'beam') { add(...p.a); add(...p.b) }
-    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * 0.85, y + dy * p.out * 0.85, z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
+    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * 0.75, y + dy * p.out * 0.75, z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
     else add(...p.p)
   }
   if (box.isEmpty()) return { c: new THREE.Vector3(), r: 2, box }
@@ -85,7 +85,7 @@ function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: numb
     else if (p.t === 'solid') solidPoints(p).forEach((q) => add(...q))
     else if (p.t === 'line') { const k = Math.max(1, Math.floor(p.pts.length / 300)); p.pts.forEach((q, i) => { if (i % k === 0 || i === p.pts.length - 1) add(...q) }) }
     else if (p.t === 'beam') { add(...p.a); add(...p.b) }
-    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * 0.85, y + dy * p.out * 0.85, z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
+    else if (p.t === 'blackhole') { const [x, y, z] = p.p; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) add(x + dx * p.out * 0.75, y + dy * p.out * 0.75, z); add(x, y, z + p.r * 2.5); add(x, y, z - p.r * 2.5) }
     else add(...p.p)
   }
   for (let pass = 0; pass < 3 && corners.length; pass++) {

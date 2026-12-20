@@ -5293,6 +5293,8 @@ html, body { overscroll-behavior: none; }
 .md tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--s-deep) 45%, transparent); }
 .md td code, .md th code { white-space: nowrap; }
 .chat-fig { margin: 6px 0 10px; max-width: 640px; }
+/* a 3D scene is a picture to look into: it takes the whole width of the reply */
+.chat-fig.scene { max-width: none; }
 .chat-fig .gplot { box-shadow: none; }
 .chat-fig.dg, .chat-fig.diagram, .chat-fig.scene { border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--s-raised); overflow: hidden; }
 .chat-fig-note { font-size: 12px; color: var(--t3); padding: 4px 8px; }
