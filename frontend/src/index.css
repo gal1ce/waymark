@@ -5544,8 +5544,8 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
   background: none; border: none; border-radius: 0; box-shadow: none; backdrop-filter: none; }
 .scene.board .scene-tag.note .bh { display: block; font-family: 'Patrick Hand', var(--sans); font-weight: 400; font-size: calc(23px * var(--bscale, 1)); line-height: 1.1; letter-spacing: 0.01em; margin: 0 0 3px; color: var(--t1); }
 .scene.board .scene-tag.note.free .bh { font-size: calc(25px * var(--bscale, 1)); }
-.scene.board .scene-tag.note .bf { display: block; font-size: 1.6em; line-height: 1.5; margin: 1px 0 2px; color: var(--t1); }
-.scene.board .scene-tag.note.free .bf { font-size: 1.8em; }
+.scene.board .scene-tag.note .bf { display: block; font-size: 2em; line-height: 1.5; margin: 1px 0 2px; color: var(--t1); }
+.scene.board .scene-tag.note.free .bf { font-size: 2em; }
 .scene.board .scene-tag.note .bs { color: var(--t3); }
 .scene.board .scene-tag.note .bf .katex, .scene.board .scene-tag.note .bf { white-space: nowrap; }
 .scene.board .scene-btitle { display: block; font-family: 'Patrick Hand', var(--sans); font-size: calc(var(--tsize, 30px) * var(--bscale, 1)); line-height: 1.15; letter-spacing: 0.07em; color: var(--t1);

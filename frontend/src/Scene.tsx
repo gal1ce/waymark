@@ -236,15 +236,17 @@ void main() {
   // bands: wide light and dark zones across the radius, as in the drawing
   float band = 0.45 + 0.55 * vnoise(r * 1.6, 11.0);
   float env = smoothstep(rin, rin + 0.25, r) * (1.0 - smoothstep(uOut * 0.7, uOut, r));
-  float inner = 1.0 + 1.6 * exp(-(r - rin) * 1.1);
-  float lum = (rings * 1.5 + 0.08) * band * env * inner;
+  float inner = 0.55 + 1.6 * exp(-(r - rin) * 0.55);
+  float lum = (0.3 + rings * 1.1) * band * env * inner;
   // grains: dots scattered through the disk, and sprayed thinly past its edge
   vec2 g = vec2(cos(a), sin(a)) * r * 6.0;      // grains fixed in the turning disk
   vec2 cell = floor(g), fc = fract(g);
   float pick = h2(cell);
   vec2 at = vec2(h2(cell + 3.7), h2(cell + 9.1)) * 0.8 + 0.1;
-  float grain = 1.0 - smoothstep(0.5, 1.3, length((fc - at) / max(fwidth(g), vec2(1e-4))));
-  float spray = smoothstep(rin, rin + 0.5, r) * (r < uOut ? 0.07 : 0.07 * exp(-(r - uOut) * 0.8));
+  float grain = 1.0 - smoothstep(0.3, 0.9, length((fc - at) / max(fwidth(g), vec2(1e-4))));
+  float speck = step(0.93, h2(cell + 5.5)) * grain * env;   // dark specks in the disk, as in an engraving
+  lum *= 1.0 - 0.6 * speck;
+  float spray = r < uOut ? 0.0 : 0.05 * exp(-(r - uOut) * 0.9);
   lum += step(1.0 - spray, pick) * grain * (0.5 + 0.5 * h2(cell + 1.3));
   vec3 col = mix(uCol, vec3(1.0), 0.75) * min(lum, 1.4);
   float alpha = max(hole, clamp(lum, 0.0, 1.0));
@@ -580,7 +582,7 @@ function disposeGroup(g: THREE.Object3D) {
 
 /** The scene at a size. `src` is the scene's lines (sliders already set). Dragging turns it unless `still`;
  *  on a touch screen a scene in the flow of a page turns only sideways, so the page still scrolls through it. */
-export default function SceneView({ src, height, cam, onCam, still, big, onPick, title }: {
+export default function SceneView({ src, height: given, cam, onCam, still, big, onPick, title }: {
   src: string; height: number; cam?: SceneCam; onCam?: (c: SceneCam) => void
   /** the picture's title: written at the head of the board when the scene is laid out as one */
   title?: string
@@ -595,6 +597,9 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
   const tagBox = useRef<HTMLDivElement>(null)
   const leaders = useRef<SVGSVGElement>(null)
   const [w, setW] = useState(480)
+  // a board with more on it than fits the picture's height, written at a readable size, makes the picture taller
+  const [boardH, setBoardH] = useState(0)
+  const height = Math.max(given, Math.min(boardH, Math.round(given * 1.6)))
   const [live, setLive] = useState(false)
   const [shot, setShot] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
@@ -770,7 +775,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
       tied.sort((a, b) => spot.get(a)!.y - spot.get(b)!.y)
       const node = (i: number) => tb.children[i] as HTMLElement
       let scale = 1
-      for (let pass = 0; pass < 3; pass++) {
+      for (let pass = 0; pass < 5; pass++) {
         root?.style.setProperty('--bscale', String(scale))
         let y = pad
         if (ttl) { ttl.style.left = left + 'px'; ttl.style.top = y + 'px'; ttl.style.maxWidth = width + 'px'; y += ttl.offsetHeight + 20 * scale }
@@ -779,8 +784,16 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick,
           n.style.maxWidth = width + 'px'; n.style.left = left + 'px'; n.style.top = y + 'px'; n.style.visibility = 'visible'
           y += n.offsetHeight + 16 * scale
         }
-        if (y - 16 * scale <= height - pad || scale <= 0.6) break
-        scale = Math.max(0.6, scale * (height - pad * 2) / (y - pad))
+        // fill the column's height: grow a short board, shrink a long one
+        const used = y - 16 * scale - pad, room = height - pad * 2, next = Math.min(1.4, Math.max(0.6, scale * Math.sqrt(room / used)))
+        if (used <= room && (Math.abs(next - scale) < 0.03 || next <= scale)) break
+        if (used > room && scale <= 0.85) {
+          // too much to write it smaller and still read it: the picture grows to hold it instead
+          const need = Math.ceil(y - 16 * scale + pad)
+          if (need > height && need !== boardH) setBoardH(need)
+          break
+        }
+        scale = used > room ? Math.max(0.85, Math.min(next, scale * 0.96)) : next
       }
       for (const i of free) { const ln = svg.children[i] as SVGPathElement | undefined; if (ln) ln.style.visibility = 'hidden' }
       for (const i of tied) {
