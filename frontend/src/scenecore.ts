@@ -17,17 +17,27 @@
      axes 3                                                        x y z axes of this length
      polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
      rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
+     glow (0, 0, 2) 0.8 blue                                       a light: a glowing star of this size
+     beam (0, 0, 2) (0, 0, 5) 1.5 blue                             a spray of light rays from a point, spreading to this radius
      look chalk                                                    a blackboard: black ground, chalk lines
+     look space                                                    deep space: stars, glowing grid lines, light that blooms
+     spin 8                                                        the scene turns by itself, degrees a second
      view 30 20                                                    the camera's turn and height in degrees
 
    Words after a shape: a colour (blue red green orange purple ink gray), glass (see-through), wire (lines only), solid (no lines),
-   heat (coloured by height), dashed, thick, res 80 (grid size of a surface). */
+   heat (coloured by height), dashed, thick, res 80 (grid size of a surface), lines 24 (or lines 48 12: grid lines drawn
+   on a surface each way), flow 1 (the grid lines stream along v, -1 the other way; with look space or chalk). */
 
 import { compileExpr, evalNum, type Anchor } from './graphcore'
 
 export type V3 = [number, number, number]
 export type SLabel = { text: string; anchor: Anchor }
-export type SStyle = { color: string; wire?: boolean; solid?: boolean; heat?: boolean; dashed?: boolean; thick?: boolean; glass?: boolean }
+export type SStyle = { color: string; wire?: boolean; solid?: boolean; heat?: boolean; dashed?: boolean; thick?: boolean; glass?: boolean
+  /** grid lines streaming along v, so many a second (negative: the other way) */
+  flow?: number
+  /** how many grid lines a surface shows along u and along v */
+  lines?: [number, number] }
+export type SceneLook = 'plain' | 'chalk' | 'space'
 export type SolidKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus'
 export type SPrim =
   /** a grid of nu × nv points, row by row (u slow, v fast); NaN where the formula has no value */
@@ -37,8 +47,12 @@ export type SPrim =
   | { t: 'note'; p: V3; s: SStyle; label: SLabel }
   /** a named solid: a box between corners a and b; a sphere round a; a cylinder or cone from a to b; a torus round a (r: ring, r2: tube) */
   | { t: 'solid'; kind: SolidKind; a: V3; b: V3; r: number; r2: number; s: SStyle; label?: SLabel }
+  /** a light: a glowing star of radius r at p */
+  | { t: 'glow'; p: V3; r: number; s: SStyle; label?: SLabel }
+  /** rays of light from a, spreading to radius r round b */
+  | { t: 'beam'; a: V3; b: V3; r: number; s: SStyle; label?: SLabel }
 export type SceneLine = { prims: SPrim[]; error?: string }
-export type SceneSetup = { chalk: boolean; view?: { az: number; el: number }; lines: SceneLine[] }
+export type SceneSetup = { chalk: boolean; look: SceneLook; spin?: number; view?: { az: number; el: number }; lines: SceneLine[] }
 
 /** what a new scene block starts with */
 export const SCENE_STARTER = 'surface z = sin(x) cos(y) {-3 < x < 3, -3 < y < 3}\naxes 3\nnote (1.57, 0, 1) "a top: $z = 1$" ne'
@@ -106,6 +120,8 @@ function point(s: string, vars: Record<string, number>): V3 {
   return [num(p[0], vars), num(p[1], vars), num(p[2], vars)]
 }
 
+const NUM = /^-?\d*\.?\d+$/
+
 function style(words: string[], fallback: string): { s: SStyle; res?: number; rest: string[] } {
   const s: SStyle = { color: fallback }
   const rest: string[] = []
@@ -120,6 +136,13 @@ function style(words: string[], fallback: string): { s: SStyle; res?: number; re
     else if (w === 'dashed') s.dashed = true
     else if (w === 'thick') s.thick = true
     else if (w === 'res' && words[k + 1]) { res = Math.round(Number(words[++k])); if (!(res >= 4 && res <= 200)) throw new Error('res is a number from 4 to 200') }
+    else if (w === 'flow') { s.flow = NUM.test(words[k + 1] ?? '') ? Number(words[++k]) : 1 }
+    else if (w === 'lines') {
+      const a = Number(words[k + 1]), b = NUM.test(words[k + 2] ?? '') ? Number(words[k + 2]) : a
+      if (!(a >= 1 && a <= 200 && b >= 1 && b <= 200)) throw new Error('lines is how many grid lines, 1 to 200: lines 24, or lines 48 12')
+      k += NUM.test(words[k + 2] ?? '') ? 2 : 1
+      s.lines = [Math.round(a), Math.round(b)]
+    }
     else rest.push(words[k])
   }
   return { s, res, rest }
@@ -187,7 +210,9 @@ function turn4(v: V4, plane: string, a: number): V4 {
 
 /* ---------------------------------------------------------------- reading */
 export function readScene(src: string, vals: Record<string, number> = {}): SceneSetup {
-  const setup: SceneSetup = { chalk: false, lines: [] }
+  const setup: SceneSetup = { chalk: false, look: 'plain', lines: [] }
+  // in deep space surfaces are drawn finer: their grid lines glow and show every kink
+  const fine = /^\s*look\s+space/im.test(src)
   const vars: Record<string, number> = { ...vals }
   const turns: { plane: string; a: number }[] = []
   // rotate4 lines apply to every polytope, wherever they are written, with the block's numbers (a = 0.4) known
@@ -217,7 +242,16 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
       if (pm && !/^[xyz]$/.test(pm[1])) { vars[pm[1]] = num(pm[2], vars); continue }
       const head = line.split(/\s+/)[0].toLowerCase()
       const restSrc = line.slice(head.length).trim()
-      if (head === 'look') { setup.chalk = /chalk/i.test(restSrc); continue }
+      if (head === 'look') {
+        const k = restSrc.toLowerCase()
+        if (k !== 'chalk' && k !== 'space' && k !== 'plain') throw new Error('look is chalk, space or plain')
+        setup.look = k; setup.chalk = k === 'chalk'; continue
+      }
+      if (head === 'spin') {
+        const v = num(restSrc || '8', vars)
+        if (!Number.isFinite(v)) throw new Error('spin is degrees a second: spin 8')
+        setup.spin = v; continue
+      }
       if (head === 'view') {
         const [az, el] = restSrc.split(/\s+/).map((x) => num(x, vars))
         if (!Number.isFinite(az) || !Number.isFinite(el)) throw new Error('view needs two angles: view 30 20')
@@ -227,7 +261,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         if (!turns.length) throw new Error('rotate4 needs a plane and an angle: rotate4 xw 0.5')
         continue
       }
-      if (head === 'surface') { out.prims.push(surface(restSrc, vars, nextColour())); continue }
+      if (head === 'surface') { out.prims.push(surface(restSrc, vars, nextColour(), fine ? 110 : 60)); continue }
       const toks = tokens(restSrc)
       const words = toks.filter((t) => t.k === 'word').map((t) => t.v).filter((w) => !ANCHORS.has(w))
       const pts = toks.filter((t) => t.k === 'pt').map((t) => t.v)
@@ -266,6 +300,16 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         const { s, rest } = style(words, 'ink')
         if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
         out.prims.push({ t: 'line', pts: pts.map((p) => point(p, vars)), s, arrow: head === 'arrow', label: lab }); continue
+      }
+      if (head === 'glow' || head === 'beam') {
+        const { s, rest } = style(words, 'blue')
+        const ns = rest.map((w) => num(w, vars))
+        if (pts.length !== (head === 'glow' ? 1 : 2) || ns.length > 1) throw new Error(head === 'glow' ? 'glow (centre) size: glow (0, 0, 2) 0.8 blue' : 'beam (from) (to) spread: beam (0, 0, 2) (0, 0, 5) 1.5 blue')
+        if (ns.some((x) => !(x > 0))) throw new Error('A size is more than 0')
+        const a = point(pts[0], vars)
+        if (head === 'glow') out.prims.push({ t: 'glow', p: a, r: ns[0] ?? 0, s, label: lab })
+        else out.prims.push({ t: 'beam', a, b: point(pts[1], vars), r: ns[0] ?? 1, s, label: lab })
+        continue
       }
       if (head === 'box' || head === 'sphere' || head === 'cylinder' || head === 'cone' || head === 'torus') {
         const { s, rest } = style(words, nextColour())
@@ -310,7 +354,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
         continue
       }
-      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, polytope`)
+      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, glow, beam, polytope`)
     } catch (e) {
       out.error = (e as Error).message
       out.prims = []
@@ -319,9 +363,9 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
   return setup
 }
 
-const STYLE_WORD = new RegExp(`^(${[...SCENE_COLORS, 'wire', 'solid', 'glass', 'heat', 'dashed', 'thick', 'res', '\\d+'].join('|')})$`, 'i')
+const STYLE_WORD = new RegExp(`^(${[...SCENE_COLORS, 'wire', 'solid', 'glass', 'heat', 'dashed', 'thick', 'res', 'flow', 'lines', '-?\\d*\\.?\\d+'].join('|')})$`, 'i')
 
-function surface(src: string, vars: Record<string, number>, colour: string): SPrim {
+function surface(src: string, vars: Record<string, number>, colour: string, dflt = 60): SPrim {
   const names = Object.keys(vars)
   let body = src.trim(), brace = '', tail = ''
   const b = body.indexOf('{')
@@ -339,7 +383,7 @@ function surface(src: string, vars: Record<string, number>, colour: string): SPr
   const { s, res, rest } = style(tail.split(/\s+/).filter(Boolean), colour)
   if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
   const r = brace ? ranges(brace, vars) : {}
-  const n = res ?? 60
+  const n = res ?? dflt
   let fx: (u: number, v: number) => V3
   let U: [number, number], V: [number, number]
   const zm = /^z\s*=\s*(.+)$/.exec(body)

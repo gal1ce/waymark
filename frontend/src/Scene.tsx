@@ -1,5 +1,6 @@
 /* A 3D scene (scenecore.ts) drawn with three.js. Loaded only when a scene is shown (React.lazy), so the rest of the
-   app never pays for three. Drawn on demand, not in a loop: after a change, a turn or a resize. A scene that has
+   app never pays for three. Drawn on demand: after a change, a turn or a resize; in a loop only while something in
+   it moves (deep space twinkles, flowing grid lines, spin), and never for a still picture. A scene that has
    scrolled out of sight gives its WebGL context back and leaves a still picture, so a long chat of scenes never
    runs out of contexts (browsers allow about 16). Labels and notes are HTML over the canvas, so $maths$ is KaTeX. */
 
@@ -12,6 +13,10 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { labelHtml, type Anchor } from './graphcore'
 import { readScene, solidPoints, type SceneSetup, type SPrim, type SStyle, type V3 } from './scenecore'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { t } from './i18n'
 
 export type SceneCam = { az: number; el: number; zoom?: number }
@@ -52,6 +57,7 @@ function bounds(prims: SPrim[]): { c: THREE.Vector3; r: number; box: THREE.Box3 
     if (p.t === 'surface') for (let i = 0; i < p.pts.length; i += 3) add(p.pts[i], p.pts[i + 1], p.pts[i + 2])
     else if (p.t === 'solid') solidPoints(p).forEach((q) => add(...q))
     else if (p.t === 'line') p.pts.forEach((q) => add(...q))
+    else if (p.t === 'beam') { add(...p.a); add(...p.b) }
     else add(...p.p)
   }
   if (box.isEmpty()) return { c: new THREE.Vector3(), r: 2, box }
@@ -77,6 +83,7 @@ function fitCamera(prims: SPrim[], camera: THREE.PerspectiveCamera, aspect: numb
     if (p.t === 'surface') { const k = Math.max(1, Math.floor(p.pts.length / 3 / 1500)); for (let i = 0; i < p.pts.length; i += 3 * k) add(p.pts[i], p.pts[i + 1], p.pts[i + 2]) }
     else if (p.t === 'solid') solidPoints(p).forEach((q) => add(...q))
     else if (p.t === 'line') { const k = Math.max(1, Math.floor(p.pts.length / 300)); p.pts.forEach((q, i) => { if (i % k === 0 || i === p.pts.length - 1) add(...q) }) }
+    else if (p.t === 'beam') { add(...p.a); add(...p.b) }
     else add(...p.p)
   }
   for (let pass = 0; pass < 3 && corners.length; pass++) {
@@ -99,17 +106,145 @@ function meshMat(col: THREE.Color, o: { vc?: boolean; glass?: boolean; chalk?: b
   })
 }
 
-/** the scene's objects, and the labels to place over them */
-function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, mats: LineMaterial[]): { group: THREE.Group; tags: Tag[] } {
-  const group = new THREE.Group(), tags: Tag[] = []
-  const ink = chalk ? new THREE.Color('#ecebe4') : cssColour('var(--c-ink)', host)
-  const colourOf = (name: string) => {
-    if (chalk && (name === 'ink' || name === 'black')) return ink.clone()
-    const c = cssColour(NAMED[name] ?? name, host)
-    return chalk ? c.lerp(new THREE.Color('#ffffff'), 0.3) : c
+const GRID_VS = `
+varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+#ifdef USE_COLOR
+varying vec3 vC;
+#endif
+void main() {
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vP = mv.xyz; vN = normalMatrix * normal;
+#ifdef USE_COLOR
+  vC = color;
+#endif
+  gl_Position = projectionMatrix * mv;
+}`
+const GRID_FS = `
+uniform float uTime; uniform vec2 uLines; uniform float uFlow; uniform vec3 uCol; uniform float uSpace; uniform float uGlass;
+varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+#ifdef USE_COLOR
+varying vec3 vC;
+#endif
+void main() {
+  vec2 g = vUv * uLines; g.y -= uTime * uFlow;
+  vec2 w = max(fwidth(g), vec2(1e-4));
+  vec2 d = abs(fract(g - 0.5) - 0.5) / w;
+  // lines that crowd together on screen (a throat, a far edge) fade, so they read as lines and never as a blur of light
+  vec2 thin = clamp(1.0 / (w * 9.0), 0.1, 1.0);
+  float core = max((1.0 - smoothstep(0.0, 1.25, d.x)) * thin.x, (1.0 - smoothstep(0.0, 1.25, d.y)) * thin.y);
+  float halo = max((1.0 - smoothstep(0.0, 6.0, d.x)) * thin.x, (1.0 - smoothstep(0.0, 6.0, d.y)) * thin.y);
+  vec3 base = uCol;
+#ifdef USE_COLOR
+  base = vC;
+#endif
+  vec3 n = normalize(vN), v = normalize(-vP);
+  float facing = abs(dot(n, v)), rim = pow(1.0 - facing, 2.5);
+  vec3 c; float a;
+  if (uSpace > 0.5) {
+    // light on black, added up: the near side brighter, the rim glowing, every line a thread of light
+    vec3 lineC = mix(base, vec3(1.0), 0.45);
+    c = base * (0.012 + 0.09 * rim) + lineC * (0.75 * core + 0.04 * halo);
+    c *= gl_FrontFacing ? 1.0 : 0.45;
+    a = 1.0;
+  } else {
+    // chalk on a board: the shape filled with the board, shaded a touch, its grid in chalk with grain
+    float grain = fract(sin(dot(floor(gl_FragCoord.xy * 0.7), vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 fill = mix(vec3(0.085, 0.092, 0.089), base, 0.22) * (0.7 + 0.45 * facing);
+    vec3 chalk = mix(vec3(0.93, 0.925, 0.89), base, 0.3);
+    c = mix(fill, chalk, core * (0.65 + 0.35 * grain) + 0.08 * halo);
+    a = mix(0.93, 0.35, uGlass) + core * 0.5;
   }
-  /** a colour's edge: darker on paper, lighter on a blackboard */
-  const edgeOf = (c: THREE.Color) => (chalk ? c.clone().lerp(new THREE.Color('#ffffff'), 0.45) : c.clone().multiplyScalar(0.45))
+  gl_FragColor = vec4(c, min(a, 1.0));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`
+
+/** a surface or solid drawn as its grid: threads of light in deep space, chalk lines on a board. The lines come from
+ *  the shape's own (u, v), so a funnel's rings and spokes are its parameter lines, and they can stream (flow). */
+function gridMat(col: THREE.Color, o: { space: boolean; lines: [number, number]; flow?: number; vc?: boolean; glass?: boolean }, time: { value: number }) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: time, uLines: { value: new THREE.Vector2(...o.lines) }, uFlow: { value: o.flow ?? 0 }, uCol: { value: col },
+      uSpace: { value: o.space ? 1 : 0 }, uGlass: { value: o.glass ? 1 : 0 } },
+    vertexShader: GRID_VS, fragmentShader: GRID_FS, vertexColors: !!o.vc, side: THREE.DoubleSide,
+    transparent: true, depthWrite: !o.space, blending: o.space ? THREE.AdditiveBlending : THREE.NormalBlending,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  })
+}
+
+/** a soft round light with four thin spikes, white: tinted by its sprite's colour */
+let flareTex: THREE.CanvasTexture | null = null
+function flare() {
+  if (flareTex) return flareTex
+  const c = document.createElement('canvas'); c.width = c.height = 256
+  const g = c.getContext('2d')!
+  const rg = g.createRadialGradient(128, 128, 0, 128, 128, 128)
+  rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.06, 'rgba(255,255,255,0.95)'); rg.addColorStop(0.2, 'rgba(255,255,255,0.3)')
+  rg.addColorStop(0.5, 'rgba(255,255,255,0.06)'); rg.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = rg; g.fillRect(0, 0, 256, 256)
+  g.globalCompositeOperation = 'lighter'
+  for (const [w, h] of [[256, 3], [3, 256]]) {
+    const lg = w > h ? g.createLinearGradient(0, 0, 256, 0) : g.createLinearGradient(0, 0, 0, 256)
+    lg.addColorStop(0, 'rgba(255,255,255,0)'); lg.addColorStop(0.5, 'rgba(255,255,255,0.8)'); lg.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = lg; g.fillRect(128 - w / 2, 128 - h / 2, w, h)
+  }
+  flareTex = new THREE.CanvasTexture(c)
+  flareTex.colorSpace = THREE.SRGBColorSpace
+  return flareTex
+}
+
+/** a sky of stars far round the scene, each twinkling at its own pace */
+function starfield(radius: number, time: { value: number }) {
+  const n = 1800, pos = new Float32Array(n * 3), size = new Float32Array(n), phase = new Float32Array(n), col = new Float32Array(n * 3)
+  const v = new THREE.Vector3(), c = new THREE.Color()
+  for (let i = 0; i < n; i++) {
+    v.randomDirection().multiplyScalar(radius * (0.8 + Math.random() * 0.4))
+    pos.set([v.x, v.y, v.z], i * 3)
+    size[i] = 0.5 + Math.pow(Math.random(), 7) * 2
+    phase[i] = Math.random()
+    const k = Math.random()
+    c.setRGB(...(k < 0.6 ? [0.85, 0.9, 1] : k < 0.85 ? [0.65, 0.78, 1] : [1, 0.88, 0.75]) as [number, number, number])
+    col.set([c.r, c.g, c.b], i * 3)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
+  g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
+  g.setAttribute('aCol', new THREE.BufferAttribute(col, 3))
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uTime: time, uDpr: { value: Math.min(2, window.devicePixelRatio || 1) } },
+    vertexShader: `attribute float aSize; attribute float aPhase; attribute vec3 aCol; uniform float uTime; uniform float uDpr;
+      varying vec3 vCol; varying float vTw;
+      void main() { vCol = aCol; vTw = 0.7 + 0.3 * sin(uTime * (0.5 + aPhase * 1.5) + aPhase * 40.0);
+        gl_PointSize = aSize * uDpr * 2.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec3 vCol; varying float vTw;
+      void main() { float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a *= a;
+        gl_FragColor = vec4(vCol * a * vTw, 1.0); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  })
+  const pts = new THREE.Points(g, m)
+  pts.frustumCulled = false
+  return pts
+}
+
+/** the scene's objects, and the labels to place over them */
+function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, mats: LineMaterial[], time: { value: number }): { group: THREE.Group; tags: Tag[] } {
+  const group = new THREE.Group(), tags: Tag[] = []
+  const space = setup.look === 'space', dark = chalk || space
+  const WHITE = new THREE.Color('#ffffff')
+  const ink = chalk ? new THREE.Color('#ecebe4') : space ? new THREE.Color('#dfe8ff') : cssColour('var(--c-ink)', host)
+  const colourOf = (name: string) => {
+    if (dark && (name === 'ink' || name === 'black')) return ink.clone()
+    const c = cssColour(NAMED[name] ?? name, host)
+    return chalk ? c.lerp(WHITE, 0.3) : space ? c.lerp(WHITE, 0.12) : c
+  }
+  /** a colour's edge: darker on paper, lighter on a blackboard, light itself in space */
+  const edgeOf = (c: THREE.Color) => (space ? c.clone().lerp(WHITE, 0.6) : chalk ? c.clone().lerp(WHITE, 0.45) : c.clone().multiplyScalar(0.45))
+  /** an object's material: lit on paper and on the board; in space it gives light, so it glows */
+  const lit = (col: THREE.Color, glass?: boolean) => (space
+    ? new THREE.MeshBasicMaterial({ color: col.clone().lerp(WHITE, 0.25).multiplyScalar(1.15), transparent: !!glass, opacity: glass ? 0.4 : 1 })
+    : meshMat(col, { chalk, glass }))
+  if (space) group.add(starfield(size * 14, time))
   const lineMat = (col: THREE.Color, width: number, dashed?: boolean, alpha = 1) => {
     const m = new LineMaterial({ color: col, linewidth: width, dashed: !!dashed, dashSize: size * 0.05, gapSize: size * 0.035, transparent: alpha < 1, opacity: alpha, worldUnits: false })
     mats.push(m)
@@ -129,7 +264,7 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
     dir.normalize()
     const rad = size * (fine ? 0.006 : 0.0105) * (thick ? 1.6 : 1)
     const h = Math.min(size * (fine ? 0.07 : 0.11), len * 0.4), hr = rad * (fine ? 3.2 : 2.7)
-    const mat = meshMat(col, { chalk })
+    const mat = lit(col)
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len - h * 0.95, 20), mat)
     shaft.quaternion.setFromUnitVectors(Y, dir)
     shaft.position.copy(a).addScaledVector(dir, (len - h * 0.95) / 2)
@@ -169,7 +304,8 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
         geo = new THREE.CylinderGeometry(p.kind === 'cone' ? 0 : p.r, p.r, len, 96, 1, false)
         at = A.clone().add(B).multiplyScalar(0.5); top = B.clone()
       }
-      const mesh = new THREE.Mesh(geo, meshMat(col, { glass: p.s.glass, chalk }))
+      const lines: [number, number] = p.s.lines ?? (p.kind === 'box' ? [4, 4] : p.kind === 'torus' ? [36, 14] : p.kind === 'sphere' ? [24, 12] : [24, 6])
+      const mesh = new THREE.Mesh(geo, dark ? gridMat(col, { space, lines, flow: p.s.flow, glass: p.s.glass }, time) : meshMat(col, { glass: p.s.glass, chalk }))
       mesh.position.copy(at)
       if (p.kind === 'cylinder' || p.kind === 'cone') turnTo(mesh)
       withEdges(geo, mesh, col, p.s)
@@ -187,6 +323,7 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
         if (ok[k]) { pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z; z0 = Math.min(z0, z); z1 = Math.max(z1, z) }
       }
       const col = colourOf(p.s.color)
+      const grid = dark && !p.s.wire && !p.s.solid
       if (!p.s.wire) {
         const idx: number[] = []
         for (let i = 0; i < nu - 1; i++) for (let j = 0; j < nv - 1; j++) {
@@ -195,6 +332,11 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
         }
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+        if (grid) {
+          const uv = new Float32Array(nu * nv * 2)
+          for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) uv.set([i / (nu - 1), j / (nv - 1)], (i * nv + j) * 2)
+          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+        }
         g.setIndex(idx)
         g.computeVertexNormals()
         let vc = false
@@ -203,9 +345,9 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
           for (let k = 0; k < nu * nv; k++) { heat((pos[k * 3 + 2] - lo) / Math.max(1e-9, hi - lo), c); cols.set([c.r, c.g, c.b], k * 3) }
           g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); vc = true
         }
-        group.add(new THREE.Mesh(g, meshMat(col, { vc, glass: p.s.glass, chalk })))
+        group.add(new THREE.Mesh(g, grid ? gridMat(col, { space, lines: p.s.lines ?? [24, 24], flow: p.s.flow, vc, glass: p.s.glass }, time) : meshMat(col, { vc, glass: p.s.glass, chalk })))
       }
-      if (!p.s.solid) {
+      if (!p.s.solid && !grid) {
         // the grid: every line of a wire surface; on a filled one a light grid of about a dozen lines each way, enough
         // to read the shape's bend without hiding its colour
         const step = p.s.wire ? Math.max(1, Math.round((nu - 1) / 40)) : Math.max(1, Math.round((nu - 1) / 12))
@@ -214,7 +356,7 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
         for (let i = 0; i < nu; i += step) for (let j = 0; j < nv - 1; j++) seg(i * nv + j, i * nv + j + 1)
         for (let j = 0; j < nv; j += step) for (let i = 0; i < nu - 1; i++) seg(i * nv + j, (i + 1) * nv + j)
         if (pairs.length) {
-          const wc = p.s.wire ? col : p.s.heat ? (chalk ? ink.clone() : new THREE.Color('#1d2333')) : edgeOf(col)
+          const wc = p.s.wire ? (space ? col.clone().lerp(WHITE, 0.4).multiplyScalar(1.4) : col) : p.s.heat ? (chalk ? ink.clone() : new THREE.Color('#1d2333')) : edgeOf(col)
           group.add(segs(pairs, lineMat(wc, p.s.wire ? 1.4 : 0.9, false, p.s.wire ? 1 : 0.3)))
         }
       }
@@ -236,7 +378,7 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
             const h = Math.min(size * 0.06, len * 0.3)
             tip = b.clone()
             P[P.length - 1] = b.clone().addScaledVector(dir, -h * 0.9)
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(h * 0.3, h, 24), meshMat(col, { chalk }))
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(h * 0.3, h, 24), lit(col))
             cone.quaternion.setFromUnitVectors(Y, dir)
             cone.position.copy(b).addScaledVector(dir, -h / 2)
             group.add(cone)
@@ -246,12 +388,12 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
         if (!p.segs && !p.s.dashed && P.length > 2 && P.every(finite)) {
           // a curve in space as a tube: it has depth and light like the surface it runs on
           const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P), Math.min(600, P.length * 2), size * 0.006 * (p.s.thick ? 1.7 : 1), 10, false)
-          group.add(new THREE.Mesh(tube, meshMat(col, { chalk })))
+          group.add(new THREE.Mesh(tube, lit(col)))
         } else {
           const pairs: number[] = []
           if (p.segs) P.forEach((q) => pairs.push(q.x, q.y, q.z))
           else for (let i = 0; i + 1 < P.length; i++) if (finite(P[i]) && finite(P[i + 1])) pairs.push(P[i].x, P[i].y, P[i].z, P[i + 1].x, P[i + 1].y, P[i + 1].z)
-          if (pairs.length) group.add(segs(pairs, lineMat(col, p.s.thick ? 3.5 : fine ? 1.2 : p.segs ? 1.6 : 2.2, p.s.dashed, fine ? 0.8 : 1)))
+          if (pairs.length) group.add(segs(pairs, lineMat(space && !fine ? col.clone().lerp(WHITE, 0.3).multiplyScalar(1.5) : col, p.s.thick ? 3.5 : fine ? 1.2 : p.segs ? 1.6 : 2.2, p.s.dashed, fine ? 0.8 : 1)))
         }
       }
       if (p.label) {
@@ -262,8 +404,51 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
       }
       continue
     }
+    if (p.t === 'glow') {
+      // a light: a sprite that faces the viewer, and a small hot core that blooms
+      const col = colourOf(p.s.color), r = p.r || size * 0.25
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: flare(), color: col.clone().lerp(WHITE, 0.35).multiplyScalar(space ? 1.2 : 1),
+        blending: space ? THREE.AdditiveBlending : THREE.NormalBlending, transparent: true, depthWrite: false }))
+      sp.scale.setScalar(r * 2.4); sp.position.set(...p.p)
+      const core = new THREE.Mesh(new THREE.SphereGeometry(r * 0.09, 24, 16), new THREE.MeshBasicMaterial({ color: WHITE.clone().multiplyScalar(space ? 3 : 1) }))
+      core.position.set(...p.p)
+      group.add(sp, core)
+      if (p.label) tags.push({ p: p.p, text: p.label.text, anchor: p.label.anchor })
+      continue
+    }
+    if (p.t === 'beam') {
+      // rays of light: many thin lines from near a, fanning out round b, bright at the start and fading out
+      const col = colourOf(p.s.color), A = new THREE.Vector3(...p.a), B = new THREE.Vector3(...p.b)
+      const axis = B.clone().sub(A), L = axis.length()
+      if (L > 1e-9) {
+        axis.normalize()
+        const s1 = new THREE.Vector3().crossVectors(axis, Math.abs(axis.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize()
+        const s2 = new THREE.Vector3().crossVectors(axis, s1)
+        const n = 110, pos: number[] = [], cols: number[] = []
+        const hot = col.clone().lerp(WHITE, 0.6).multiplyScalar(space ? 0.9 : 1), cold = space ? new THREE.Color(0, 0, 0) : col.clone().lerp(WHITE, 0.85)
+        let seed = 7
+        const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+        for (let i = 0; i < n; i++) {
+          const ang = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * p.r, k = 0.45 + 0.55 * rnd(), j = p.r * 0.06
+          const a0 = A.clone().addScaledVector(s1, (rnd() - 0.5) * j).addScaledVector(s2, (rnd() - 0.5) * j)
+          const b0 = A.clone().addScaledVector(axis, L * k).addScaledVector(s1, Math.cos(ang) * rr * k).addScaledVector(s2, Math.sin(ang) * rr * k)
+          pos.push(a0.x, a0.y, a0.z, b0.x, b0.y, b0.z)
+          const h = hot.clone().multiplyScalar(0.5 + 0.5 * rnd())
+          cols.push(h.r, h.g, h.b, cold.r, cold.g, cold.b)
+        }
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+        g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
+        group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false,
+          blending: space ? THREE.AdditiveBlending : THREE.NormalBlending, opacity: space ? 1 : 0.6 })))
+      }
+      if (p.label) tags.push({ p: p.b, text: p.label.text, anchor: p.label.anchor })
+      continue
+    }
     const col = colourOf(p.s.color)
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(size * (p.t === 'note' ? 0.016 : 0.022), 20, 14), meshMat(col, { chalk }))
+    // in space a note's dot is a small steady light, not a star: it marks the place without blooming over it
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(size * (p.t === 'note' ? (space ? 0.011 : 0.016) : 0.022), 20, 14),
+      space ? new THREE.MeshBasicMaterial({ color: col.clone().lerp(WHITE, 0.5).multiplyScalar(0.85) }) : lit(col))
     dot.position.set(...p.p)
     group.add(dot)
     if (p.label) tags.push({ p: p.p, text: p.label.text, anchor: p.label.anchor, note: p.t === 'note' })
@@ -322,7 +507,8 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
   }, [])
 
   // the renderer: made when the scene comes near the screen, given back when it leaves
-  const three = useRef<{ r: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; group: THREE.Group | null; mats: LineMaterial[]; fit: Fit; fitted?: boolean } | null>(null)
+  const three = useRef<{ r: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; group: THREE.Group | null; mats: LineMaterial[]; fit: Fit; fitted?: boolean
+    time: { value: number }; comp?: EffectComposer; compSize?: string } | null>(null)
   const fitFor = useRef('')
   useEffect(() => {
     const el = box.current
@@ -348,7 +534,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     const sun = new THREE.DirectionalLight(0xffffff, 1.5)
     sun.position.set(-1.5, 2.5, 3)
     camera.add(sun)
-    three.current = { r, scene, camera, group: null, mats: [], fit: { c: new THREE.Vector3(), r: 2, dist: 8 } }
+    three.current = { r, scene, camera, group: null, mats: [], fit: { c: new THREE.Vector3(), r: 2, dist: 8 }, time: { value: 0 } }
     const lost = (e: Event) => { e.preventDefault(); setAgain((n) => (n < 3 ? n + 1 : n)) }
     r.domElement.addEventListener('webglcontextlost', lost)
     return () => {
@@ -358,6 +544,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
       if (th) {
         try { setShot(th.r.domElement.toDataURL('image/png')) } catch { /* a lost context has no picture */ }
         if (th.group) disposeGroup(th.group)
+        th.comp?.dispose()
         env.dispose()
         th.r.dispose(); th.r.forceContextLoss(); th.r.domElement.remove()
       }
@@ -381,7 +568,8 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     }
     const fit = th.fit
     th.mats = []
-    const { group, tags } = build(setup, el, fit.r, chalk, th.mats)
+    const { group, tags } = build(setup, el, fit.r, chalk, th.mats, th.time)
+    th.scene.background = setup.look === 'space' ? new THREE.Color('#02030a') : null
     th.group = group
     th.scene.add(group)
     tagsRef.current = tags
@@ -398,13 +586,25 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     const dist = fit.dist / (v.zoom ?? 1)
     camera.aspect = w / height
     camera.position.set(fit.c.x + dist * Math.cos(el) * Math.cos(az), fit.c.y + dist * Math.cos(el) * Math.sin(az), fit.c.z + dist * Math.sin(el))
-    camera.near = dist / 100; camera.far = dist * 10
+    camera.near = dist / 100; camera.far = Math.max(dist * 10, fit.r * 40)
     camera.lookAt(fit.c)
     camera.updateProjectionMatrix()
     r.setSize(w, height, false)
     r.domElement.style.width = w + 'px'; r.domElement.style.height = height + 'px'
     mats.forEach((m) => m.resolution.set(w, height))
-    r.render(th.scene, camera)
+    if (setup.look === 'space') {
+      // deep space: what gives light blooms a little into the dark round it
+      if (!th.comp) {
+        const comp = new EffectComposer(r)
+        comp.addPass(new RenderPass(th.scene, camera))
+        comp.addPass(new UnrealBloomPass(new THREE.Vector2(w, height), 0.55, 0.4, 0.72))
+        comp.addPass(new OutputPass())
+        th.comp = comp
+      }
+      const key = `${w}x${height}x${r.getPixelRatio()}`
+      if (th.compSize !== key) { th.comp.setPixelRatio(r.getPixelRatio()); th.comp.setSize(w, height); th.compSize = key }
+      th.comp.render()
+    } else r.render(th.scene, camera)
     const tb = tagBox.current, svg = leaders.current
     if (!tb || !svg) return
     const q = new THREE.Vector3()
@@ -456,6 +656,27 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
   // turning: one finger or the mouse; two fingers (or the wheel in a big view) zoom
   const touch = useRef(new Map<number, { x: number; y: number }>())
   const start = useRef<{ v: SceneCam; d?: number } | null>(null)
+
+  // something in the scene moves: stars twinkle in deep space, grid lines flow, the scene spins. A loop runs then, only
+  // while the scene is near the screen and the tab is shown, and not at all for a still picture or with reduced motion
+  const moving = !still && (setup.look === 'space' || !!setup.spin || setup.lines.some((l) => l.prims.some((q) => 's' in q && !!q.s.flow)))
+  useEffect(() => {
+    if (!live || !moving || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let raf = 0, last = performance.now()
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000)
+      last = now
+      const th = three.current
+      if (th && !document.hidden) {
+        th.time.value += dt
+        if (setup.spin && !start.current) view.current = { ...view.current, az: view.current.az + setup.spin * dt }
+        redraw.current()
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [live, moving, setup.spin, again]) // eslint-disable-line react-hooks/exhaustive-deps
   const commit = useRef<number | undefined>(undefined)
   const moved = (nv: SceneCam) => {
     view.current = nv
@@ -512,7 +733,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
   }
   const html = useMemo(() => tags.map((g) => labelHtml(g.text, katexHtml)), [tags])
   return (
-    <div className={'scene' + (chalk ? ' chalk' : '') + (still ? ' still' : '') + (big ? ' big' : '') + (onPick ? ' picking' : '')} ref={box} style={{ height }} role="img"
+    <div className={'scene' + (chalk ? ' chalk' : '') + (setup.look === 'space' ? ' space' : '') + (still ? ' still' : '') + (big ? ' big' : '') + (onPick ? ' picking' : '')} ref={box} style={{ height }} role="img"
       aria-label={t('3D scene')} {...handlers}>
       {!three.current && shot && <img className="scene-shot" src={shot} alt="" draggable={false} />}
       {failed && <div className="scene-fail">{t('This device could not draw the 3D scene')}</div>}

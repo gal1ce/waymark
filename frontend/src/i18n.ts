@@ -670,7 +670,7 @@ const TR = {
   'Previous step': 'Önceki adım', 'Scene lines': 'Sahne satırları', 'Surfaces and curves in space': 'Uzayda yüzeyler ve eğriler',
   'The {kind} you drew has lines that could not be drawn:': 'Çizdiğin {kind} içinde çizilemeyen satırlar var:',
   'This device could not draw the 3D scene': 'Bu cihaz 3B sahneyi çizemedi',
-  'Words after a shape: a colour, glass, wire, solid, heat (coloured by height), dashed, thick, res 80': 'Şeklin ardından gelen sözcükler: bir renk, glass (saydam), wire (yalnız tel), solid (telsiz), heat (yüksekliğe göre renk), dashed, thick, res 80',
+  'Words after a shape: a colour, glass, wire, solid, heat (coloured by height), dashed, thick, res 80, lines 24 (grid lines), flow 1 (moving grid lines)': 'Şeklin ardından gelen sözcükler: bir renk, glass (saydam), wire (yalnız tel), solid (telsiz), heat (yüksekliğe göre renk), dashed, thick, res 80, lines 24 (ızgara çizgileri), flow 1 (akan ızgara)',
   '{x} slider': '{x} kaydırıcısı',
   'Diagram': 'Diyagram', '3D boxes, arrows, labels': '3B kutular, oklar, etiketler', 'Edit diagram': 'Diyagramı düzenle',
   'One shape per line. Drag the drawing to turn it.': 'Her satıra bir şekil. Döndürmek için çizimi sürükle.', 'Diagram lines': 'Diyagram satırları',
