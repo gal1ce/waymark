@@ -1,7 +1,7 @@
 import { t as tr } from './i18n'
 import { isTouch } from './interact'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine, ArrowLeftRight,
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
@@ -251,7 +251,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const penTick = () => penListeners.current.forEach((f) => f())
   // panning and pinching move the view at most once a frame, however often the pointer reports
   const viewFrame = useRef<{ id: number; cam?: Cam; turn?: number } | null>(null)
+  // while the view moves, glows and chalk grain are left off (a CSS class, no re-render): a filter is worked out
+  // again on every frame, which a tablet's GPU can't keep up with; they come back a moment after it stops
+  const movingTimer = useRef<number | undefined>(undefined)
+  const viewMoving = () => {
+    const el = box.current
+    if (!el) return
+    el.classList.add('view-moving')
+    window.clearTimeout(movingTimer.current)
+    movingTimer.current = window.setTimeout(() => box.current?.classList.remove('view-moving'), 220)
+  }
+  useEffect(() => () => window.clearTimeout(movingTimer.current), [])
+  const viewMovingRef = useRef(viewMoving)
+  viewMovingRef.current = viewMoving
   const viewSoon = (c: Cam, t?: number) => {
+    viewMoving()
     const f = viewFrame.current ?? (viewFrame.current = { id: 0 })
     f.cam = c
     if (t !== undefined) f.turn = t
@@ -900,6 +914,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       // a graph on the board zooms itself only with Alt (see GraphPlot's panKey); any other wheel is the board's
       const t = e.target as HTMLElement, gp = t.closest('.gplot')
       if (t.closest('.md-ed, .gfns') || (gp && (gp.classList.contains('pan-key') ? e.altKey : gp.matches(':focus-within')))) return
+      if (e.ctrlKey || e.metaKey || live !== 'block') viewMovingRef.current()
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
         const r = el.getBoundingClientRect(), k = zoomOf(el), { x: px, y: py } = unturn((e.clientX - r.left) / k, (e.clientY - r.top) / k)
@@ -1147,8 +1162,29 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     })
   }
 
+  // moving, resizing or turning something redraws the board once a frame, with the pointer's latest place: a pen
+  // or a fast mouse reports far more often than a tablet can draw. Lifting the pointer applies the last one first.
+  type Moved = Pick<React.PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'pointerType' | 'pointerId' | 'nativeEvent'>
+  const moveFrame = useRef<{ id: number; e: Moved } | null>(null)
+  const moveNow = useRef<(e: Moved) => void>(() => {})
+  const flushMove = () => {
+    const f = moveFrame.current
+    if (!f) return
+    cancelAnimationFrame(f.id)
+    moveFrame.current = null
+    flushSync(() => moveNow.current(f.e))
+  }
+  useEffect(() => () => { if (moveFrame.current) cancelAnimationFrame(moveFrame.current.id) }, [])
   const move = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch' && fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (!drag) return
+    // (the pen keeps every point in a ref and draws one path; the eraser must see every point it passes)
+    if (drag.k === 'pinch' || drag.k === 'pan' || drag.k === 'pen' || drag.k === 'erase') { moveNow.current(e); return }
+    const ev: Moved = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, altKey: e.altKey, pointerType: e.pointerType, pointerId: e.pointerId, nativeEvent: e.nativeEvent }
+    if (moveFrame.current) { moveFrame.current.e = ev; return }
+    moveFrame.current = { e: ev, id: requestAnimationFrame(() => { const f = moveFrame.current; moveFrame.current = null; if (f) moveNow.current(f.e) }) }
+  }
+  moveNow.current = (e: Moved) => {
     if (!drag) return
     if (drag.k === 'pinch') {
       if (fingers.current.size < 2) return
@@ -1299,6 +1335,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     lastChar.current = { raw, out: neat.map((x) => x.id), at: Date.now() }
   }
   const up = (e: React.PointerEvent) => {
+    // a move still waiting for its frame is applied first, and the rest of the lift runs with the board it made
+    if (moveFrame.current) { flushMove(); upLater.current(e); return }
+    upLater.current(e)
+  }
+  const upLater = useRef<(e: React.PointerEvent) => void>(() => {})
+  upLater.current = (e: React.PointerEvent) => {
     window.clearTimeout(penHold.current)
     if (e.pointerType === 'touch') {
       fingers.current.delete(e.pointerId)

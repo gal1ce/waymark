@@ -5486,3 +5486,7 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 @media (prefers-reduced-motion: reduce) { .buddy { transition: none; } .buddy-say, .buddy-z { animation: none; } }
 @media print { .buddy { display: none; } }
 .cs-buddy { margin-top: 16px; }
+
+/* a board whose view is moving (Board.tsx viewMoving): glows, chalk grain and hand-drawn wobble are left off until
+   it stops, so a tablet redraws only plain paths while panning and zooming */
+.board.view-moving svg [style*="filter"], .board.view-moving svg [filter] { filter: none !important; }
