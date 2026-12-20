@@ -409,13 +409,13 @@ CODE_FENCE = re.compile(r"```[a-zA-Z0-9+]*\n(.*?)```", re.S)
 def _guard(text: str, closed: bool) -> str:
     """Closed book only (a graded test is open): multi-line code is dropped from the reply whatever the model wrote.
     On a learning task code is allowed (examples that teach); the prompt keeps it off the user's own exercise.
-    A graph or diagram block is a picture and stays."""
+    A graph, diagram or scene block is a picture and stays."""
     if not closed:
         return text
 
     def repl(m: re.Match) -> str:
         body = m.group(1).strip("\n")
-        if m.group(0)[3:].split("\n", 1)[0] in ("graph", "diagram") or (len(body.splitlines()) <= 2 and len(body) < 120):
+        if m.group(0)[3:].split("\n", 1)[0] in ("graph", "diagram", "scene") or (len(body.splitlines()) <= 2 and len(body) < 120):
             return m.group(0)
         return "_[code removed: a graded test is open]_"
 

@@ -18,9 +18,41 @@ const FNS: Record<string, (...a: number[]) => number> = {
   sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, exp: Math.exp, ln: Math.log, log: Math.log10, lg: Math.log10, log2: Math.log2,
   floor: Math.floor, ceil: Math.ceil, round: Math.round, sign: Math.sign, sgn: Math.sign,
   min: Math.min, max: Math.max, mod: (a, b) => ((a % b) + b) % b,
+  gamma: (x) => gammaC(x, 0)[0],
+}
+
+/* Complex numbers, for expressions that use i (|Γ(x + iy)| over the plane): the same tree, evaluated on pairs. */
+type C = [number, number]
+const cmul = (a: C, b: C): C => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+const cdiv = (a: C, b: C): C => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d] }
+const cexp = (a: C): C => { const r = Math.exp(a[0]); return [r * Math.cos(a[1]), r * Math.sin(a[1])] }
+const clog = (a: C): C => [Math.log(Math.hypot(a[0], a[1])), Math.atan2(a[1], a[0])]
+const cpow = (a: C, b: C): C => (a[0] === 0 && a[1] === 0 ? (b[0] === 0 && b[1] === 0 ? [1, 0] : [0, 0]) : cexp(cmul(b, clog(a))))
+const csin = (a: C): C => [Math.sin(a[0]) * Math.cosh(a[1]), Math.cos(a[0]) * Math.sinh(a[1])]
+const ccos = (a: C): C => [Math.cos(a[0]) * Math.cosh(a[1]), -Math.sin(a[0]) * Math.sinh(a[1])]
+const LANCZOS = [676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905,
+  -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7]
+/** Γ of a complex number (Lanczos, g = 7), with the reflection formula left of 1/2 */
+function gammaC(re: number, im: number): C {
+  if (re < 0.5) {   // Γ(z) Γ(1 − z) = π / sin(πz)
+    const s = csin([Math.PI * re, Math.PI * im]), g = gammaC(1 - re, -im)
+    return cdiv([Math.PI, 0], cmul(s, g))
+  }
+  const z: C = [re - 1, im]
+  let x: C = [0.99999999999980993, 0]
+  LANCZOS.forEach((c, k) => { x = [x[0] + cdiv([c, 0], [z[0] + k + 1, z[1]])[0], x[1] + cdiv([c, 0], [z[0] + k + 1, z[1]])[1]] })
+  const t: C = [z[0] + 7.5, z[1]]
+  return cmul(cmul([Math.sqrt(2 * Math.PI), 0], cpow(t, [z[0] + 0.5, z[1]])), cmul(cexp([-t[0], -t[1]]), x))
+}
+const CFNS: Record<string, (...a: C[]) => C> = {
+  sin: csin, cos: ccos, tan: (a) => cdiv(csin(a), ccos(a)), exp: cexp, ln: clog, log: (a) => cdiv(clog(a), [Math.LN10, 0]),
+  sqrt: (a) => cpow(a, [0.5, 0]), abs: (a) => [Math.hypot(a[0], a[1]), 0], gamma: (a) => gammaC(a[0], a[1]),
+  re: (a) => [a[0], 0], im: (a) => [a[1], 0], arg: (a) => [Math.atan2(a[1], a[0]), 0], conj: (a) => [a[0], -a[1]],
+  sinh: (a) => { const e = cexp(a), f = cexp([-a[0], -a[1]]); return [(e[0] - f[0]) / 2, (e[1] - f[1]) / 2] },
+  cosh: (a) => { const e = cexp(a), f = cexp([-a[0], -a[1]]); return [(e[0] + f[0]) / 2, (e[1] + f[1]) / 2] },
 }
 const CONSTS: Record<string, number> = { pi: Math.PI, 'π': Math.PI, e: Math.E, tau: 2 * Math.PI, 'τ': 2 * Math.PI }
-const BUILTIN = [...Object.keys(FNS), ...Object.keys(CONSTS)]
+const BUILTIN = [...Object.keys(FNS), ...Object.keys(CONSTS), 're', 'im', 'arg', 'conj']
 
 type Tok = { t: 'num'; v: number } | { t: 'id'; v: string } | { t: 'op'; v: string }
 
@@ -179,6 +211,45 @@ function compile(n: Node): F {
       }
     }
   }
+}
+
+type CF = (v: Record<string, number>) => C
+function compileC(n: Node): CF {
+  switch (n.k) {
+    case 'num': { const v: C = [n.v, 0]; return () => v }
+    case 'id': { const name = n.name; return name === 'i' ? () => [0, 1] : (v) => [v[name] ?? NaN, 0] }
+    case 'neg': { const a = compileC(n.a); return (v) => { const r = a(v); return [-r[0], -r[1]] } }
+    case 'fact': { const a = compileC(n.a); return (v) => [fact(a(v)[0]), 0] }
+    case 'call': {
+      const f = CFNS[n.name], args = n.args.map(compileC), real = FNS[n.name]
+      if (f) return (v) => f(...args.map((g) => g(v)))
+      return (v) => [real ? real(...args.map((g) => g(v)[0])) : NaN, 0]
+    }
+    case 'bin': {
+      const a = compileC(n.a), b = compileC(n.b)
+      switch (n.op) {
+        case '+': return (v) => { const x = a(v), y = b(v); return [x[0] + y[0], x[1] + y[1]] }
+        case '-': return (v) => { const x = a(v), y = b(v); return [x[0] - y[0], x[1] - y[1]] }
+        case '*': return (v) => cmul(a(v), b(v))
+        case '/': return (v) => cdiv(a(v), b(v))
+        case '^': return (v) => cpow(a(v), b(v))
+      }
+    }
+  }
+}
+
+/** An expression as a function of named numbers, for drawings beyond the plane (scenecore). Names other than
+ *  `vars` and the constants are reported in `free`. With i in it, it is worked out in complex numbers and the
+ *  real part is kept (write abs(…) for a size): abs(gamma(x + i y)). */
+export function compileExpr(src: string, vars: string[]): { f: (v: Record<string, number>) => number; free: string[] } {
+  const n = parse(lex(src, new Set()), new Set())
+  const names = free(n)
+  const complex = names.has('i') && !vars.includes('i')
+  names.delete('i')
+  const missing = [...names].filter((x) => !vars.includes(x))
+  if (complex) { const g = compileC(n); return { f: (v) => g(v)[0], free: missing } }
+  const g = compile(n)
+  return { f: (v) => g({ vars: v, fns: {} }), free: missing }
 }
 
 export type Rel = '=' | '<' | '>' | '<=' | '>='

@@ -5292,10 +5292,66 @@ html, body { overscroll-behavior: none; }
 .md th { background: var(--s-deep); color: var(--t1); font-weight: 600; }
 .md tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--s-deep) 45%, transparent); }
 .md td code, .md th code { white-space: nowrap; }
-.chat-fig { margin: 6px 0 10px; max-width: 560px; }
+.chat-fig { margin: 6px 0 10px; max-width: 640px; }
 .chat-fig .gplot { box-shadow: none; }
-.chat-fig.dg { border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--s-raised); overflow: hidden; }
+.chat-fig.dg, .chat-fig.diagram, .chat-fig.scene { border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--s-raised); overflow: hidden; }
 .chat-fig-note { font-size: 12px; color: var(--t3); padding: 4px 8px; }
+/* the bar under a picture (figure.tsx): its steps on the left, play / enlarge / add to notes on the right */
+.pic-draw { position: relative; }
+.pic-bar { display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 2px 4px; }
+.chat-fig.graph .pic-bar { padding-left: 0; }
+.pic-bar .icon-btn.sm { margin-left: 0; color: var(--t3); }
+.pic-bar .icon-btn.sm:hover:not(:disabled) { color: var(--t1); }
+.pic-gap { flex: 1; }
+.pic-steps { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.pic-n { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--t2); min-width: 28px; text-align: center; }
+.pic-step { font-size: 13px; color: var(--t1); margin-left: 6px; min-width: 0; overflow-wrap: anywhere; }
+.pic-sliders { display: grid; gap: 2px 0; padding: 0 10px 6px; }
+.chat-fig.graph .pic-sliders { padding-left: 2px; }
+.pic-slider { display: grid; grid-template-columns: 28px 1fr 52px; align-items: center; gap: 10px; min-height: 36px; }
+.pic-sname { font-size: 14px; text-align: right; }
+.pic-sval { font-size: 12px; color: var(--t2); text-align: right; font-variant-numeric: tabular-nums; }
+.pic-title { font-size: 13px; color: var(--t2); padding: 2px 10px 8px; font-style: italic; }
+.chat-fig.graph .pic-title { padding-left: 2px; }
+.pic-bad { font-size: 12.5px; color: var(--t2); padding: 4px 10px 8px; }
+.pic-bad summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--c-orange); list-style: none; }
+.pic-bad summary::-webkit-details-marker { display: none; }
+.pic-bad ul { margin: 6px 0 8px; padding-left: 18px; }
+.pic-bad li { margin: 2px 0; }
+.pic-bad code { font-size: 12px; }
+.pic-bad .btn { gap: 6px; }
+.chat-fig-broken { margin: 6px 0 10px; max-width: 640px; }
+.chat-fig-broken .pic-bad { padding-left: 2px; }
+.ctl-pop.pic-add { width: 260px; padding: 6px; display: flex; flex-direction: column; gap: 1px; }
+.pic-add-h { font-size: 12px; color: var(--t3); padding: 4px 8px 6px; }
+.pic-add-list { display: flex; flex-direction: column; gap: 1px; max-height: 260px; overflow-y: auto; }
+.pic-add-i { display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px; min-height: 36px; border: 0; border-radius: 8px; background: none;
+  color: var(--t1); font: inherit; font-size: 13.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pic-add-i:hover:not(:disabled) { background: var(--s-hover); }
+.pic-add-i.new { color: var(--accent-text); }
+.pic-add-i:disabled { opacity: 0.5; cursor: progress; }
+
+/* a 3D scene (Scene.tsx): the canvas, a still picture of it while it is out of sight, labels and notes over it */
+.scene { position: relative; overflow: hidden; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.scene:active { cursor: grabbing; }
+.scene.big { touch-action: none; }
+.scene.still { cursor: inherit; touch-action: auto; }
+.scene.chalk { background: #191b1a; }
+.scene-wait { background: color-mix(in srgb, var(--s-deep) 60%, transparent); }
+.scene-canvas, .scene-shot { position: absolute; inset: 0; display: block; }
+.scene-shot { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.scene-leaders { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.scene-leaders line { stroke: var(--t3); stroke-width: 1.2; }
+.scene.chalk .scene-leaders line { stroke: rgba(236, 235, 228, 0.6); }
+.scene-tags { position: absolute; inset: 0; pointer-events: none; }
+.scene-tag { position: absolute; white-space: nowrap; font-size: 13px; color: var(--t1); text-shadow: 0 0 3px var(--s-raised), 0 0 3px var(--s-raised); }
+.scene.chalk .scene-tag { color: #ecebe4; text-shadow: 0 0 3px #191b1a, 0 0 3px #191b1a; }
+.scene-tag.note { white-space: normal; width: max-content; max-width: 200px; padding: 5px 9px; border-radius: 8px; line-height: 1.35;
+  background: var(--s-card); border: 1px solid var(--line-strong); box-shadow: var(--shadow-card); text-shadow: none; }
+.scene.chalk .scene-tag.note { background: #232624; border-color: rgba(236, 235, 228, 0.35); box-shadow: none; text-shadow: none; }
+.scene-fail { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--t3); padding: 16px; text-align: center; }
+.scfig { overflow: hidden; border-radius: var(--r-ctl); }
+.sc-help code { font-size: 12px; }
 
 /* ------------------------------------------------------------------ files on chat messages (chatfiles.tsx) */
 .cbar-plus { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: -4px; border: 1px solid var(--line-strong); border-radius: 10px;

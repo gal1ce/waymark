@@ -16,6 +16,7 @@ import type { Ctx } from './App'
 import { fixMathInMd, rehypeGluePunct } from './mathtex'
 import { GenLog } from './genlog'
 import { CODE_WITH_PICTURES, PicturesFor } from './coachviz'
+import { PictureMode } from './figure'
 import { AttTray, MsgFiles, onlyFiles, PlusMenu, useChatFiles } from './chatfiles'
 import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
@@ -1490,6 +1491,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       ta?.focus(); ta?.setSelectionRange(t.length, t.length)
     })
   }
+  const pictureMode = useMemo(() => ({ onFix: fillBox }), [page])  // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (x: Sugg) => {
     if (x.send) sendText(x.send)
     else fillBox(x.fill ?? '')
@@ -1629,6 +1631,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   }
 
   return (
+    <PictureMode.Provider value={pictureMode}>
     <aside className={'coach' + (floating ? ' floating' : '') + (temp ? ' is-temp' : '')} aria-label={tr('Coach')}>
       <div className="coach-head" onPointerDown={floating ? onHeadDown : (e) => tearOff(e)}
         title={floating ? tr('Drag to move · resize from the corner') : onTearOff ? tr('Drag out to float') : undefined}>
@@ -1679,6 +1682,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </>}
       <Scrollbar key={view + String(cid)} target={scroller} />
     </aside>
+    </PictureMode.Provider>
   )
 }
 

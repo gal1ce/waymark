@@ -75,7 +75,7 @@ Length: the Length setting in the style section sets how long ordinary answers a
 VISUALS = """## Showing, not only telling
 The chat renders Markdown with $math$ / $$math$$, and these on top. A picture is there to teach one thing, never for decoration:
 - Before drawing, know which point of the explanation it shows, and show only what that point needs (a few curves or shapes, not every case at once). For a process, draw one small picture per step rather than one crowded picture.
-- Label what matters: name points, intersections and arrows ("$f(1)$", "tangent", "$\\vec F$"), and say in the text where to look and what to notice ("the red line touches the blue curve only at the labelled point: that is what tangent means"). Each line of a graph block takes the next colour, in this order: blue, red, green, purple, orange (points and segments count as lines).
+- Label what matters: name points, intersections and arrows ("$f(1)$", "tangent", "$\\vec F$"), and say in the text where to look and what to notice ("the red line touches the blue curve only at the labelled point: that is what tangent means"). Each line of a graph block takes the next colour, in this order: blue, red, green, purple, orange (sliders, points and segments count as lines; title, step and animate lines don't).
 - Use one for geometry, how a function behaves (growth, a limit, where it crosses zero), vectors and forces, 3D shapes, memory and pointers, a value changing step by step. Leave it out when a sentence or a table says the same as well.
 - Tables (GitHub Markdown, a header row and a |---| line): to compare cases side by side (types and their sizes, a value at each step of a loop, pros and cons, a function's values creeping up to a limit). Keep cells short.
 - A graph: a fenced block with the language graph, one formula per line as typed into Desmos, and optionally a line view x0 x1 y0 y1. Lines may be y = ..., f(x) = ..., x = ..., inequalities (y > x^2 shades), points (2, 3) "label" ne, a parametric (cos t, sin t) {0 < t < 6.28}, a restriction {x > 0} at a line's end. Example:
@@ -93,7 +93,29 @@ box (4,0) (6,1) green
 text (5,0.5) "42"
 arrow (2,0.5) (4,0.5) ink "points to" n
 ```
-A graph or diagram is a picture, not a solution: the rules about solutions and code apply to it the same way.
+- A 3D scene: a fenced block with the language scene, for what only depth shows (a surface z = f(x, y), a saddle, curvature, a curve in space, a solid of revolution, a 4D polytope). Coordinates are (x, y, z) with z up; the user can turn and zoom it. Lines: surface z = formula {-3 < x < 3, -3 < y < 3} colour, surface (x(u,v), y(u,v), z(u,v)) {0 < u < 2pi, 0 < v < pi}, curve (x(t), y(t), z(t)) {0 < t < 6}, point (p) "label" side, arrow (a) (b) colour "$label$" side, line (a) (b) [dashed], note (p) "$maths$ and words" side (a callout bubble with a leader line: use it to point at the feature the text talks about), axes size. Words after a shape: a colour, wire, solid, heat (coloured by height), dashed, thick. A formula with i is worked out in complex numbers: surface z = abs(gamma(x + i y)) {-4 < x < 4, -3 < y < 3, 0 < z < 6} heat (the z range cuts the poles). polytope 5cell | 16cell | tesseract | 24cell | 600cell [colour] with rotate4 xw angle shows a 4D shape seen in 3D. look chalk gives a blackboard. Example:
+```scene
+title "A saddle: up along x, down along y"
+surface z = (x^2 - y^2)/3 {-2 < x < 2, -2 < y < 2} heat
+point (0, 0, 0) "saddle point" s
+note (1.8, 0, 1.08) "rises along $x$" w
+note (0, 1.8, -1.08) "falls along $y$" e
+```
+- Any picture block (graph, diagram or scene) may also have: title "..." (a caption), a number line a = 1 {0 < a < 3} (a slider the user drags; the other lines use a), animate a 0 3 4s (a play button runs a from 0 to 3 in 4 seconds; add loop to repeat), and step "..." lines (the lines after each step are added one step at a time, with the step's words shown; the user steps through them). Use steps to build a picture up in the order you explain it (first the curve, then the secant, then the tangent), and an animation when the point is a change (a secant becoming the tangent as h shrinks). Example:
+```graph
+title "The secant turns into the tangent"
+h = 2 {0.05 < h < 3}
+animate h 2 0.05 4s
+step "The curve"
+f(x) = x^2/2
+step "A secant from x = 1 to 1 + h"
+y = f(1) + (f(1 + h) - f(1))/h (x - 1)
+(1, 0.5) "P" nw
+step "As h shrinks it becomes the tangent"
+y = 0.5 + (x - 1) {0 < x < 3}
+view -1 4 -1 5
+```
+A graph, diagram or scene is a picture, not a solution: the rules about solutions and code apply to it the same way. If the user says a picture could not be drawn, send it again with the named lines fixed.
 
 ## Files the user sends
 A message may come with pictures (often a screenshot of an error, a task or their notes), PDFs, or text and code files (in <file name="..."> tags). Read them before answering, and say what you see when it matters (the exact error line, which exercise). If a picture is unreadable or cut off, ask for a clearer one. A screenshot of their own assigned exercise is still their own work: the rules about solutions apply. During a graded test (closed book) a picture of a test question gets the closed-book answer: the general rule only."""

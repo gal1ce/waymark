@@ -363,6 +363,8 @@ export type DocBlock = { id: string } & BlockLayout & (
   | ({ type: 'image'; src: string; caption?: string; fit?: Fit } & FigBox)
   /** a drawing written line by line (diagramcore.ts), seen from `cam` (azimuth and elevation in degrees) */
   | ({ type: 'diagram'; src: string; cam?: { az: number; el: number } } & FigBox)
+  /** a 3D scene written line by line (scenecore.ts), seen from `cam` (degrees; zoom 1 fits it) */
+  | ({ type: 'scene'; src: string; cam?: { az: number; el: number; zoom?: number } } & FigBox)
   | ({ type: 'canvas'; height?: number } & Board))
 /** Where a picture or graph sits on a page: its size in page pixels, and either a preset alignment or a left offset
  *  (`x`, from the left edge of the text column) after it was dragged sideways. No height on a picture = its own proportions. */

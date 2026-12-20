@@ -2164,7 +2164,7 @@ const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEd
         ...(own && ownText ? { '--tone-own': own, '--t1': ownText, '--t2': ownText, '--t3': ownText, '--white': ownText } : {}) } as CSSProperties}>
       {it.type === 'text' && (editing
         ? <MdEditor value={it.md} onChange={onText} onDone={onEndEdit} compact />
-        : it.md.trim() ? <NoteMd text={it.md} /> : <span className="t3">{tr('Empty card')}</span>)}
+        : it.md.trim() ? <NoteMd text={it.md} still /> : <span className="t3">{tr('Empty card')}</span>)}
       {it.type === 'graph' && (
         <GraphFigure panKey fns={it.fns} view={it.view} look={it.look} onFns={onFns} onView={onView} height={it.h} edit={graphEdit} setEdit={setGraphEdit} />
       )}

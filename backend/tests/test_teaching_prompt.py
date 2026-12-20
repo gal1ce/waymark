@@ -35,3 +35,17 @@ def test_lessons_start_with_why_and_can_draw():
 
 def test_closed_book_has_no_teaching_section():
     assert "## Teaching a new idea" not in "\n".join(b["text"] for b in agent._system(None, closed=True))
+
+
+def test_scenes_steps_and_animations_are_taught():
+    v = prompts.VISUALS
+    assert "```scene" in v and "polytope" in v and "abs(gamma(x + i y))" in v
+    assert 'step "' in v and "animate h 2 0.05 4s" in v and "{0.05 < h < 3}" in v
+    assert "```scene" in lessons.SYSTEM
+
+
+def test_closed_book_keeps_pictures_and_drops_code():
+    scene = "```scene\nsurface z = x^2 - y^2\naxes 3\npoint (0,0,0) \"O\"\n```"
+    code = "```python\nfor i in range(3):\n    print(i)\nprint('done')\n```"
+    out = agent._guard(scene + "\n\n" + code, closed=True)
+    assert scene in out and "print('done')" not in out

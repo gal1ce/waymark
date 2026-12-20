@@ -1,0 +1,347 @@
+/* 3D scenes written line by line, like graphs and diagrams; Scene.tsx draws them with three.js. Coordinates are
+   maths ones: x and y across, z up. Numbers may be expressions and use the block's sliders (a = 2).
+
+     surface z = sin(x) cos(y) {-3 < x < 3, -3 < y < 3} blue        z over a rectangle
+     surface z = abs(gamma(x + i y)) {-4 < x < 4, -3 < y < 3, 0 < z < 6} heat   i makes it complex; z is cut to 0..6
+     surface (cos u (2 + cos v), sin u (2 + cos v), sin v) {0 < u < 2pi, 0 < v < 2pi} wire    a parametric surface
+     curve (cos t, sin t, t/4) {0 < t < 12} red                    a curve in space
+     point (0, 0, 1) "A" ne                                        a dot with a label
+     arrow (0, 0, 0) (1, 0, 1) green "$\vec F$" n                  an arrow with a label at its tip
+     line (0, 0, 0) (1, 1, 0) (1, 1, 1) dashed                     a polyline
+     note (1, 0, 0.8) "$K = \frac{1}{R_1 R_2}$ here" e             a callout: a dot, a leader line and a bubble
+     axes 3                                                        x y z axes of this length
+     polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
+     rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
+     look chalk                                                    a blackboard: black ground, chalk lines
+     view 30 20                                                    the camera's turn and height in degrees
+
+   Words after a shape: a colour (blue red green orange purple ink gray), wire (lines only), solid (no lines),
+   heat (coloured by height), dashed, thick, res 80 (grid size of a surface). */
+
+import { compileExpr, evalNum, type Anchor } from './graphcore'
+
+export type V3 = [number, number, number]
+export type SLabel = { text: string; anchor: Anchor }
+export type SStyle = { color: string; wire?: boolean; solid?: boolean; heat?: boolean; dashed?: boolean; thick?: boolean }
+export type SPrim =
+  /** a grid of nu × nv points, row by row (u slow, v fast); NaN where the formula has no value */
+  | { t: 'surface'; nu: number; nv: number; pts: Float32Array; s: SStyle; zr?: [number, number] }
+  | { t: 'line'; pts: V3[]; s: SStyle; arrow?: boolean; label?: SLabel; segs?: boolean }
+  | { t: 'point'; p: V3; s: SStyle; label?: SLabel }
+  | { t: 'note'; p: V3; s: SStyle; label: SLabel }
+export type SceneLine = { prims: SPrim[]; error?: string }
+export type SceneSetup = { chalk: boolean; view?: { az: number; el: number }; lines: SceneLine[] }
+
+/** what a new scene block starts with */
+export const SCENE_STARTER = 'surface z = sin(x) cos(y) {-3 < x < 3, -3 < y < 3}\naxes 3\nnote (1.57, 0, 1) "a top: $z = 1$" ne'
+
+export const SCENE_COLORS = ['blue', 'red', 'green', 'orange', 'purple', 'ink', 'gray', 'grey', 'black'] as const
+const ANCHORS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'c'])
+
+type Tok = { k: 'pt'; v: string } | { k: 'str'; v: string } | { k: 'brace'; v: string } | { k: 'word'; v: string }
+
+function tokens(src: string): Tok[] {
+  const out: Tok[] = []
+  let i = 0
+  const close = (o: string, c: string, what: string) => {
+    let d = 0, j = i
+    for (; j < src.length; j++) { if (src[j] === o) d++; else if (src[j] === c && --d === 0) break }
+    if (j >= src.length) throw new Error(`${what} needs its closing ${c}`)
+    return j
+  }
+  while (i < src.length) {
+    const c = src[i]
+    if (c === ' ' || c === '\t') { i++; continue }
+    if (c === '"') {
+      const j = src.indexOf('"', i + 1)
+      if (j < 0) throw new Error('A label needs its closing "')
+      out.push({ k: 'str', v: src.slice(i + 1, j) }); i = j + 1; continue
+    }
+    if (c === '(') { const j = close('(', ')', 'A point'); out.push({ k: 'pt', v: src.slice(i + 1, j) }); i = j + 1; continue }
+    if (c === '{') { const j = close('{', '}', 'A range'); out.push({ k: 'brace', v: src.slice(i + 1, j) }); i = j + 1; continue }
+    const m = /^[^\s"({]+/.exec(src.slice(i))!
+    out.push({ k: 'word', v: m[0] }); i += m[0].length
+  }
+  return out
+}
+
+/** split at commas outside brackets */
+function parts(s: string): string[] {
+  const out: string[] = []
+  let d = 0, cur = ''
+  for (const c of s) {
+    if (c === '(' || c === '[') d++
+    else if (c === ')' || c === ']') d--
+    if (c === ',' && d === 0) { out.push(cur); cur = '' } else cur += c
+  }
+  out.push(cur)
+  return out.map((x) => x.trim())
+}
+
+/** "lo < name < hi" pieces of a range: {-3 < x < 3, 0 < z < 6} */
+function ranges(s: string, vars: Record<string, number>): Record<string, [number, number]> {
+  const out: Record<string, [number, number]> = {}
+  for (const p of parts(s)) {
+    const m = /^(.+?)\s*(?:<=?|≤)\s*([a-zA-Z])\s*(?:<=?|≤)\s*(.+)$/.exec(p)
+    if (!m) throw new Error(`Write a range as lo < ${'x'} < hi, not "${p}"`)
+    const lo = evalNum(m[1], vars), hi = evalNum(m[3], vars)
+    if (!(hi > lo)) throw new Error(`In "${p}" the upper end must be bigger`)
+    out[m[2]] = [lo, hi]
+  }
+  return out
+}
+
+const num = (s: string, vars: Record<string, number>) => evalNum(s, vars)
+function point(s: string, vars: Record<string, number>): V3 {
+  const p = parts(s)
+  if (p.length !== 3) throw new Error(`A point in space has three numbers: (x, y, z), not (${s})`)
+  return [num(p[0], vars), num(p[1], vars), num(p[2], vars)]
+}
+
+function style(words: string[], fallback: string): { s: SStyle; res?: number; rest: string[] } {
+  const s: SStyle = { color: fallback }
+  const rest: string[] = []
+  let res: number | undefined
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k].toLowerCase()
+    if ((SCENE_COLORS as readonly string[]).includes(w)) s.color = w
+    else if (w === 'wire') s.wire = true
+    else if (w === 'solid') s.solid = true
+    else if (w === 'heat') s.heat = true
+    else if (w === 'dashed') s.dashed = true
+    else if (w === 'thick') s.thick = true
+    else if (w === 'res' && words[k + 1]) { res = Math.round(Number(words[++k])); if (!(res >= 4 && res <= 200)) throw new Error('res is a number from 4 to 200') }
+    else rest.push(words[k])
+  }
+  return { s, res, rest }
+}
+
+function labelOf(toks: Tok[], k: number): SLabel | undefined {
+  const t = toks[k]
+  if (!t || t.k !== 'str') return undefined
+  const a = toks[k + 1]
+  return { text: t.v, anchor: (a?.k === 'word' && ANCHORS.has(a.v) ? a.v : 'ne') as Anchor }
+}
+
+/* ---------------------------------------------------------------- 4D polytopes */
+const PHI = (1 + Math.sqrt(5)) / 2
+type V4 = [number, number, number, number]
+function signs(v: number[]): number[][] {
+  let out: number[][] = [[]]
+  for (const x of v) out = out.flatMap((p) => (x === 0 ? [[...p, 0]] : [[...p, x], [...p, -x]]))
+  return out
+}
+function perms(v: number[], evenOnly = false): number[][] {
+  const out: number[][] = []
+  const rec = (rest: number[], cur: number[], par: number) => {
+    if (!rest.length) { if (!evenOnly || par % 2 === 0) out.push(cur); return }
+    rest.forEach((x, i) => rec([...rest.slice(0, i), ...rest.slice(i + 1)], [...cur, x], par + i))
+  }
+  rec(v, [], 0)
+  return out
+}
+const uniq = (vs: number[][]) => [...new Map(vs.map((v) => [v.map((x) => x.toFixed(6)).join(','), v])).values()]
+const POLYTOPES: Record<string, () => V4[]> = {
+  '5cell': () => {
+    const r5 = 1 / Math.sqrt(5)
+    return [[1, 1, 1, -r5], [1, -1, -1, -r5], [-1, 1, -1, -r5], [-1, -1, 1, -r5], [0, 0, 0, 4 * r5]] as V4[]
+  },
+  '16cell': () => uniq(perms([1, 0, 0, 0]).flatMap(signs)) as V4[],
+  tesseract: () => signs([1, 1, 1, 1]) as V4[],
+  '24cell': () => uniq(perms([1, 1, 0, 0]).flatMap(signs)) as V4[],
+  '600cell': () => uniq([
+    ...perms([1, 0, 0, 0]).flatMap(signs),
+    ...signs([0.5, 0.5, 0.5, 0.5]),
+    ...perms([PHI / 2, 0.5, 1 / (2 * PHI), 0], true).flatMap(signs),
+  ]) as V4[],
+}
+const POLY_ALIAS: Record<string, string> = { '8cell': 'tesseract', hypercube: 'tesseract', simplex: '5cell', pentachoron: '5cell', '16-cell': '16cell', '24-cell': '24cell', '600-cell': '600cell', '5-cell': '5cell' }
+/** a polytope's corners (circumradius 1) and its edges: the pairs at the shortest distance */
+export function polytope(name: string): { v: V4[]; e: [number, number][] } {
+  const key = POLY_ALIAS[name.toLowerCase()] ?? name.toLowerCase()
+  const make = POLYTOPES[key]
+  if (!make) throw new Error(`No polytope "${name}": try 5cell, 16cell, tesseract, 24cell or 600cell`)
+  const raw = make(), r = Math.hypot(...raw[0])
+  const v = raw.map((p) => p.map((x) => x / r) as V4)
+  let dmin = Infinity
+  for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) dmin = Math.min(dmin, Math.hypot(...v[i].map((x, k) => x - v[j][k])))
+  const e: [number, number][] = []
+  for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.hypot(...v[i].map((x, k) => x - v[j][k])) < dmin * 1.001) e.push([i, j])
+  return { v, e }
+}
+const AXIS4: Record<string, number> = { x: 0, y: 1, z: 2, w: 3 }
+function turn4(v: V4, plane: string, a: number): V4 {
+  const i = AXIS4[plane[0]], j = AXIS4[plane[1]], c = Math.cos(a), s = Math.sin(a), out = [...v] as V4
+  out[i] = v[i] * c - v[j] * s; out[j] = v[i] * s + v[j] * c
+  return out
+}
+
+/* ---------------------------------------------------------------- reading */
+export function readScene(src: string, vals: Record<string, number> = {}): SceneSetup {
+  const setup: SceneSetup = { chalk: false, lines: [] }
+  const vars: Record<string, number> = { ...vals }
+  const turns: { plane: string; a: number }[] = []
+  // rotate4 lines apply to every polytope, wherever they are written, with the block's numbers (a = 0.4) known
+  const pre: Record<string, number> = { ...vals }
+  for (const raw of src.split('\n')) {
+    const m = /^\s*([a-zA-Zα-ω](?:_\w+)?)\s*=\s*([^{}]+)$/.exec(raw.replace(/\s#.*$/, ''))
+    if (m && !/^[xyz]$/.test(m[1])) { try { pre[m[1]] = num(m[2], pre) } catch { /* reported on its line */ } }
+  }
+  for (const raw of src.split('\n')) {
+    const m = /^\s*rotate4\s+(.+)$/i.exec(raw)
+    if (!m) continue
+    const ws = m[1].trim().split(/\s+/)
+    for (let k = 0; k + 1 < ws.length; k += 2) {
+      const plane = ws[k].toLowerCase()
+      if (/^[xyzw]{2}$/.test(plane) && plane[0] !== plane[1]) { try { turns.push({ plane, a: num(ws[k + 1], pre) }) } catch { /* reported below */ } }
+    }
+  }
+  let colour = 0
+  const nextColour = () => (['blue', 'red', 'green', 'purple', 'orange'] as const)[colour++ % 5]
+  for (const raw of src.split('\n')) {
+    const line = raw.replace(/\s#.*$/, '').trim()
+    const out: SceneLine = { prims: [] }
+    setup.lines.push(out)
+    if (!line || line.startsWith('#')) continue
+    try {
+      const pm = /^([a-zA-Zα-ω](?:_\w+)?)\s*=\s*(.+)$/.exec(line)
+      if (pm && !/^[xyz]$/.test(pm[1])) { vars[pm[1]] = num(pm[2], vars); continue }
+      const head = line.split(/\s+/)[0].toLowerCase()
+      const restSrc = line.slice(head.length).trim()
+      if (head === 'look') { setup.chalk = /chalk/i.test(restSrc); continue }
+      if (head === 'view') {
+        const [az, el] = restSrc.split(/\s+/).map((x) => num(x, vars))
+        if (!Number.isFinite(az) || !Number.isFinite(el)) throw new Error('view needs two angles: view 30 20')
+        setup.view = { az, el }; continue
+      }
+      if (head === 'rotate4') {
+        if (!turns.length) throw new Error('rotate4 needs a plane and an angle: rotate4 xw 0.5')
+        continue
+      }
+      if (head === 'surface') { out.prims.push(surface(restSrc, vars, nextColour())); continue }
+      const toks = tokens(restSrc)
+      const words = toks.filter((t) => t.k === 'word').map((t) => t.v).filter((w) => !ANCHORS.has(w))
+      const pts = toks.filter((t) => t.k === 'pt').map((t) => t.v)
+      const lab = labelOf(toks, toks.findIndex((t) => t.k === 'str'))
+      if (head === 'curve') {
+        const br = toks.find((t) => t.k === 'brace')
+        if (pts.length !== 1) throw new Error('A curve is one point written with t: curve (cos t, sin t, t) {0 < t < 6}')
+        const r = br ? ranges(br.v, vars) : { t: [0, 1] as [number, number] }
+        const [t0, t1] = r.t ?? (() => { throw new Error('The range of a curve is in t: {0 < t < 6}') })()
+        const fs = parts(pts[0]).map((e) => compileExpr(e, ['t', ...Object.keys(vars)]))
+        if (fs.length !== 3) throw new Error('A curve in space has three parts: (x(t), y(t), z(t))')
+        const bad = fs.flatMap((f) => f.free)
+        if (bad.length) throw new Error(`“${bad[0]}” isn't defined`)
+        const { s, rest } = style(words, nextColour())
+        if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
+        const n = 400, P: V3[] = []
+        for (let k = 0; k <= n; k++) {
+          const v = { ...vars, t: t0 + ((t1 - t0) * k) / n }
+          P.push([fs[0].f(v), fs[1].f(v), fs[2].f(v)])
+        }
+        out.prims.push({ t: 'line', pts: P, s, label: lab }); continue
+      }
+      if (head === 'point' || head === 'note') {
+        if (pts.length !== 1) throw new Error(`${head} takes one point: ${head} (1, 2, 3) "A"`)
+        const { s, rest } = style(words, 'ink')
+        if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
+        const p = point(pts[0], vars)
+        if (head === 'note') {
+          if (!lab) throw new Error('A note needs its words: note (1, 0, 1) "here" e')
+          out.prims.push({ t: 'note', p, s, label: lab })
+        } else out.prims.push({ t: 'point', p, s, label: lab })
+        continue
+      }
+      if (head === 'arrow' || head === 'line') {
+        if (pts.length < 2 || (head === 'arrow' && pts.length !== 2)) throw new Error(head === 'arrow' ? 'An arrow goes between two points' : 'A line needs at least two points')
+        const { s, rest } = style(words, 'ink')
+        if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
+        out.prims.push({ t: 'line', pts: pts.map((p) => point(p, vars)), s, arrow: head === 'arrow', label: lab }); continue
+      }
+      if (head === 'axes') {
+        const L = restSrc ? num(restSrc.split(/\s+/)[0], vars) : 2
+        const s: SStyle = { color: 'gray' }
+        out.prims.push(
+          { t: 'line', pts: [[-L, 0, 0], [L, 0, 0]], s, arrow: true, label: { text: '$x$', anchor: 'e' } },
+          { t: 'line', pts: [[0, -L, 0], [0, L, 0]], s, arrow: true, label: { text: '$y$', anchor: 'e' } },
+          { t: 'line', pts: [[0, 0, -L], [0, 0, L]], s, arrow: true, label: { text: '$z$', anchor: 'n' } },
+        )
+        continue
+      }
+      if (head === 'polytope') {
+        const [name, ...more] = restSrc.split(/\s+/)
+        const { s, rest } = style(more, nextColour())
+        let scale = 1.5
+        for (let k = 0; k < rest.length; k++) {
+          if (rest[k] === 'scale' && rest[k + 1]) scale = num(rest[++k], vars)
+          else throw new Error(`Unknown word "${rest[k]}"`)
+        }
+        const P = polytope(name ?? '')
+        // turned in 4D, then seen from w = 2.5 (perspective): the far cell small inside, the near one big
+        const d = 2.5
+        const p3 = P.v.map((v0) => {
+          let v = v0
+          for (const tn of turns) v = turn4(v, tn.plane, tn.a)
+          const k = (scale * d) / (d - v[3])
+          return [v[0] * k, v[1] * k, v[2] * k] as V3
+        })
+        out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
+        continue
+      }
+      throw new Error(`Unknown shape "${head}": surface, curve, point, arrow, line, note, axes, polytope`)
+    } catch (e) {
+      out.error = (e as Error).message
+      out.prims = []
+    }
+  }
+  return setup
+}
+
+const STYLE_WORD = new RegExp(`^(${[...SCENE_COLORS, 'wire', 'solid', 'heat', 'dashed', 'thick', 'res', '\\d+'].join('|')})$`, 'i')
+
+function surface(src: string, vars: Record<string, number>, colour: string): SPrim {
+  const names = Object.keys(vars)
+  let body = src.trim(), brace = '', tail = ''
+  const b = body.indexOf('{')
+  if (b >= 0) {
+    const e = body.indexOf('}', b)
+    if (e < 0) throw new Error('A range needs its closing }')
+    brace = body.slice(b + 1, e); tail = body.slice(e + 1); body = body.slice(0, b).trim()
+  } else {
+    // no range: the style words are the last words of the line
+    const ws = body.split(/\s+/)
+    let k = ws.length
+    while (k > 1 && STYLE_WORD.test(ws[k - 1])) k--
+    tail = ws.slice(k).join(' '); body = ws.slice(0, k).join(' ')
+  }
+  const { s, res, rest } = style(tail.split(/\s+/).filter(Boolean), colour)
+  if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
+  const r = brace ? ranges(brace, vars) : {}
+  const n = res ?? 60
+  let fx: (u: number, v: number) => V3
+  let U: [number, number], V: [number, number]
+  const zm = /^z\s*=\s*(.+)$/.exec(body)
+  if (zm) {
+    const f = compileExpr(zm[1], ['x', 'y', ...names])
+    if (f.free.length) throw new Error(`“${f.free[0]}” isn't defined`)
+    U = r.x ?? [-3, 3]; V = r.y ?? [-3, 3]
+    fx = (x, y) => [x, y, f.f({ ...vars, x, y })]
+  } else if (body.startsWith('(') && body.endsWith(')')) {
+    const fs = parts(body.slice(1, -1)).map((e) => compileExpr(e, ['u', 'v', ...names]))
+    if (fs.length !== 3) throw new Error('A parametric surface has three parts: (x(u,v), y(u,v), z(u,v))')
+    const bad = fs.flatMap((f) => f.free)
+    if (bad.length) throw new Error(`“${bad[0]}” isn't defined`)
+    U = r.u ?? [0, 1]; V = r.v ?? [0, 1]
+    fx = (u, v) => { const e = { ...vars, u, v }; return [fs[0].f(e), fs[1].f(e), fs[2].f(e)] }
+  } else throw new Error('Write a surface as z = f(x, y) or as (x(u,v), y(u,v), z(u,v)), with a range in braces')
+  const pts = new Float32Array((n + 1) * (n + 1) * 3)
+  const zr = r.z
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+    const p = fx(U[0] + ((U[1] - U[0]) * i) / n, V[0] + ((V[1] - V[0]) * j) / n)
+    if (zr && Number.isFinite(p[2])) p[2] = Math.min(zr[1], Math.max(zr[0], p[2]))
+    pts[(i * (n + 1) + j) * 3] = Number.isFinite(p[0]) ? p[0] : NaN
+    pts[(i * (n + 1) + j) * 3 + 1] = Number.isFinite(p[1]) ? p[1] : NaN
+    pts[(i * (n + 1) + j) * 3 + 2] = Number.isFinite(p[2]) ? p[2] : NaN
+  }
+  return { t: 'surface', nu: n + 1, nv: n + 1, pts, s, zr }
+}
