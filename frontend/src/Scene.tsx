@@ -172,6 +172,31 @@ function gridMat(col: THREE.Color, o: { space: boolean; lines: [number, number];
   })
 }
 
+/** a lit surface with its (u, v) grid drawn into it: crisp lines of any number at any zoom, fading where they crowd,
+ *  and able to stream (flow). The model look: shaded like the others, its grid like ink on it */
+function gridLit(col: THREE.Color, line: THREE.Color, o: { lines: [number, number]; flow?: number; vc?: boolean; glass?: boolean; strength?: number }, time: { value: number }) {
+  const m = meshMat(col, { vc: o.vc, glass: o.glass })
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = time
+    sh.uniforms.uLines = { value: new THREE.Vector2(...o.lines) }
+    sh.uniforms.uFlow = { value: o.flow ?? 0 }
+    sh.uniforms.uLine = { value: line }
+    sh.uniforms.uStrength = { value: o.strength ?? 0.85 }
+    sh.vertexShader = 'varying vec2 vGUv;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vGUv = uv;')
+    sh.fragmentShader = 'uniform float uTime; uniform vec2 uLines; uniform float uFlow; uniform vec3 uLine; uniform float uStrength; varying vec2 vGUv;\n'
+      + sh.fragmentShader.replace('#include <tonemapping_fragment>', `{
+    vec2 g = vGUv * uLines; g.y -= uTime * uFlow;
+    vec2 w = max(fwidth(g), vec2(1e-4)), d = abs(fract(g - 0.5) - 0.5) / w;
+    vec2 thin = clamp(1.0 / (w * 9.0), 0.1, 1.0);
+    float core = max((1.0 - smoothstep(0.0, 1.1, d.x)) * thin.x, (1.0 - smoothstep(0.0, 1.1, d.y)) * thin.y);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uLine, core * uStrength);
+  }
+  #include <tonemapping_fragment>`)
+  }
+  m.customProgramCacheKey = () => 'grid-lit'
+  return m
+}
+
 /** a soft round light with four thin spikes, white: tinted by its sprite's colour */
 let flareTex: THREE.CanvasTexture | null = null
 function flare() {
@@ -193,40 +218,6 @@ function flare() {
   return flareTex
 }
 
-/** a sky of stars far round the scene, each twinkling at its own pace */
-function starfield(radius: number, time: { value: number }) {
-  const n = 1800, pos = new Float32Array(n * 3), size = new Float32Array(n), phase = new Float32Array(n), col = new Float32Array(n * 3)
-  const v = new THREE.Vector3(), c = new THREE.Color()
-  for (let i = 0; i < n; i++) {
-    v.randomDirection().multiplyScalar(radius * (0.8 + Math.random() * 0.4))
-    pos.set([v.x, v.y, v.z], i * 3)
-    size[i] = 0.5 + Math.pow(Math.random(), 7) * 2
-    phase[i] = Math.random()
-    const k = Math.random()
-    c.setRGB(...(k < 0.6 ? [0.85, 0.9, 1] : k < 0.85 ? [0.65, 0.78, 1] : [1, 0.88, 0.75]) as [number, number, number])
-    col.set([c.r, c.g, c.b], i * 3)
-  }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  g.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-  g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
-  g.setAttribute('aCol', new THREE.BufferAttribute(col, 3))
-  const m = new THREE.ShaderMaterial({
-    uniforms: { uTime: time, uDpr: { value: Math.min(2, window.devicePixelRatio || 1) } },
-    vertexShader: `attribute float aSize; attribute float aPhase; attribute vec3 aCol; uniform float uTime; uniform float uDpr;
-      varying vec3 vCol; varying float vTw;
-      void main() { vCol = aCol; vTw = 0.7 + 0.3 * sin(uTime * (0.5 + aPhase * 1.5) + aPhase * 40.0);
-        gl_PointSize = aSize * uDpr * 2.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `varying vec3 vCol; varying float vTw;
-      void main() { float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a *= a;
-        gl_FragColor = vec4(vCol * a * vTw, 1.0); }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  })
-  const pts = new THREE.Points(g, m)
-  pts.frustumCulled = false
-  return pts
-}
-
 /** the scene's objects, and the labels to place over them */
 function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, mats: LineMaterial[], time: { value: number }): { group: THREE.Group; tags: Tag[] } {
   const group = new THREE.Group(), tags: Tag[] = []
@@ -244,7 +235,6 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
   const lit = (col: THREE.Color, glass?: boolean) => (space
     ? new THREE.MeshBasicMaterial({ color: col.clone().lerp(WHITE, 0.25).multiplyScalar(1.15), transparent: !!glass, opacity: glass ? 0.4 : 1 })
     : meshMat(col, { chalk, glass }))
-  if (space) group.add(starfield(size * 14, time))
   const lineMat = (col: THREE.Color, width: number, dashed?: boolean, alpha = 1) => {
     const m = new LineMaterial({ color: col, linewidth: width, dashed: !!dashed, dashSize: size * 0.05, gapSize: size * 0.035, transparent: alpha < 1, opacity: alpha, worldUnits: false })
     mats.push(m)
@@ -323,7 +313,7 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
         if (ok[k]) { pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z; z0 = Math.min(z0, z); z1 = Math.max(z1, z) }
       }
       const col = colourOf(p.s.color)
-      const grid = dark && !p.s.wire && !p.s.solid
+      const grid = !p.s.wire && !p.s.solid
       if (!p.s.wire) {
         const idx: number[] = []
         for (let i = 0; i < nu - 1; i++) for (let j = 0; j < nv - 1; j++) {
@@ -345,7 +335,10 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
           for (let k = 0; k < nu * nv; k++) { heat((pos[k * 3 + 2] - lo) / Math.max(1e-9, hi - lo), c); cols.set([c.r, c.g, c.b], k * 3) }
           g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); vc = true
         }
-        group.add(new THREE.Mesh(g, grid ? gridMat(col, { space, lines: p.s.lines ?? [24, 24], flow: p.s.flow, vc, glass: p.s.glass }, time) : meshMat(col, { vc, glass: p.s.glass, chalk })))
+        const lines = p.s.lines ?? [24, 24]
+        group.add(new THREE.Mesh(g, !grid ? meshMat(col, { vc, glass: p.s.glass, chalk })
+          : dark ? gridMat(col, { space, lines, flow: p.s.flow, vc, glass: p.s.glass }, time)
+          : gridLit(col, vc ? new THREE.Color('#1d2333') : edgeOf(col), { lines, flow: p.s.flow, vc, glass: p.s.glass, strength: vc ? 0.5 : 0.8 }, time)))
       }
       if (!p.s.solid && !grid) {
         // the grid: every line of a wire surface; on a filled one a light grid of about a dozen lines each way, enough
@@ -569,7 +562,7 @@ export default function SceneView({ src, height, cam, onCam, still, big, onPick 
     const fit = th.fit
     th.mats = []
     const { group, tags } = build(setup, el, fit.r, chalk, th.mats, th.time)
-    th.scene.background = setup.look === 'space' ? new THREE.Color('#02030a') : null
+    th.scene.background = setup.look === 'space' ? new THREE.Color('#05070c') : null
     th.group = group
     th.scene.add(group)
     tagsRef.current = tags

@@ -17,10 +17,11 @@
      axes 3                                                        x y z axes of this length
      polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
      rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
+     wormhole 1 2.5 blue flow                                      a wormhole in folded space: throat radius, half the gap between the sheets
      glow (0, 0, 2) 0.8 blue                                       a light: a glowing star of this size
      beam (0, 0, 2) (0, 0, 5) 1.5 blue                             a spray of light rays from a point, spreading to this radius
      look chalk                                                    a blackboard: black ground, chalk lines
-     look space                                                    deep space: stars, glowing grid lines, light that blooms
+     look space                                                    glowing grid lines on a dark ground, light that blooms
      spin 8                                                        the scene turns by itself, degrees a second
      view 30 20                                                    the camera's turn and height in degrees
 
@@ -301,6 +302,31 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
         out.prims.push({ t: 'line', pts: pts.map((p) => point(p, vars)), s, arrow: head === 'arrow', label: lab }); continue
       }
+      if (head === 'wormhole') {
+        // two sheets of space joined by a throat, the sheets folded round to each other on one side (an embedding diagram).
+        // Each sheet is a square with a funnel: r runs from the throat out to the square's edge, the height rises like
+        // tanh of a square root (straight up at the throat, flat at the edge); the fold is half a tube
+        const { s, rest } = style(words, nextColour())
+        const ns = rest.map((w) => num(w, vars))
+        if (ns.length > 2) throw new Error('wormhole throat-radius half-gap: wormhole 1 2.5')
+        const b = ns[0] ?? 1, h = ns[1] ?? 2.5 * b, L = 4 * b
+        if (!(b > 0 && h > 0)) throw new Error('The throat and the gap are more than 0')
+        // round near the throat, turning square only towards the edge (v³), so the funnel's rings stay circles
+        const q = `(1 + (1/max(abs(cos u), abs(sin u)) - 1) v^3)`
+        const R = `(${b} + v (${L} ${q} - ${b}))`
+        const Z = `${h} tanh(1.5 sqrt(v (${L} ${q} - ${b})/${b}))`
+        const res = fine ? 110 : 80
+        const sheet = (sign: string) => surface(`(${R} cos u, ${R} sin u, ${sign}${Z}) {0 < u < 2pi, 0 < v < 1}`, vars, s.color, res)
+        const top = sheet(''), bottom = sheet('-')
+        const fold = surface(`(-${L} - ${h} sin u, v, ${h} cos u) {0 < u < pi, -${L} < v < ${L}}`, vars, s.color, 40)
+        const f = s.flow ?? 0, n = s.lines?.[0] ?? 48, m = s.lines?.[1] ?? 14
+        top.s = { ...s, lines: [n, m], flow: f ? -0.4 * f : undefined }
+        bottom.s = { ...s, lines: [n, m], flow: f ? 0.4 * f : undefined }
+        fold.s = { ...s, lines: [Math.max(2, Math.round((Math.PI * h * n) / (8 * L))), Math.max(2, Math.round(n / 4))], flow: undefined }
+        out.prims.push(top, bottom, fold)
+        if (lab) out.prims.push({ t: 'note', p: [b, 0, 0], s: { color: 'ink' }, label: lab })
+        continue
+      }
       if (head === 'glow' || head === 'beam') {
         const { s, rest } = style(words, 'blue')
         const ns = rest.map((w) => num(w, vars))
@@ -354,7 +380,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
         continue
       }
-      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, glow, beam, polytope`)
+      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, wormhole, glow, beam, polytope`)
     } catch (e) {
       out.error = (e as Error).message
       out.prims = []

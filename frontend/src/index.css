@@ -5526,9 +5526,9 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
    (as on the full Nix page) instead of stretching across the window with the replies on one edge and the user's on the other */
 .coach.floating .msgs, .coach.floating > .follow, .coach.floating > .composer { padding-inline: max(16px, calc((100% - 860px) / 2)); }
 
-/* deep space (look space): black sky, labels in pale light, notes as dark glass with a cold edge */
-.scene.space { background: #02030a; }
-.scene.space .scene-tag { color: #e6edff; text-shadow: 0 0 4px #02030a, 0 0 8px #02030a; }
+/* glowing lines (look space): a plain dark ground, labels in pale light, notes as dark glass with a cold edge */
+.scene.space { background: #05070c; }
+.scene.space .scene-tag { color: #e6edff; text-shadow: 0 0 4px #05070c, 0 0 8px #05070c; }
 .scene.space .scene-tag.axis { color: rgba(220, 230, 255, 0.55); }
 .scene.space .scene-tag.note { background: rgba(10, 16, 34, 0.72); border-color: rgba(140, 175, 255, 0.4); color: #eef3ff;
   box-shadow: 0 0 18px rgba(90, 140, 255, 0.18); backdrop-filter: blur(3px); text-shadow: none; }
