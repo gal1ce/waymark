@@ -17,6 +17,7 @@
      axes 3                                                        x y z axes of this length
      polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
      rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
+     blackhole (0, 0, 0) 1 10                                      a black hole: centre, horizon radius, outer edge of its disk (lit, bent light)
      wormhole 1 2.5 blue flow                                      a wormhole in folded space: throat radius, half the gap between the sheets
      glow (0, 0, 2) 0.8 blue                                       a light: a glowing star of this size
      beam (0, 0, 2) (0, 0, 5) 1.5 blue                             a spray of light rays from a point, spreading to this radius
@@ -48,6 +49,8 @@ export type SPrim =
   | { t: 'note'; p: V3; s: SStyle; label: SLabel }
   /** a named solid: a box between corners a and b; a sphere round a; a cylinder or cone from a to b; a torus round a (r: ring, r2: tube) */
   | { t: 'solid'; kind: SolidKind; a: V3; b: V3; r: number; r2: number; s: SStyle; label?: SLabel }
+  /** a black hole at p: horizon radius r, its disk of hot matter out to `out`, drawn by tracing bent light */
+  | { t: 'blackhole'; p: V3; r: number; out: number; s: SStyle; label?: SLabel }
   /** a light: a glowing star of radius r at p */
   | { t: 'glow'; p: V3; r: number; s: SStyle; label?: SLabel }
   /** rays of light from a, spreading to radius r round b */
@@ -302,6 +305,14 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         if (rest.length) throw new Error(`Unknown word "${rest[0]}"`)
         out.prims.push({ t: 'line', pts: pts.map((p) => point(p, vars)), s, arrow: head === 'arrow', label: lab }); continue
       }
+      if (head === 'blackhole') {
+        const { s, rest } = style(words, 'orange')
+        const ns = rest.map((w) => num(w, vars))
+        if (pts.length !== 1 || ns.length > 2) throw new Error('blackhole (centre) horizon-radius disk-edge: blackhole (0, 0, 0) 1 10')
+        const r = ns[0] ?? 1, o = ns[1] ?? 10 * r
+        if (!(r > 0 && o > 3 * r)) throw new Error('The horizon is more than 0 and the disk reaches past 3 horizons')
+        out.prims.push({ t: 'blackhole', p: point(pts[0], vars), r, out: o, s, label: lab }); continue
+      }
       if (head === 'wormhole') {
         // two sheets of space joined by a throat, the sheets folded round to each other on one side (an embedding diagram).
         // Each sheet is a square with a funnel: r runs from the throat out to the square's edge, the height rises like
@@ -380,12 +391,14 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
         continue
       }
-      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, wormhole, glow, beam, polytope`)
+      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, blackhole, wormhole, glow, beam, polytope`)
     } catch (e) {
       out.error = (e as Error).message
       out.prims = []
     }
   }
+  // a black hole is light in the dark: its scene is always the dark one
+  if (setup.look === 'plain' && setup.lines.some((l) => l.prims.some((q) => q.t === 'blackhole'))) setup.look = 'space'
   return setup
 }
 

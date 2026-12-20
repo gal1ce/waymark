@@ -341,7 +341,7 @@ export function SceneEditor({ src, cam, onSrc, onCam, onClose }: { src: string; 
                 <li><code>{'curve (cos t, sin t, t/4) {0 < t < 12} red'}</code></li>
                 <li><code>{'point (0,0,1) "A" ne'}</code> · <code>{'arrow (0,0,0) (1,0,1) "$F$"'}</code> · <code>{'note (1,0,1) "here" e'}</code></li>
                 <li><code>axes 3</code> · <code>look chalk</code> · <code>look space</code> · <code>spin 8</code> · <code>view 30 20</code> · <code>polytope tesseract</code> · <code>rotate4 xw 0.5</code></li>
-                <li><code>wormhole 1 2.5 blue</code> · <code>glow (0, 0, 2) 0.8 blue</code> · <code>beam (0, 0, 2) (0, 0, 5) 1.5 blue</code></li>
+                <li><code>blackhole (0, 0, 0) 1 10</code> · <code>wormhole 1 2.5 blue</code> · <code>glow (0, 0, 2) 0.8 blue</code> · <code>beam (0, 0, 2) (0, 0, 5) 1.5 blue</code></li>
                 <li>{t('Words after a shape: a colour, glass, wire, solid, heat (coloured by height), dashed, thick, res 80, lines 24 (grid lines), flow 1 (moving grid lines)')}</li>
               </ul>
             </details>
