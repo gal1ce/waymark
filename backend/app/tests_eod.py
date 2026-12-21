@@ -562,6 +562,42 @@ def _threshold_label(t: dict) -> str:
     return "The end-of-day test is a measurement, not a threshold: wrong answers become sticking points and go into tomorrow's plan."
 
 
+def delete(tid: int) -> None:
+    """Take a test away for good: its questions, answers and score, the sticking points its wrong answers made, its
+    events and what the app kept beside it. Its score leaves Progress and XP with it. Refused while it is being
+    written."""
+    t = db.q1("SELECT id, status, results FROM tests WHERE id=?", (tid,))
+    if not t:
+        raise state.Refused("No such test.")
+    if t["status"] == "generating" and is_running(tid):
+        raise state.Refused("This test is being written right now. Wait until it is ready, then delete it.")
+    forget([tid])
+
+
+def forget(ids: list[int]) -> None:
+    """Delete these tests and everything kept for them (see delete); one transaction."""
+    if not ids:
+        return
+    marks = ",".join("?" * len(ids))
+    stuck = []
+    for r in db.q(f"SELECT results FROM tests WHERE id IN ({marks})", ids):
+        for x in json.loads(r["results"] or "[]") or []:
+            if isinstance(x, dict) and x.get("stuck_id"):
+                stuck.append(x["stuck_id"])
+    events = [e["id"] for e in db.q("SELECT id, data FROM events WHERE data LIKE '%test_id%'")
+              if (json.loads(e["data"] or "{}") or {}).get("test_id") in ids]
+    keys = [f"{k}_{i}" for i in ids for k in ("practice_spec", "test_trace", "test_rewrite_avoid")]
+    with db.tx():
+        db.ex(f"DELETE FROM tests WHERE id IN ({marks})", ids)
+        if stuck:
+            db.ex(f"DELETE FROM stuck WHERE id IN ({','.join('?' * len(stuck))})", stuck)
+        if events:
+            db.ex(f"DELETE FROM events WHERE id IN ({','.join('?' * len(events))})", events)
+        db.ex(f"DELETE FROM kv WHERE key IN ({','.join('?' * len(keys))})", keys)
+    for i in ids:
+        bus.publish("test", {"id": i, "status": "deleted"})
+
+
 def rewrite(tid: int) -> dict:
     """Throw a test's questions away and write new ones, any time before it is submitted: answers, time used and the
     per-question trace go with them, and the new version is told to avoid the old questions. A submitted test stays

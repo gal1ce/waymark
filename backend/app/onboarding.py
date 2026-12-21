@@ -886,9 +886,25 @@ def discard() -> dict:
     return status()
 
 
-def approve(confirm: bool) -> dict:
+# what `clean` takes away: everything done under the old plan. Notes, the coach's conversations, explanation pages,
+# documents, settings and the coach's memory stay (as in a start over, which also takes those)
+_HISTORY = ("days", "blocks", "tasks", "events", "scores", "stuck", "tests", "khan_tests", "khan_attempts", "khan_mastery")
+
+
+def _clear_history() -> None:
+    """Inside the approving transaction: the old plan's days, tests, scores and sticking points go, so the new plan
+    starts on an empty Tests page and Progress."""
+    for t in _HISTORY:
+        db.ex(f"DELETE FROM {t}")
+    db.ex("UPDATE chat SET task_id=NULL WHERE task_id IS NOT NULL")
+    db.ex("DELETE FROM kv WHERE key LIKE 'practice\\_spec\\_%' ESCAPE '\\' OR key LIKE 'test\\_trace\\_%' ESCAPE '\\' "
+          "OR key LIKE 'test\\_rewrite\\_avoid\\_%' ESCAPE '\\'")
+
+
+def approve(confirm: bool, clean: bool = False) -> dict:
     """The user approved the draft: it becomes the plan. A copy of the database is kept first. Days already worked on
-    stay as they are; days ahead that nobody touched are planned again from the new plan."""
+    stay as they are; days ahead that nobody touched are planned again from the new plan. With `clean` the old plan's
+    history goes instead (its days, tests, scores and sticking points), and the new plan starts from nothing."""
     st = db.kv_get("onboarding", None) or {}
     draft = (st.get("draft") or {}).get("plan")
     if st.get("status") != "ready" or not draft:
@@ -899,11 +915,15 @@ def approve(confirm: bool) -> dict:
     if planner._lock.locked():
         raise state.Refused("The app is planning days right now. Try again in a minute.")
     had = profile.key()
-    if db.q1("SELECT 1 FROM days LIMIT 1"):
+    if db.q1("SELECT 1 FROM days LIMIT 1") or (clean and db.q1("SELECT 1 FROM tests LIMIT 1")):
         db.backup(f"before-plan-{db.ts()[:19].replace(':', '')}")
+    if clean:
+        state.pause_all("new plan")
     plan = {**draft, "approved_at": db.ts()}
     start = date.fromisoformat(plan["start_date"])
     with db.tx():
+        if clean:
+            _clear_history()
         db.kv_set("plan", plan)
         db.ex("UPDATE profile SET preset='custom', updated_at=? WHERE id=1", (db.ts(),))
         db.kv_set("track_cursor", {})
@@ -926,7 +946,8 @@ def approve(confirm: bool) -> dict:
         db.kv_set("onboarding", {"status": "idle"})
     profile.reload()
     health.clear_prefix("runway_")
-    planlog.add(("Plan approved" if had != "custom" else "Plan change approved") + f": {plan['label']}. Starts "
+    planlog.add(("Plan approved" if had != "custom" else "Plan change approved") + (" (the old plan's history cleared)" if clean else "")
+                + f": {plan['label']}. Starts "
                 f"{start.isoformat()}; " + "; ".join(f"{t['label']} ({sum(1 for u in t['units'] if not u.get('skip'))} units)"
                                          for t in plan["tracks"]) +
                 ".", "Plan")
