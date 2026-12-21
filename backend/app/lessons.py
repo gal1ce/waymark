@@ -7,7 +7,7 @@ import re
 import time
 from typing import Callable
 
-from . import bus, llm, profile, prompts
+from . import bus, llm, profile, prompts, tikz
 
 SYSTEM = """You are the user's study coach and you write a lesson (600–900 words) that starts a study session. Assume the student meets this idea for the first time: never skip a step or a word as obvious. Write in ENGLISH. Markdown with these headings, in this order:
 ## Why this exists
@@ -29,6 +29,11 @@ Math in LaTeX between $...$ or $$...$$ (always with the backslash: \\varepsilon,
 
 At least one picture, in The idea or the Worked example, when the topic has anything to see (a function, geometry, vectors, forces, a 3D shape, memory and pointers, a value changing step by step); a table where cases are compared. The text says what to look at in it.
 """ + prompts.VISUALS.split("\n", 2)[2].split("\n\n## Files")[0]
+
+
+def _system() -> str:
+    """The lesson prompt; without LaTeX on this computer its figures are drawn with the app's own blocks."""
+    return SYSTEM + ("" if tikz.available() else prompts.NO_LATEX)
 
 
 class Live:
@@ -100,7 +105,7 @@ async def write(task: dict, tr: dict, on: Callable[[str, object], None] | None =
               f"Task: {task['title']}\n{task.get('detail', '')}\nIts problems (do NOT solve these): {u.get('practice', '')}\n"
               f"Sources: {src}\nThe student: {a.get('level') or 'not said'}; {a.get('background') or 'background not said'}")
     resp = None
-    async for kind, val in llm.stream(system=SYSTEM, messages=[{"role": "user", "content": prompt}], effort="medium",
+    async for kind, val in llm.stream(system=_system(), messages=[{"role": "user", "content": prompt}], effort="medium",
                                       max_tokens=9000):
         if kind == "final":
             resp = val

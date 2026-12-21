@@ -147,3 +147,20 @@ def test_the_coach_is_told_where_an_answer_goes_and_how_to_draw():
         assert must in text, must
     tools = {t["name"]: t for t in agent.TOOLS}
     assert "write_page" in tools and "tikz" in tools["make_board"]["input_schema"]["properties"]["blocks"]["items"]["properties"]["kind"]["enum"]
+
+
+def test_without_latex_the_coach_draws_with_the_apps_own_figures(fresh, monkeypatch):
+    """The packaged program brings no LaTeX: the coach is told so, and a tikz figure it writes anyway is refused with
+    the way out (a graph, diagram or scene) instead of a page or board that shows only an error box."""
+    from app import lessons
+    monkeypatch.setattr(tikz, "available", lambda: False)
+    assert any("No LaTeX on this computer" in p["text"] for p in agent._system())
+    assert "No LaTeX on this computer" in lessons._system()
+    out = asyncio.run(agent.run_tool("write_page", {"title": "Bell", "sections": [{"text": "Text\n\n```tikz\n" + BELL + "\n```"}]}))
+    assert out.startswith("Not written") and "graph, diagram or scene" in out
+    out = asyncio.run(agent.run_tool("make_board", {"title": "Bell", "blocks": [
+        {"kind": "tikz", "src": BELL}, {"kind": "formula", "tex": "I = \\sqrt\\pi"},
+        {"kind": "symbols", "rows": [{"sym": "I", "text": "the area"}]}]}))
+    assert "graph, diagram or scene" in out and not out.startswith("Created")
+    monkeypatch.setattr(tikz, "available", lambda: True)
+    assert not any("No LaTeX on this computer" in p["text"] for p in agent._system())

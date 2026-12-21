@@ -151,6 +151,9 @@ async def _check_tikz(blocks: list[dict]) -> list[str]:
     bad = []
     for i, b in enumerate(blocks):
         if b.get("kind") == "tikz":
+            if not tikz.available():
+                bad.append(f"block {i + 1} (tikz): {tikz.MISSING}")
+                continue
             svg, err = await tikz.render(b["src"])
             if err:
                 bad.append(f"block {i + 1} (tikz): {err}")

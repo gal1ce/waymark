@@ -819,8 +819,9 @@ def prepare(convo_id: int | None, new: bool, closed: bool = False, project_id: i
 def _system(cid: int | None = None, closed: bool = False) -> list[dict]:
     """Closed book (a graded test is running): no library either; even its summaries could answer a question. No
     teaching section: a reference page is short."""
-    from . import coach, library
-    out = [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": ("" if closed else prompts.TEACH) + prompts.REVIEW + prompts.VISUALS},
+    from . import coach, library, tikz
+    out = [{"type": "text", "text": prompts.coach_system()}, {"type": "text", "text": ("" if closed else prompts.TEACH) + prompts.REVIEW + prompts.VISUALS
+                                                                   + ("" if tikz.available() else prompts.NO_LATEX)},
            {"type": "text", "text": coach.style_block(cid)}]
     if not closed and (idx := library.index_block()):
         out.append({"type": "text", "text": idx})

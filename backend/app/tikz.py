@@ -58,6 +58,11 @@ def available() -> bool:
     return bool(shutil.which("pdflatex") and shutil.which("pdftocairo"))
 
 
+# what the coach is told when it wrote a tikz figure on a computer without LaTeX (its prompt already says so)
+MISSING = ("LaTeX isn't installed on this computer, so tikz figures can't be drawn here: draw this figure as a graph, "
+           "diagram or scene instead")
+
+
 def cache_dir() -> Path:
     return DB_PATH.parent / "tikz"
 
@@ -216,6 +221,9 @@ async def check_text(text: str) -> list[str]:
     """What is wrong with each ```tikz figure in a piece of Markdown (also draws them into the cache)."""
     out = []
     for i, m in enumerate(FENCE.finditer(text or "")):
+        if not available():
+            out.append(f"tikz figure {i + 1}: {MISSING}")
+            continue
         _, err = await render(m.group(1))
         if err:
             out.append(f"tikz figure {i + 1}: {err}")

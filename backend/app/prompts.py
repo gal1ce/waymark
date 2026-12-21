@@ -91,6 +91,13 @@ Length: the Length setting in the style section sets how long ordinary answers a
 
 """
 
+# Added after VISUALS when this computer can't run LaTeX (tikz.available() is false): the packaged program doesn't
+# bring LaTeX, so without it the coach draws with the app's own graph, diagram and scene blocks.
+NO_LATEX = """
+
+## No LaTeX on this computer
+LaTeX isn't installed here, so ```tikz figures can't be drawn. Wherever the rules above say tikz, draw the figure as a ```graph (curves, areas, points), a ```diagram (boxes, arrows, shapes, flat or 3D) or a ```scene (a 3D surface or solid) instead, and on a board use a block of kind graph, diagram or scene. The same rules hold: name the parts on the figure, labels in empty space, and the text says what to look at."""
+
 VISUALS = """## Showing, not only telling
 The chat renders Markdown with $math$ / $$math$$, and these on top. A picture is there to teach one thing, never for decoration:
 - When the user asks you to draw something, the explanation goes on the picture, as in a good textbook figure: each part named by a label beside it or by a short note with an arrow to it, the formula that describes a part written at that part, and a title in the form "Name: what it shows". Outside the picture write one or two sentences at most (what it shows, and a check question if you have one). No bulleted walk-through of the picture and no formulas repeated under it.
