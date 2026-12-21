@@ -1498,6 +1498,13 @@ const TR = {
   'Drawing the figure…': 'Şekil çiziliyor…',
   'The figure could not be drawn:': 'Şekil çizilemedi:',
   'Page zoom': 'Sayfa yakınlığı', 'Fit width': 'Genişliğe sığdır', 'Fit': 'Sığdır', 'As wide as the window allows': 'Pencerenin izin verdiği kadar geniş', 'Real size': 'Gerçek boyut',
+  'Discard draft': 'Taslağı at',
+  "Start clean: delete the old plan's history": 'Temiz başla: eski planın geçmişini sil',
+  "Its days, tests, scores and sticking points go. Notes, the coach's conversations and your documents stay, and the copy of the database brings everything back.":
+    'Günleri, testleri, puanları ve takılma noktaları silinir. Notlar, koçla sohbetler ve belgelerin kalır; veritabanının kopyası her şeyi geri getirir.',
+  'Delete test': 'Testi sil', 'Delete test #{id}': '#{id} numaralı testi sil', 'Delete test #{id}?': '#{id} numaralı test silinsin mi?',
+  "Its questions, answers and score go, with the sticking points its wrong answers made; it leaves Progress and XP too. This can't be undone.":
+    'Soruları, cevapların ve puanı silinir, yanlış cevaplarından çıkan takılma noktalarıyla birlikte; İlerleme ve XP\'den de düşer. Geri alınamaz.',
 } as const
 
 export type Key = keyof typeof TR

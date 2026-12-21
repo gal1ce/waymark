@@ -996,6 +996,16 @@ button.avatar.me-pic { display: grid; place-items: center; padding: 0; border: 0
 .list-row:only-child { border-radius: var(--r-card); }
 .list-row .id { font: 12px var(--figs); color: var(--t3); }
 .task-row.list-row { grid-template-columns: 40px minmax(0, 1fr) auto; }
+/* a test in the Tests list: the row opens it, the bin beside it deletes it (shown on hover or focus; always on touch) */
+.test-li { display: flex; align-items: center; padding-right: 8px; }
+.test-li > .task-row { flex: 1; min-width: 0; grid-template-columns: 40px minmax(0, 1fr) auto; border-radius: inherit; }
+.test-li:hover { background: var(--s-hover); }
+.test-li > .task-row:hover { background: none; }
+.test-li .test-del { opacity: 0; transition: opacity var(--d-hover) var(--ease-out); }
+.test-li:hover .test-del, .test-li:focus-within .test-del, .test-del:focus-visible { opacity: 1; }
+@media (hover: none) { .test-li .test-del { opacity: 1; } }
+.clean-choice { margin-top: 14px; display: grid; gap: 6px; }
+.clean-choice .hint { margin: 0; font-size: 13px; line-height: 19px; color: var(--t3); }
 
 /* folding */
 .fold-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font: inherit; color: inherit; border-radius: var(--r-row); }

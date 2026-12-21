@@ -1032,6 +1032,13 @@ def tests_list():
     return db.q("SELECT id,date,kind,status,cancelled,used_sec,score,max,source,created_at FROM tests ORDER BY id DESC LIMIT 50")
 
 
+@app.delete("/api/tests/{tid}")
+def test_delete(tid: int):
+    """A test taken away for good, with its sticking points and score (app/tests_eod.py delete)."""
+    tests_eod.delete(tid)
+    return {"ok": True}
+
+
 @app.get("/api/explainers/{eid}")
 def explainer_get(eid: int):
     e = explainers.get(eid)
@@ -1393,6 +1400,7 @@ class ChangeIn(BaseModel):
 
 class ApproveIn(BaseModel):
     confirm: bool = False
+    clean: bool = False     # also delete the old plan's history: its days, tests, scores and sticking points
 
 
 @app.get("/api/onboarding")
@@ -1444,7 +1452,7 @@ def onboarding_discard():
 
 @app.post("/api/onboarding/approve")
 async def onboarding_approve(body: ApproveIn):
-    out = onboarding.approve(body.confirm)
+    out = onboarding.approve(body.confirm, body.clean)
     spawn(planner.ensure_horizon(), "horizon")
     return out
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CalcTool } from './Calc'
-import { Ban, Check, ChevronLeft, ChevronRight, ClipboardCheck, ClipboardList, Flag, RefreshCw, Send, Timer, X } from 'lucide-react'
+import { Ban, Check, ChevronLeft, ChevronRight, ClipboardCheck, ClipboardList, Flag, RefreshCw, Send, Timer, Trash2, X } from 'lucide-react'
 import { api, fmtDate, fmtDur, fmtMin, type QTrace, type Test } from './api'
 import type { Ctx } from './App'
 import { Empty, PageHead } from './ui'
@@ -20,6 +20,15 @@ const STATUS: Record<string, Key> = { generating: 'preparing', ready: 'ready', i
 export function TestsList({ ctx, version }: { ctx: Ctx; version: number }) {
   const [rows, setRows] = useState<Awaited<ReturnType<typeof api.tests>>>([])
   useEffect(() => { api.tests().then(setRows).catch(() => {}) }, [version])
+  const del = async (r: (typeof rows)[number]) => {
+    const ok = await ctx.confirm({
+      title: tr('Delete test #{id}?', { id: r.id }),
+      body: tr('Its questions, answers and score go, with the sticking points its wrong answers made; it leaves Progress and XP too. This can\'t be undone.'),
+      action: tr('Delete'), danger: true,
+    })
+    if (!ok) return
+    if (await ctx.run(api.deleteTest(r.id))) setRows((rs) => rs.filter((x) => x.id !== r.id))
+  }
   return (
     <div className="page">
       <PageHead title={tr('Tests')} sub={tr("End-of-day tests and closed-book quizzes. Wrong answers become sticking points and go into the next day's plan")} />
@@ -30,15 +39,18 @@ export function TestsList({ ctx, version }: { ctx: Ctx; version: number }) {
         </Empty>
       ) : <div className="card">
         {rows.map((r) => (
-          <button key={r.id} className="task-row list-row"
-            onClick={() => ctx.go({ kind: 'test', id: r.id })}>
-            <span className="id">#{r.id}</span>
-            <span>{kindName(r.kind)} · {fmtDate(r.date)}</span>
-            <span className="task-meta">
-              {r.status === 'submitted' ? <span>{r.cancelled ? `${tr('cancelled')} · ` : ''}{r.score}/{r.max}</span> : <span>{r.status === 'ready' && r.used_sec ? tr('paused') : STATUS[r.status] ? tr(STATUS[r.status]) : r.status}</span>}
-              <ChevronRight size={16} strokeWidth={1.5} />
-            </span>
-          </button>
+          <div key={r.id} className="list-row test-li">
+            <button className="task-row" onClick={() => ctx.go({ kind: 'test', id: r.id })}>
+              <span className="id">#{r.id}</span>
+              <span>{kindName(r.kind)} · {fmtDate(r.date)}</span>
+              <span className="task-meta">
+                {r.status === 'submitted' ? <span>{r.cancelled ? `${tr('cancelled')} · ` : ''}{r.score}/{r.max}</span> : <span>{r.status === 'ready' && r.used_sec ? tr('paused') : STATUS[r.status] ? tr(STATUS[r.status]) : r.status}</span>}
+                <ChevronRight size={16} strokeWidth={1.5} />
+              </span>
+            </button>
+            <button type="button" className="icon-btn sm test-del" onClick={() => del(r)}
+              aria-label={tr('Delete test #{id}', { id: r.id })} title={tr('Delete test')}><Trash2 size={15} strokeWidth={1.6} /></button>
+          </div>
         ))}
       </div>}
     </div>

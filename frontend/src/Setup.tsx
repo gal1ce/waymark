@@ -7,7 +7,7 @@ import { AiProviders } from './AiProviders'
 import Library from './Library'
 import { api, type AiView, type DraftQuestion, type LibDoc, type Answers, type DraftPlan, type Onboarding, type PlanTrack, type PlanView } from './api'
 import type { Ctx } from './App'
-import { Checkbox, DateInput, Slider, TimeField } from './controls'
+import { Checkbox, DateInput, Slider, Switch, TimeField } from './controls'
 import { addDays, daysBetween, longDate, monthLabel, weekdayMon } from './dates'
 import { dayName, dayShort, getLang, t, type Key } from './i18n'
 import { busyProps, useBusy, useShake } from './interact'
@@ -946,6 +946,18 @@ function BrandGlyph() {
 // changes people often ask for, one click each; they go into the box, where they can be edited before asking
 const ASKS = ['Lighter Fridays', 'No study on weekends', 'Shorter days', 'More practice problems', 'More time for review before the deadline'] as const
 
+/** In the approve dialog when a plan is replaced: start the new plan with an empty history instead of keeping the old
+    plan's days, tests and sticking points. Its own state, since the dialog's body is drawn once. */
+function CleanChoice({ onChange }: { onChange: (v: boolean) => void }) {
+  const [on, setOn] = useState(false)
+  return (
+    <div className="clean-choice">
+      <Switch checked={on} onChange={(v) => { setOn(v); onChange(v) }}>{t("Start clean: delete the old plan's history")}</Switch>
+      <p className="hint">{t('Its days, tests, scores and sticking points go. Notes, the coach\'s conversations and your documents stay, and the copy of the database brings everything back.')}</p>
+    </div>
+  )
+}
+
 function Review({ ob, ctx, replacing }: { ob: Onboarding; ctx: Ctx; replacing: string | null }) {
   const d = ob.draft!
   const p = d.plan
@@ -955,16 +967,20 @@ function Review({ ob, ctx, replacing }: { ob: Onboarding; ctx: Ctx; replacing: s
   const [open, setOpen] = useState<Record<string, boolean>>(() => ({ [p.tracks[0]?.key ?? '']: true }))
   const act = (w: string, fn: () => Promise<unknown>) => { setWhich(w); return run(fn) }
   const approve = async () => {
+    const clean = { on: false }
     const ok = await ctx.confirm({
       title: t('Approve this plan?'),
       body: replacing
-        ? t('It replaces the plan you follow now. Days you already worked on stay as they are; days ahead are planned again from this plan. A copy of the database is kept first.')
+        ? <>
+            <p>{t('It replaces the plan you follow now. Days you already worked on stay as they are; days ahead are planned again from this plan. A copy of the database is kept first.')}</p>
+            <CleanChoice onChange={(v) => { clean.on = v }} />
+          </>
         : t('The app starts planning your days from it. You can change the plan later in Settings → Plan.'),
       action: t('Approve'), danger: !!replacing,
     })
     if (!ok) return
     act('approve', async () => {
-      const r = await ctx.run(api.approvePlan())
+      const r = await ctx.run(api.approvePlan(clean.on))
       if (r) { forget(); ctx.notify(t('Plan approved. The first days are being planned.'), 'ok'); ctx.refresh(); ctx.go({ kind: 'day', date: ctx.meta?.today ?? '' }) }
     })
   }
@@ -1113,7 +1129,7 @@ function Review({ ob, ctx, replacing }: { ob: Onboarding; ctx: Ctx; replacing: s
               </div>
             </div>
             <div className="draft-acts">
-              <button type="button" className="btn ghost" {...busyProps(busy && which === 'discard')} disabled={busy || undefined} onClick={discard}><RotateCcw size={14} strokeWidth={1.6} /><span>{t('Start over')}</span></button>
+              <button type="button" className="btn ghost" {...busyProps(busy && which === 'discard')} disabled={busy || undefined} onClick={discard}><RotateCcw size={14} strokeWidth={1.6} /><span>{t('Discard draft')}</span></button>
               <button type="button" className="btn primary lg" {...busyProps(busy && which === 'approve')} disabled={busy || undefined} onClick={approve}><Check size={15} strokeWidth={1.8} /><span>{t('Approve this plan')}</span></button>
             </div>
           </section>

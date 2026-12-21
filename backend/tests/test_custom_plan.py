@@ -445,3 +445,58 @@ def test_questions_can_be_skipped_and_none_means_straight_to_the_draft(client, m
     client.post("/api/onboarding/draft", json={"answers": ANSWERS}, headers=H)
     asyncio.run(onboarding.run())
     assert client.get("/api/onboarding").json()["status"] == "ready"
+
+
+def _a_taken_test(task_id=None) -> int:
+    sid = state.add_stuck("wrong_answer", "Wrong answer · limits", task_id, dedupe_min=0)
+    tid = db.ex("INSERT INTO tests (date, kind, task_id, status, source, questions, answers, results, score, max, created_at) "
+                "VALUES ('2026-11-23', 'practice', ?, 'submitted', 'agent', '[]', '{}', ?, 1, 2, '2026-11-23T10:00')",
+                (task_id, json.dumps([{"id": "q1", "correct": False, "stuck_id": sid}])))
+    state.log_event("practice_submitted", task_id, {"test_id": tid, "score": 1, "max": 2})
+    db.kv_set(f"test_trace_{tid}", {"q1": {"sec": 30}})
+    return tid
+
+
+def _approve_again(client, monkeypatch, clean):
+    _fake_model(monkeypatch)
+    client.post("/api/onboarding/draft", json={"answers": ANSWERS}, headers=H)
+    asyncio.run(onboarding.run())
+    r = client.post("/api/onboarding/approve", json={"confirm": True, "clean": clean}, headers=H)
+    assert r.status_code == 200, r.text
+
+
+def test_a_new_plan_keeps_the_old_history_unless_asked_to_start_clean(client, monkeypatch):
+    _draft_and_approve(client, monkeypatch)
+    tid = _a_taken_test()
+    _approve_again(client, monkeypatch, clean=False)
+    assert db.q1("SELECT id FROM tests WHERE id=?", (tid,)) and db.q1("SELECT 1 FROM stuck")
+
+    db.ex("UPDATE tasks SET title='old plan task', status='done'")
+    state.log_event("old_plan_mark", None, {})
+    _approve_again(client, monkeypatch, clean=True)
+    for t in ("tests", "stuck", "scores", "khan_tests", "khan_attempts", "khan_mastery"):
+        assert not db.q1(f"SELECT 1 FROM {t}"), t
+    # the days there are now are the new plan's, planned right after approving
+    assert not db.q1("SELECT 1 FROM tasks WHERE title='old plan task'") and not db.q1("SELECT 1 FROM events WHERE type='old_plan_mark'")
+    assert db.kv_get(f"test_trace_{tid}", None) is None
+    assert sorted(os.listdir(db.backup_dir()))[-1].startswith("ctu-before-plan-")   # a copy brings it all back
+    asyncio.run(planner.ensure_horizon())
+    assert db.q1("SELECT 1 FROM days")
+    assert "history cleared" in planlog.path().read_text()
+
+
+def test_a_test_can_be_deleted_with_what_it_left_behind(client):
+    tid, other = _a_taken_test(), _a_taken_test()
+    r = client.delete(f"/api/tests/{tid}", headers=H)
+    assert r.status_code == 200, r.text
+    assert [t["id"] for t in client.get("/api/tests").json()] == [other]
+    assert db.q1("SELECT COUNT(*) n FROM stuck")["n"] == 1                       # only the other test's
+    assert not [e for e in db.q("SELECT data FROM events") if json.loads(e["data"] or "{}").get("test_id") == tid]
+    assert db.kv_get(f"test_trace_{tid}", None) is None and db.kv_get(f"test_trace_{other}", None)
+    gen = db.ex("INSERT INTO tests (date, kind, status, created_at) VALUES ('2026-11-23', 'practice', 'generating', '2026-11-23T10:00')")
+    tests_eod._running.add(gen)
+    try:
+        assert client.delete(f"/api/tests/{gen}", headers=H).status_code >= 400
+    finally:
+        tests_eod._running.discard(gen)
+    assert client.delete(f"/api/tests/{gen}", headers=H).status_code == 200
