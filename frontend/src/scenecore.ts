@@ -16,6 +16,7 @@
      note (1, 0, 0.8) "$K = \frac{1}{R_1 R_2}$ here" e             a callout: a dot, a leader line and a bubble
      text "$S = \frac{k_B A}{4 \ell_P^2}$ entropy"                  words or a formula on the board beside the shape, tied to no point
      axes 3                                                        x y z axes of this length
+     floor off                                                     no floor grid under the shape (it has one by itself)
      polytope 600cell purple                                       a 4D polytope seen in 3D: 5cell 16cell tesseract 24cell 600cell
      rotate4 xw a                                                  turns 4D polytopes in a plane (xw yw zw xy xz yz) by an angle
      blackhole (0, 0, 0) 1 10                                      a black hole: centre, horizon radius, outer edge of its disk (drawn: rings, grains)
@@ -59,7 +60,12 @@ export type SPrim =
   /** rays of light from a, spreading to radius r round b */
   | { t: 'beam'; a: V3; b: V3; r: number; s: SStyle; label?: SLabel }
 export type SceneLine = { prims: SPrim[]; error?: string }
-export type SceneSetup = { chalk: boolean; look: SceneLook; spin?: number; view?: { az: number; el: number }; lines: SceneLine[] }
+export type SceneSetup = { chalk: boolean; look: SceneLook; spin?: number; view?: { az: number; el: number }; lines: SceneLine[]
+  /** the floor under the shape (a light grid square, with dashed drops from its points): on by itself for ordinary
+   *  shapes, `floor off` leaves it out, `floor on` asks for it under anything */
+  floor?: 'on' | 'off'
+  /** something drawn in its own way (a black hole, a wormhole, a light, a 4D shape): no floor unless asked */
+  special?: boolean }
 
 /** what a new scene block starts with */
 export const SCENE_STARTER = 'surface z = sin(x) cos(y) {-3 < x < 3, -3 < y < 3}\naxes 3\nnote (1.57, 0, 1) "a top: $z = 1$" ne'
@@ -249,6 +255,12 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
       if (pm && !/^[xyz]$/.test(pm[1])) { vars[pm[1]] = num(pm[2], vars); continue }
       const head = line.split(/\s+/)[0].toLowerCase()
       const restSrc = line.slice(head.length).trim()
+      if (head === 'floor') {
+        const k = (restSrc || 'on').toLowerCase()
+        if (k !== 'on' && k !== 'off') throw new Error('floor is on or off')
+        setup.floor = k; continue
+      }
+      if (['blackhole', 'wormhole', 'glow', 'beam', 'polytope'].includes(head)) setup.special = true
       if (head === 'look') {
         const k = restSrc.toLowerCase()
         if (k !== 'chalk' && k !== 'space' && k !== 'plain') throw new Error('look is chalk, space or plain')
@@ -398,7 +410,7 @@ export function readScene(src: string, vals: Record<string, number> = {}): Scene
         out.prims.push({ t: 'line', pts: P.e.flatMap(([a, b]) => [p3[a], p3[b]]), s, segs: true })
         continue
       }
-      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, text, blackhole, wormhole, glow, beam, polytope`)
+      throw new Error(`Unknown shape "${head}": box, sphere, cylinder, cone, torus, surface, curve, point, arrow, line, note, axes, floor, text, blackhole, wormhole, glow, beam, polytope`)
     } catch (e) {
       out.error = (e as Error).message
       out.prims = []

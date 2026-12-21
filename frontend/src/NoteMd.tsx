@@ -22,8 +22,33 @@ const COMPONENTS = { ...CODE_WITH_PICTURES, a: ({ href, children }: { href?: str
  *  `still`: the pictures are drawn without their bar and don't turn (a card on a board, where dragging moves it). */
 export const NoteMd = memo(function NoteMd({ text, className = '', still }: { text: string; className?: string; still?: boolean }) {
   const md = texDelims(fenceMultiline(text))
+  const root = useRef<HTMLDivElement>(null)
+  // a displayed formula wider than its column (a card on a board, a narrow page) is written a little smaller to fit, as
+  // a book sets a long equation, or when that isn't enough broken over lines after its = signs, instead of running past
+  // the edge or scrolling inside the card
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el) return
+    const fit = () => {
+      for (const d of el.querySelectorAll<HTMLElement>('.katex-display')) {
+        const k = d.firstElementChild as HTMLElement | null
+        if (!k) continue
+        k.style.fontSize = ''
+        d.classList.remove('wrap')
+        const room = d.clientWidth, need = k.scrollWidth
+        if (room <= 0 || need <= room + 1) continue
+        const f = (room - 2) / need
+        if (f >= 0.8) k.style.fontSize = `${f.toFixed(3)}em`
+        else d.classList.add('wrap')      // too long to shrink and still read: it breaks after its = signs instead
+      }
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [md])
   return (
-    <div className={'note-md ' + className}>
+    <div className={'note-md ' + className} ref={root}>
       <PictureMode.Provider value={still ? STILL : LIVE}>
         <PicturesFor text={md}>
           <Markdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>{md}</Markdown>

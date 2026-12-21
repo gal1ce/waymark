@@ -150,7 +150,7 @@ function Resizer({ edge, onDrag, onReset, onStep, label }: { edge: 'left' | 'rig
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.closest('input, textarea, select, [contenteditable="true"]') != null)
 
 type Menu = { x: number; y: number; context: string; selection: string }
-type Ask = { x: number; y: number; context: string; preset?: Preset }
+type Ask = { x: number; y: number; context: string; preset?: Preset; pin?: (q: string, md: string) => void; where?: string }
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
@@ -336,7 +336,12 @@ export default function App() {
   }, [])
   // a part of the page with its own right-click menu (a board) still offers "Ask the coach": it sends this event
   useEffect(() => {
-    const on = (e: Event) => { const d = (e as CustomEvent<{ context: string; x?: number; y?: number }>).detail; if (d) ask(d.context, d.x !== undefined && d.y !== undefined ? { x: d.x, y: d.y } : undefined) }
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ context: string; x?: number; y?: number; pin?: Ask['pin']; where?: string }>).detail
+      if (!d) return
+      ask(d.context, d.x !== undefined && d.y !== undefined ? { x: d.x, y: d.y } : undefined)
+      if (d.pin || d.where) setAskAt((a) => (a ? { ...a, pin: d.pin, where: d.where } : a))
+    }
     window.addEventListener('ctu:ask', on)
     return () => window.removeEventListener('ctu:ask', on)
   }, [ask])

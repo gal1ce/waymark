@@ -22,11 +22,13 @@ import { t } from './i18n'
 import type { SceneCam } from './Scene'
 
 const SceneView = lazy(() => import('./Scene'))
-export type PicKind = 'graph' | 'diagram' | 'scene'
+export type PicKind = 'graph' | 'diagram' | 'scene' | 'tikz'
 
 /** How pictures are shown where they are rendered: 'still' on a board card or a page being read (no bar, no turning);
  *  `onFix` puts a request into the chat's message box. */
-export const PictureMode = createContext<{ still?: boolean; onFix?: (text: string) => void }>({})
+export const PictureMode = createContext<{ still?: boolean; onFix?: (text: string) => void
+  /** a picture on a teacher's board: a scene's notes stay callouts by the shape (the board is around it already) */
+  plain?: boolean }>({})
 
 const katexHtml = (src: string) => { try { return katex.renderToString(src, { throwOnError: false, strict: 'ignore' }) } catch { return src } }
 const MathText = ({ text, className }: { text: string; className?: string }) => {
@@ -70,7 +72,7 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
 /** The lines that couldn't be drawn, with their line number in the block as written */
 type Bad = { n: number; line: string; why: string }
-function problems(kind: PicKind, meta: FigMeta): Bad[] {
+function problems(kind: Exclude<PicKind, 'tikz'>, meta: FigMeta): Bad[] {
   const out: Bad[] = meta.errors.map((why) => ({ n: 0, line: '', why }))
   const all = linesFor(meta, 1e9, {})
   const where = (k: number) => ({ n: all[k].n + 1, line: meta.lines.find((l) => l.n === all[k].n)?.text.trim() ?? all[k].text })
@@ -87,7 +89,13 @@ function problems(kind: PicKind, meta: FigMeta): Bad[] {
 
 /** The picture of a fenced block in a reply. Its state (step, sliders, a turned camera, edits made in the large
  *  view) is its own: the reply itself never changes. */
-export function Picture({ kind, src }: { kind: PicKind; src: string }) {
+export function Picture(p: { kind: PicKind; src: string
+  /** the drawing's own height (a picture on a board, sized there); unset, it follows the width */
+  height?: number }) {
+  return p.kind === 'tikz' ? <TikzPicture src={p.src} height={p.height} /> : <Drawn {...p} kind={p.kind} />
+}
+
+function Drawn({ kind, src, height }: { kind: Exclude<PicKind, 'tikz'>; src: string; height?: number }) {
   const mode = useContext(PictureMode)
   const meta = useMemo(() => readMeta(src), [src])
   const [step, setStep] = useState(0)
@@ -100,7 +108,7 @@ export function Picture({ kind, src }: { kind: PicKind; src: string }) {
   const [cam, setCam] = useState<Cam | undefined>(undefined)
   const [scam, setScam] = useState<SceneCam | undefined>(undefined)
   const [box, w] = useWidth(160)
-  const still = !!mode.still
+  const still = !!mode.still, plain = !!mode.plain
   const steps = still ? 0 : meta.steps.length
   const atStep = steps ? step : Math.max(0, meta.steps.length - 1)
 
@@ -143,7 +151,7 @@ export function Picture({ kind, src }: { kind: PicKind; src: string }) {
     return (kind === 'diagram' ? readDiagram(all) : readScene(all).lines).some((l) => l.prims.length)
   }, [kind, meta])
   const flat = kind === 'diagram' && !/\([^()]*,[^()]*,[^()]*\)/.test(shownText)
-  const h = kind === 'diagram' && flat ? clamp(Math.round(w * 0.5), 180, 360) : clamp(Math.round(w * 0.62), 220, kind === 'scene' ? 640 : 480)
+  const h = height ? Math.round(height) : kind === 'diagram' && flat ? clamp(Math.round(w * 0.5), 180, 360) : clamp(Math.round(w * 0.62), 220, kind === 'scene' ? 640 : 480)
 
   if (!drawable) {
     return (
@@ -159,7 +167,7 @@ export function Picture({ kind, src }: { kind: PicKind; src: string }) {
     if (kind === 'diagram') return <DiagramSvg src={shownText} cam={cam ?? (flat ? CAM_FLAT : CAM_3D)} width={w} height={h} onCam={flat || still ? undefined : setCam} />
     return (
       <Suspense fallback={<div className="scene scene-wait" style={{ height: h }} />}>
-        <SceneView src={shownText} height={h} cam={scam} onCam={setScam} still={still} title={meta.title} />
+        <SceneView src={shownText} height={h} cam={scam} onCam={setScam} still={still} title={meta.title} plain={plain} />
       </Suspense>
     )
   }
@@ -220,14 +228,14 @@ export function Picture({ kind, src }: { kind: PicKind; src: string }) {
   )
 }
 
-function blockOf(kind: PicKind, graph: { fns: GraphFn[]; view?: GraphView } | null, text: string, cam?: Cam, scam?: SceneCam): DocBlock {
+function blockOf(kind: Exclude<PicKind, 'tikz'>, graph: { fns: GraphFn[]; view?: GraphView } | null, text: string, cam?: Cam, scam?: SceneCam): DocBlock {
   if (kind === 'graph') return { id: uid(), type: 'graph', fns: graph!.fns, ...(graph!.view ? { view: graph!.view } : {}) }
   if (kind === 'diagram') return { id: uid(), type: 'diagram', src: text, ...(cam ? { cam } : {}) }
   return { id: uid(), type: 'scene', src: text, ...(scam ? { cam: scam } : {}) }
 }
 
 /** The lines that couldn't be drawn, folded; the coach can be asked to send the picture again */
-function Problems({ bad, kind, src }: { bad: Bad[]; kind: PicKind; src: string }) {
+function Problems({ bad, kind, src }: { bad: Bad[]; kind: Exclude<PicKind, 'tikz'>; src: string }) {
   const { onFix } = useContext(PictureMode)
   if (!bad.length) return null
   const ask = () => onFix?.(t('The {kind} you drew has lines that could not be drawn:', { kind: kind === 'graph' ? t('graph') : kind === 'diagram' ? t('diagram') : t('3D scene') }) + '\n'
@@ -382,5 +390,172 @@ export function SceneFigure({ src, cam, height, still, onSrc, onCam, edit, setEd
       </Suspense>
       {edit && <SceneEditor src={src} cam={cam} onSrc={onSrc} onCam={onCam} onClose={() => setEdit(false)} />}
     </div>
+  )
+}
+
+/* ----------------------------------------------------------------- a TikZ figure */
+
+type Drawing = { svg?: string; error?: string }
+const drawings = new Map<string, Promise<Drawing>>()
+/** a figure's drawing, asked of the server once per source (a failed request is asked again next time) */
+function drawingOf(src: string): Promise<Drawing> {
+  let p = drawings.get(src)
+  if (!p) {
+    p = api.tikz(src).catch((e: Error) => { drawings.delete(src); return { error: e.message || String(e) } })
+    drawings.set(src, p)
+  }
+  return p
+}
+/** the size an SVG says it is, in CSS px */
+function svgSize(svg: string): { w: number; h: number } | null {
+  const m = /<svg[^>]*?\swidth="([\d.]+)(pt|px)?"[^>]*?\sheight="([\d.]+)(pt|px)?"/.exec(svg)
+  if (!m) return null
+  const k = m[2] === 'px' ? 1 : 96 / 72
+  return { w: +m[1] * k, h: +m[3] * k }
+}
+/** a CSS colour's lightness, 0–1 (any form a computed style gives: rgb, oklch, …), read off a 1-pixel canvas */
+/** a CSS colour (any syntax the browser reads: oklch, hex, var() already resolved) as 0–255 RGB and its alpha */
+function rgbaOf(css: string): [number, number, number, number] {
+  let v = rgbaCache.get(css)
+  if (!v) {
+    const c = document.createElement('canvas')
+    c.width = c.height = 1
+    const x = c.getContext('2d')
+    if (!x) return [0, 0, 0, 0]
+    x.fillStyle = css
+    x.fillRect(0, 0, 1, 1)
+    const d = x.getImageData(0, 0, 1, 1).data
+    v = [d[0], d[1], d[2], d[3] / 255]
+    rgbaCache.set(css, v)
+  }
+  return v
+}
+const rgbaCache = new Map<string, [number, number, number, number]>()
+function lightness(css: string): number {
+  const [r, g, b] = rgbaOf(css)
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+}
+/** The colour of the ground a figure stands on: the first thing under it that is painted (a page, a card, the board),
+ *  else the page's own. The writing's colour is no guide: a quiet grey caption beside a figure is as dark as ink. */
+function groundOf(el: HTMLElement): string {
+  for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+    const bg = getComputedStyle(n).backgroundColor
+    if (bg && rgbaOf(bg)[3] >= 0.5) return bg
+  }
+  return getComputedStyle(document.body).backgroundColor || '#fff'
+}
+/** The figure's writing goes on top of everything drawn and gets a thin rim of the ground's colour behind it, as a
+ *  book knocks the lines out under a label: a label crossed by a curve or by a box pgfplots draws after it still
+ *  reads. Cairo writes every letter as a <use> of a glyph in a group of its own at the top of the SVG, so those
+ *  groups are moved to the end (drawn last) in their order. */
+function withHalo(svg: string, ground: string): string {
+  const [r, g, b] = rgbaOf(ground)
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  const root = doc.documentElement
+  if (root.nodeName !== 'svg' || doc.querySelector('parsererror')) return svg
+  const glyph = (c: Element) => c.localName === 'use' && (c.getAttribute('xlink:href') ?? c.getAttribute('href') ?? '').startsWith('#glyph')
+  const words = [...root.children].filter((c) => c.localName === 'g' && c.children.length > 0 && [...c.children].every(glyph))
+  for (const w of words) root.appendChild(w)
+  const css = doc.createElementNS('http://www.w3.org/2000/svg', 'style')
+  css.textContent = `use{stroke:rgb(${r},${g},${b});stroke-width:3.2;stroke-linejoin:round;paint-order:stroke}`
+  root.insertBefore(css, root.firstChild)
+  return new XMLSerializer().serializeToString(doc)
+}
+/* the figure for a dark ground: its vector colours changed as a person redraws a book figure on a blackboard. Black
+   ink and greys turn light, white and pale fills turn dark (keeping their tint), strong colours keep their hue and are
+   only lifted enough to read on black; a picture inside (a shaded surface) is left as it is */
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const gam = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
+function toLab(r: number, g: number, b: number): [number, number, number] {
+  const [R, G, B] = [lin(r), lin(g), lin(b)]
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B)
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B)
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B)
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
+}
+function fromLab(L: number, a: number, b: number): [number, number, number] {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const c = (v: number) => Math.min(1, Math.max(0, gam(v)))
+  return [c(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s), c(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    c(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)]
+}
+function darkColour(r: number, g: number, b: number): [number, number, number] {
+  const [L, A, B] = toLab(r, g, b)
+  const C = Math.hypot(A, B)
+  if (C < 0.07) return fromLab(0.95 - 0.8 * L, A, B)               // ink, greys, white, pale washes
+  return fromLab(Math.max(L, 0.74), A, B)                         // a colour: lifted to read on black
+}
+function forDark(svg: string): string {
+  return svg.replace(/rgb\(\s*([\d.]+)%\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)/g, (_, r, g, b) => {
+    const [R, G, B] = darkColour(+r / 100, +g / 100, +b / 100)
+    return `rgb(${(R * 100).toFixed(1)}%, ${(G * 100).toFixed(1)}%, ${(B * 100).toFixed(1)}%)`
+  })
+}
+
+/** figures are drawn a little larger than LaTeX's own size, so their writing reads like the text around them */
+const TIKZ_SCALE = 1.3
+
+/** A figure the coach wrote in TikZ / pgfplots, drawn by LaTeX on this computer (backend tikz.py) as an SVG picture.
+ *  On a dark ground (a blackboard, the dark theme) its ink is turned light and its colours kept. A figure LaTeX
+ *  can't draw shows its source and the reason, and the coach can be asked to send it again fixed. */
+export function TikzPicture({ src, height }: { src: string; height?: number }) {
+  const { still, onFix } = useContext(PictureMode)
+  const [res, setRes] = useState<Drawing | null>(null)
+  const [ground, setGround] = useState<string | null>(null)
+  const dark = ground != null && lightness(ground) < 0.45
+  const [big, setBig] = useState(false)
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    let on = true
+    setRes(null)
+    drawingOf(src).then((r) => { if (on) setRes(r) })
+    return () => { on = false }
+  }, [src])
+  const url = useMemo(() => (res?.svg && ground
+    ? URL.createObjectURL(new Blob([withHalo(dark ? forDark(res.svg) : res.svg, ground)], { type: 'image/svg+xml' })) : null), [res, ground, dark])
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  const size = useMemo(() => (res?.svg ? svgSize(res.svg) : null), [res])
+  // the ground under it decides how it is inked (looked at again on every render: the theme or the board can change)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (el) { const g = groundOf(el); if (g !== ground) setGround(g) }
+  })
+
+  if (res?.error) {
+    const ask = () => onFix?.(t('The figure you drew could not be drawn: {why}', { why: res.error! }) + '\n'
+      + t('Please send it again fixed.') + '\n\n```tikz\n' + src + '\n```')
+    return (
+      <div className="chat-fig-broken" onClick={stop}>
+        <div className="tikz-err"><CircleAlert size={15} strokeWidth={1.8} /> <span>{t('The figure could not be drawn:')} {res.error}</span></div>
+        <CodeBlock code={src} lang="latex" />
+        {onFix && !still && <button className="btn sm" onClick={ask}><WandSparkles size={14} strokeWidth={1.8} /> {t('Ask the coach to fix it')}</button>}
+      </div>
+    )
+  }
+  const natural = size ? Math.round(size.w * TIKZ_SCALE) : undefined
+  const img = url && (
+    <img className="tikz-img" src={url} alt={t('Figure')} draggable={false}
+      style={height ? { width: '100%', height: '100%', objectFit: 'contain' } : { width: natural ? `min(100%, ${natural}px)` : '100%' }} />
+  )
+  return (
+    <figure className={'chat-fig pic tikz' + (still ? ' still' : '')} ref={box} onClick={still ? undefined : stop} aria-label={t('Figure')}
+      style={height ? { height } : undefined}>
+      <div className="pic-draw tikz-draw" style={height ? { height: '100%' } : size ? { aspectRatio: undefined } : { minHeight: 160 }}>
+        {img || <div className="tikz-wait">{t('Drawing the figure…')}</div>}
+      </div>
+      {!still && url && (
+        <div className="pic-bar">
+          <span className="pic-gap" />
+          <button className="icon-btn sm" onClick={() => setBig(true)} aria-label={t('Enlarge')} title={t('Enlarge')}><Maximize2 size={15} strokeWidth={1.8} /></button>
+          <AddToNotes block={() => ({ id: uid(), type: 'text', md: '```tikz\n' + src + '\n```' })} />
+        </div>
+      )}
+      {big && url && createPortal(
+        <div className="tikz-big" role="dialog" aria-label={t('Figure')} onClick={() => setBig(false)}>
+          <img className="tikz-img" src={url} alt={t('Figure')} />
+        </div>, overlayRoot())}
+    </figure>
   )
 }

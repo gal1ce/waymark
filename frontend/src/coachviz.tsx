@@ -33,7 +33,7 @@ function CodeOrPicture(p: { className?: string; children?: ReactNode; node?: { p
   const lang = /language-([\w+#-]+)/.exec(p.className ?? '')?.[1] ?? ''
   const src = String(p.children ?? '').replace(/\n$/, '')
   const writing = lastOpen >= 0 && (p.node?.position?.start.offset ?? -1) >= lastOpen - 1
-  if (!writing && (lang === 'graph' || lang === 'diagram' || lang === 'scene')) return <Picture key={src} kind={lang} src={src} />
+  if (!writing && (lang === 'graph' || lang === 'diagram' || lang === 'scene' || lang === 'tikz')) return <Picture key={src} kind={lang} src={src} />
   return MD_CODE.code(p)
 }
 

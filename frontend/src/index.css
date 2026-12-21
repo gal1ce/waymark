@@ -1814,12 +1814,25 @@ html.theme-fade, html.theme-fade * { transition: background-color 300ms var(--ea
 .note-md code { font: 0.86em var(--mono); background: var(--s-deep); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 .note-md pre { background: var(--s-deep); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
 .note-md pre code { background: none; border: 0; padding: 0; font-size: 13px; line-height: 20px; }
-.note-md table { border-collapse: collapse; margin: 0 0 12px; font-size: 15px; }
-.note-md th, .note-md td { border: 1px solid var(--line-strong); padding: 6px 10px; }
-.note-md th { background: var(--s-deep); font-weight: 600; }
+/* a table on a page is set as a book sets one: centred, a rule above and below and a thin one under the heads, no
+   boxes round the cells, figures lined up in columns */
+.note-md table { border-collapse: collapse; margin: 10px auto 18px; font-size: inherit; font-variant-numeric: tabular-nums;
+  border-top: 1.5px solid var(--t2); border-bottom: 1.5px solid var(--t2); width: auto; }
+.note-md th, .note-md td { border: 0; padding: 5px 20px; text-align: center; background: none; vertical-align: middle; }
+.note-md thead th { border-bottom: 1px solid var(--t3); font-weight: 600; color: var(--t1); padding-top: 7px; }
+.note-md tbody tr:first-child td { padding-top: 8px; }
+.note-md tbody tr:last-child td { padding-bottom: 8px; }
+.note-md tbody tr:nth-child(even) td { background: none; }
 .note-md a { color: var(--accent-text); }
 .note-md .katex { font-size: 1.08em; }
 .note-md .katex-display { margin: 12px 0; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+/* a formula glued to the comma after it (mathtex.tsx glue) still breaks after its = and + as any inline formula does;
+   only the comma stays with it */
+.nowrap > .katex { white-space: normal; }
+.note-md .katex-display.wrap { overflow-x: visible; text-align: left; }
+.note-md .katex-display.wrap > .katex { white-space: normal; text-align: left; }
+.note-md .katex-display.wrap > .katex .katex-html { display: block; white-space: normal; }
+.note-md .katex-display.wrap > .katex .base { margin-top: 2px; }
 .note-md img { max-width: 100%; }
 .md-ed { display: flex; flex-direction: column; border: 1px solid var(--accent-line); border-radius: 12px; background: var(--field); overflow: hidden; }
 .md-tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--s-deep); flex-wrap: wrap; }
@@ -3984,6 +3997,8 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .main-nix > .nix-page { flex: 1; min-height: 0; }
 .nix-page { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
 .nix-page.with-pv { grid-template-columns: minmax(380px, 1fr) minmax(420px, 1.15fr); }
+/* a board beside the chat takes most of the width: it is a wide thing, the chat beside it only a column */
+@media (min-width: 1101px) { .nix-page.with-pv:has(> .nix-pv .note-canvas-page) { grid-template-columns: minmax(340px, 0.62fr) minmax(480px, 1.5fr); } }
 .nix { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; height: 100%; }
 
 .side-recents .convos { gap: 16px; }
@@ -4046,6 +4061,9 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; user-select: n
 .nix-pv-t { flex: 1; min-width: 0; font: 600 15px var(--display); color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nix-pv-b { flex: 1; min-height: 0; overflow-y: auto; container: main / inline-size; }
 .nix-pv-b > .page { padding-top: 20px; }
+/* a board in the preview fills the pane's height, as it fills the main area (.main:has(> .note-canvas-page)) */
+.nix-pv-b:has(> .note-canvas-page) { display: flex; flex-direction: column; overflow: hidden; }
+.nix-pv-b > .note-canvas-page { padding-top: 12px; }
 
 @media (max-width: 1100px) {
   .nix-page.with-pv { grid-template-columns: minmax(0, 1fr); }
@@ -5298,6 +5316,22 @@ html, body { overscroll-behavior: none; }
 .chat-fig .gplot { box-shadow: none; }
 .chat-fig.dg, .chat-fig.diagram, .chat-fig.scene { border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--s-raised); overflow: hidden; }
 .chat-fig-note { font-size: 12px; color: var(--t3); padding: 4px 8px; }
+/* a TikZ figure (figure.tsx TikzPicture): a book figure, without a frame, centred (on a dark ground its colours are
+   redrawn for it: forDark) */
+.chat-fig.tikz { max-width: none; }
+.q-fig { margin: 10px 0 14px; }
+.q-fig .chat-fig { margin: 0; }
+.tikz-err { display: flex; gap: 6px; align-items: flex-start; font: 13px/1.45 var(--font-ui, inherit); color: var(--t2); margin-bottom: 6px; }
+.tikz-err svg { flex: none; margin-top: 2px; color: var(--c-amber, #b7791f); }
+.tikz-draw { display: flex; justify-content: center; align-items: center; }
+.tikz-img { display: block; max-width: 100%; height: auto; user-select: none; }
+.tikz-wait { display: grid; place-items: center; width: 100%; min-height: 160px; font-size: 13px; color: var(--t3);
+  border: 1px dashed var(--line); border-radius: var(--r-ctl); }
+.chat-fig.tikz .pic-bar { opacity: 0; transition: opacity .15s; }
+.chat-fig.tikz:hover .pic-bar, .chat-fig.tikz:focus-within .pic-bar { opacity: 1; }
+.tikz-big { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; padding: 4vh 4vw;
+  background: color-mix(in oklab, white 94%, transparent); cursor: zoom-out; }
+.tikz-big .tikz-img { width: min(92vw, 1400px); max-height: 92vh; object-fit: contain; }
 /* the bar under a picture (figure.tsx): its steps on the left, play / enlarge / add to notes on the right */
 .pic-draw { position: relative; }
 .pic-bar { display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 2px 4px; }
@@ -5493,22 +5527,60 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
    it stops, so a tablet redraws only plain paths while panning and zooming */
 .board.view-moving svg [style*="filter"], .board.view-moving svg [filter] { filter: none !important; }
 
-/* an explanation page (Explainer.tsx): one step at a time, the steps as numbered dots above it */
-.explainer .ex-title { margin-bottom: 14px; }
-.ex-dots { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 22px; }
-.ex-dot { display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 15px; border: 1px solid var(--line);
-  background: none; color: var(--t3); font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.ex-dot:hover { color: var(--t1); border-color: var(--t3); }
-.ex-dot.done { color: var(--t2); border-color: var(--t3); }
-.ex-dot.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.ex-step { min-height: 200px; }
-.ex-step h2 { margin: 2px 0 10px; }
-.ex-k { font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.ex-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); }
-.ex-nav .ex-ask { margin-right: auto; }
-.ex-copy { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; background: none; border: 0; padding: 4px 0; font-size: 12.5px; cursor: pointer; }
-.ex-copy:hover { color: var(--t1); }
-@media (max-width: 520px) { .ex-nav .ex-ask { order: 3; width: 100%; margin-right: 0; justify-content: center; } }
+/* an explanation page (Explainer.tsx): a head that says what it is and how far along (a bar of segments, one a step),
+   the step under it, a thread about the step right below that, and Back / Next held at the foot of the pane */
+.explainer { padding-bottom: 0; }
+.ex-head { margin-bottom: 26px; }
+.ex-eyebrow { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.ex-eyebrow .grow { flex: 1; }
+.ex-eyebrow .btn { text-transform: none; letter-spacing: 0; }
+.explainer .ex-title { margin: 6px 0 18px; font: 600 clamp(26px, 3.2vw, 34px)/1.15 var(--serif); color: var(--white); text-wrap: balance; }
+.ex-bar li { margin: 0; padding: 0; }
+.ex-bar { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; list-style: none; padding: 0; margin: 0; }
+.ex-seg { display: block; width: 100%; padding: 8px 0; background: none; border: 0; cursor: pointer; }
+.ex-seg span { display: block; height: 4px; border-radius: 2px; background: var(--line-strong); transition: background var(--d-hover) var(--ease-out), transform var(--d-hover) var(--ease-out); }
+.ex-seg:hover span { background: var(--t3); }
+.ex-seg.done span { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.ex-seg.on span { background: var(--accent); transform: scaleY(1.5); }
+.ex-seg.chk span { background: repeating-linear-gradient(90deg, var(--line-strong) 0 6px, transparent 6px 9px); }
+.ex-seg.chk.on span { background: var(--amber, #e0a84a); }
+.ex-where { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ex-where b { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--t1); }
+.ex-step { min-height: 160px; animation: enter var(--d-panel) var(--ease-out); }
+.ex-step h2 { margin: 0 0 12px; font: 600 22px/1.3 var(--serif); color: var(--white); text-wrap: balance; }
+.ex-step .md { font-size: 16px; line-height: 1.7; }
+.ex-step.is-check { min-height: 0; padding: 18px 20px; border-radius: 14px; background: color-mix(in srgb, var(--amber, #e0a84a) 7%, var(--s-card)); border: 1px solid color-mix(in srgb, var(--amber, #e0a84a) 30%, var(--line)); }
+.ex-help { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+.ex-help .btn { color: var(--t2); }
+/* a thread written into the page: the same popup, sitting in the flow instead of floating */
+.ask.inline { position: static; width: auto; max-width: none; max-height: none; margin-top: 20px; animation: enter var(--d-panel) var(--ease-out); box-shadow: none; border-color: var(--line); }
+.ask.inline .ask-head { cursor: default; min-height: 46px; }
+.ask.inline .ask-head::before { display: none; }
+/* before anything is said, the box alone: the page above already says what it is about */
+.ask.inline:has(.ask-body:empty) .ask-head { display: none; }
+.ask.inline .ask-body { overflow: visible; }
+.ask.inline .ask-body:empty + .ask-compose { border-top: 0; }
+.ask.inline .msg { font-size: 14.5px; line-height: 23px; }
+/* Back / Next stay at the foot of the pane while the step scrolls */
+.ex-nav { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 10px; margin-top: 28px; padding: 12px 0 16px;
+  border-top: 1px solid var(--line); background: linear-gradient(to bottom, color-mix(in srgb, var(--s-page, var(--bg)) 88%, transparent), var(--s-page, var(--bg)) 40%); }
+.ex-next-h { flex: 1; min-width: 0; text-align: right; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-next-h:not(:empty)::before { content: '→ '; }
+.ex-saved { color: var(--green, #6fbf8a); }
+/* where the explanation goes in the notes */
+.ex-save { width: 320px; padding: 6px; display: flex; flex-direction: column; gap: 1px; }
+.ex-save-h, .ex-save-sep { padding: 8px 10px 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.ex-save-sep { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.ex-save-i { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: none;
+  color: var(--t1); font-size: 13.5px; text-align: left; cursor: pointer; }
+.ex-save-i:hover:not(:disabled) { background: var(--s-hover, rgba(255,255,255,.06)); }
+.ex-save-i.new { font-weight: 500; }
+.ex-save-i svg { flex: none; color: var(--t3); }
+.ex-save-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-save-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.ex-save-q { display: flex; align-items: center; gap: 8px; margin: 2px 4px 4px; padding: 0 10px; height: 34px; border-radius: 8px; border: 1px solid var(--line); color: var(--t3); }
+.ex-save-q input { flex: 1; min-width: 0; border: 0; background: none; color: var(--t1); font: inherit; font-size: 13.5px; outline: none; }
+@media (max-width: 520px) { .ex-next-h { display: none; } }
 
 /* a 3D scene on a board (Board.tsx): a still picture in a card; its editor turns and zooms it */
 .item.scene { background: var(--s-card); padding: 0; border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; }
@@ -5542,13 +5614,13 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .scene-btitle { display: none; position: absolute; pointer-events: none; }
 .scene.board .scene-tag.note { font-family: var(--sans); font-size: calc(13.5px * var(--bscale, 1)); line-height: 1.4; text-align: left; max-width: none; white-space: normal; padding: 0;
   background: none; border: none; border-radius: 0; box-shadow: none; backdrop-filter: none; }
-.scene.board .scene-tag.note .bh { display: block; font-family: 'Patrick Hand', var(--sans); font-weight: 400; font-size: calc(23px * var(--bscale, 1)); line-height: 1.1; letter-spacing: 0.01em; margin: 0 0 3px; color: var(--t1); }
+.scene.board .scene-tag.note .bh { display: block; font-family: var(--serif); font-weight: 600; font-size: calc(21px * var(--bscale, 1)); line-height: 1.15; letter-spacing: -0.005em; margin: 0 0 4px; color: var(--t1); }
 .scene.board .scene-tag.note.free .bh { font-size: calc(25px * var(--bscale, 1)); }
 .scene.board .scene-tag.note .bf { display: block; font-size: 2em; line-height: 1.5; margin: 1px 0 2px; color: var(--t1); }
 .scene.board .scene-tag.note.free .bf { font-size: 2em; }
 .scene.board .scene-tag.note .bs { color: var(--t3); }
 .scene.board .scene-tag.note .bf .katex, .scene.board .scene-tag.note .bf { white-space: nowrap; }
-.scene.board .scene-btitle { display: block; font-family: 'Patrick Hand', var(--sans); font-size: calc(var(--tsize, 30px) * var(--bscale, 1)); line-height: 1.15; letter-spacing: 0.07em; color: var(--t1);
+.scene.board .scene-btitle { display: block; font-family: var(--serif); font-weight: 600; font-size: calc(var(--tsize, 30px) * var(--bscale, 1)); line-height: 1.15; letter-spacing: -0.01em; color: var(--t1);
   padding-bottom: 8px; background: linear-gradient(90deg, currentColor 0 72%, transparent) bottom left / 100% 2px no-repeat; }
 .scene.board .scene-leaders path { stroke-width: 1.6; }
 .scene.space.board .scene-tag.note, .scene.space.board .scene-btitle { background-color: transparent; border: none; text-shadow: 0 0 6px #000, 0 0 14px #000; }
@@ -5559,9 +5631,68 @@ button.buddy-say:hover { background: var(--s-hover, var(--s-card)); }
 .chat-fig:has(.scene.board) > .pic-title { display: none; }
 .scene-btitle .sub { display: block; font-family: var(--sans); font-size: 13.5px; letter-spacing: 0; color: var(--t3); margin-top: 4px; }
 .scene.space .scene-btitle .sub { color: rgba(226, 232, 246, 0.62); }
-/* on a board the formulas are written in the same hand as the headings, as one person wrote the whole board
-   (KaTeX keeps the layout: fractions, roots, sub- and superscripts; only the letters change) */
-.scene.board .scene-tag.note .katex :is(.mathnormal, .mord, .mrel, .mbin, .mop, .mopen, .mclose, .mpunct, .text, .mathrm) { font-family: 'Patrick Hand', var(--sans); font-style: normal; }
-.scene.board .scene-tag.note .katex .mathnormal { font-style: italic; }
-.scene.board .scene-tag.note .bs { font-family: 'Patrick Hand', var(--sans); font-size: max(14px, calc(16px * var(--bscale, 1))); }
-.scene-btitle .sub { font-family: 'Patrick Hand', var(--sans); font-size: 16px; }
+/* on a board the words are a book's serif and the formulas real LaTeX, as in a well-set lecture slide */
+.scene.board .scene-tag.note .bs { font-family: var(--serif); font-size: max(14px, calc(16px * var(--bscale, 1))); line-height: 1.4; }
+.scene-btitle .sub { font-family: var(--serif); font-size: 16px; font-weight: 400; }
+/* a picture on a teacher's board: its labels written to be read from across the room */
+.item.figure .scene-tag { font-size: 20px; }
+.item.figure .scene-tag.axis { font-size: 17px; }
+.item.figure .scene-tag.note { font-size: 17px; max-width: 260px; }
+
+/* ---------------------------------------------------------------- a teacher's board: formulas named part by part, the key to the symbols, pictures */
+.item.math, .item.legend { padding: 26px 32px 28px; border-radius: 16px; cursor: grab; background: var(--tone-sheet); border: 1px solid var(--line); }
+.board.look-chalk .item.math, .board.look-chalk .item.legend { background: oklch(1 0 0 / 0.028); border-color: oklch(1 0 0 / 0.075); }
+.item.math.on, .item.legend.on, .item.figure.on { border-color: var(--accent-line); }
+.mc-head, .lg-head { font-family: var(--card-font, var(--serif)); font-size: 24px; font-weight: 600; line-height: 1.25; color: var(--white); letter-spacing: -0.005em; margin: 0 0 18px; text-wrap: balance; }
+.mc-head .katex, .lg-head .katex { font-size: 1.05em; }
+.mc-eq { position: relative; }
+.mc-fx { color: var(--white); text-align: center; line-height: 1.2; }
+.mc-fx .katex-display { margin: 0; }
+.mc-fx .katex-display > .katex { white-space: nowrap; }
+.mc-fx .wmp { border-radius: 5px; padding: 1px 2px; transition: background-color var(--d-hover, 0.15s) ease; }
+.mc-fx .wmp-0 { color: var(--mp0); background: color-mix(in oklch, var(--mp0) 13%, transparent); }
+.mc-fx .wmp-1 { color: var(--mp1); background: color-mix(in oklch, var(--mp1) 13%, transparent); }
+.mc-fx .wmp-2 { color: var(--mp2); background: color-mix(in oklch, var(--mp2) 13%, transparent); }
+.mc-fx .wmp-3 { color: var(--mp3); background: color-mix(in oklch, var(--mp3) 13%, transparent); }
+.mc-fx .wmp-4 { color: var(--mp4); background: color-mix(in oklch, var(--mp4) 13%, transparent); }
+.mc-fx .wmp-5 { color: var(--mp5); background: color-mix(in oklch, var(--mp5) 13%, transparent); }
+.mc-lab { position: absolute; max-width: 250px; width: max-content; text-align: center; font: italic 18px/1.28 var(--serif); text-wrap: balance; }
+.mc-lab .katex { font-size: 1em; }
+.mc-arrows { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mc-arrows path { fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; }
+.mc-note { margin-top: 18px; font: 19px/1.5 var(--serif); color: var(--t2); text-align: center; text-wrap: pretty; }
+.mc-rest { margin: 14px 0 0; padding: 12px 0 0; list-style: none; border-top: 1px solid var(--line); display: grid; gap: 6px; font: 18px/1.45 var(--serif); color: var(--t2); }
+.legend dl { margin: 0; display: grid; }
+.lg-row { display: grid; grid-template-columns: minmax(56px, max-content) 1fr; align-items: baseline; column-gap: 22px; padding: 10px 0; border-top: 1px solid var(--line); }
+.lg-row:first-child { border-top: 0; padding-top: 0; }
+.lg-row dt { color: var(--c-amber); font-size: 23px; text-align: right; }
+.lg-row dt .katex { font-size: 1em; }
+.lg-row dd { margin: 0; font: 19px/1.45 var(--serif); color: var(--t1); text-wrap: pretty; }
+.item.figure { padding: 0; border-radius: 16px; border: 1px solid transparent; cursor: grab; }
+.item.figure .chat-fig { margin: 0; max-width: none; }
+.item.figure .scene, .item.figure .gplot, .item.figure .dgm { border-radius: 14px; }
+.item.figure .fig-still { pointer-events: none; }
+.item.figure .fig-live { position: relative; cursor: auto; }
+.fig-grip { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 3; display: grid; place-items: center; width: 44px; height: 20px; border-radius: 999px;
+  background: oklch(0 0 0 / 0.45); color: oklch(1 0 0 / 0.8); cursor: grab; }
+.fig-cap { margin: 14px 20px 2px; text-align: center; font: italic 19px/1.45 var(--serif); color: var(--t2); text-wrap: balance; }
+.fig-cap .katex { font-size: 1em; }
+.sel-tools .st-ask { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); border: 0; font-size: 13px; font-weight: 500; }
+.sel-tools .st-ask:hover { background: var(--accent-line); }
+.ask-pin { margin-top: 8px; }
+
+/* a picture on a teacher's board sits on a faint panel of the board's own, not a grey card */
+.item.figure .chat-fig.scene, .item.figure .chat-fig.diagram, .item.figure .chat-fig.graph { background: oklch(from var(--t1) l c h / 0.025); border-color: oklch(from var(--t1) l c h / 0.075); border-radius: 16px; }
+/* a coloured card has room inside it, in proportion to its writing */
+.item.text:is(.tone-sheet, .tone-blue, .tone-amber, .tone-green, .tone-rose):not(.editing) { padding: calc(var(--card-fs, 16px) * 0.95) calc(var(--card-fs, 16px) * 1.2); }
+
+/* a board in a narrow place (the preview beside the chat, a small window): the title keeps a line of its own room and
+   the topic goes under it; the tools wrap onto a second row rather than run off the side */
+@container main (max-width: 760px) {
+  .note-canvas-page .note-bar .note-title { flex: 1 1 220px; min-width: 0; }
+  .note-canvas-page .note-bar .note-topic { order: 5; flex: 1 1 100%; }
+  .note-canvas-page .note-bar .note-topic .input { flex: 1; width: auto; max-width: none; }
+  .board-tools { flex-wrap: wrap; justify-content: center; width: max-content; }
+  .board-tools .tool { width: 34px; height: 34px; }
+  .board-tools .tool-sep { display: none; }
+}

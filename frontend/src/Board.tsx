@@ -7,13 +7,17 @@ import {
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
   ChartSpline, Rotate3d, Copy, Expand, LayoutGrid, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
+import katex from 'katex'
+import { labelHtml } from './graphcore'
 import { strokePath } from './ink'
 import { api, type Arrow, type Board, type BoardGrid, type CanvasItem, type ChalkBg, type End, type Stroke } from './api'
 import { boardTone, defaultAlpha, GRID_SIZE, isDark, isHex, layers, LOOK_KEYS, rulingVars, type Cam } from './boardlook'
 import { joins, morph, morphAt, read, redraw, type Morph } from './tidy'
 import { classify, warm } from './inkmodel'
 import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
-import { SceneFigure } from './figure'
+import { Picture, PictureMode, SceneFigure } from './figure'
+import { LegendCard, MathCard } from './BoardMath'
+import { colsFor, place as placePlan, planBoard, type Laid } from './teach'
 import { SCENE_STARTER } from './scenecore'
 import { overlayRoot, zoomOf } from './page'
 import { MdEditor, NoteMd } from './NoteMd'
@@ -235,7 +239,27 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   split?: { n: number; set: (n: number) => void }
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const [b, setB] = useState<Board>(board ?? EMPTY)
+  // a board the coach wrote comes as a plan: laid out here, on guessed heights first (see the settling below)
+  /** the width a lecture is laid out for: the screen's, not the pane it first opens in. Laid out once and kept, it
+   *  would stay a single column of cards if it were first opened in the narrow preview beside the chat; a wide board
+   *  opened there shows its top left corner at a readable size instead (fitTop), and fills the screen when enlarged */
+  const roomFor = (el: HTMLElement) => Math.max(el.clientWidth, window.innerWidth - 120)
+  const layOut = (x: Board, cols: number): Laid => {
+    const { plan, ...rest } = x
+    const laid = planBoard(plan!, plan!.append ? rest : undefined, cols)
+    if (!plan!.append) laid.board = { ...rest, ...laid.board, items: laid.board.items, arrows: laid.board.arrows, strokes: laid.board.strokes }
+    return laid
+  }
+  // one state for the board and its plan's layout, so the two always agree (StrictMode makes the first one twice)
+  const [first] = useState(() => (board?.plan ? layOut(board, 3) : null))
+  const settling = useRef<(Laid & { colsSet?: boolean }) | null>(first)
+  const expand = (x: Board | undefined): Board => {
+    if (!x?.plan) return x ?? EMPTY
+    const laid = layOut(x, box.current ? colsFor(roomFor(box.current)) : 3)
+    settling.current = { ...laid, colsSet: !!box.current }
+    return laid.board
+  }
+  const [b, setB] = useState<Board>(() => first?.board ?? board ?? EMPTY)
   const latest = useRef(b)   // the board as it is now, for work that finishes later (tidying)
   latest.current = b
   /** a new text card: a sheet on paper, bare chalk on a blackboard */
@@ -407,7 +431,51 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const erased = useRef(false)
 
   // outside changes (another block saved, page reloaded) replace the working copy when nothing is in hand
-  useEffect(() => { if (!drag && !editing) setB(board ?? EMPTY) }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (board?.plan) {
+      // the first view to open it lays it out and saves it so (the others then get the board, not the plan)
+      if (settling.current && latest.current !== board) { onChange(latest.current); return }
+      const nb = expand(board); setB(nb); onChange(nb); return
+    }
+    if (!drag && !editing) setB(board ?? EMPTY)
+  }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the plan's columns, from the width of the window it is first opened in (before anything is painted)
+  useLayoutEffect(() => {
+    const l = settling.current
+    if (!l || l.colsSet || !box.current || !board?.plan) return
+    const cols = colsFor(roomFor(box.current))
+    if (cols === l.cols) { settling.current = { ...l, colsSet: true }; return }
+    const laid = layOut(board, cols)
+    settling.current = { ...laid, colsSet: true }
+    latest.current = laid.board
+    setB(laid.board)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // settling: once every card of the plan has been drawn (its formulas set, its fonts in), the plan is laid out
+  // again on the real heights, and the view shows its top at a size that reads
+  const settleTries = useRef(0)
+  useEffect(() => {
+    const l = settling.current
+    if (!l || !l.colsSet) return
+    const ids = l.slots.map((s) => s.id)
+    if (!ids.every((id) => sizes.current.has(id))) return
+    const id = window.setTimeout(() => {
+      document.fonts?.ready.then(() => {
+        const cur = settling.current
+        if (!cur) return
+        const next = placePlan({ ...cur, board: latest.current }, (i) => sizes.current.get(i)?.h ?? latest.current.items.find((x) => x.id === i)?.h ?? 100)
+        const moved = next.board.items.some((it, k) => it.y !== latest.current.items[k]?.y || it.x !== latest.current.items[k]?.x)
+        settleTries.current++
+        latest.current = next.board
+        setB(next.board); onChange(next.board)
+        // the formulas' names are placed after the formula is: once more, when they have moved the heights
+        if (!moved || settleTries.current >= 3) { settling.current = null; requestAnimationFrame(() => fitTop()) }
+        else settling.current = { ...cur, board: next.board }
+      })
+    }, 260)
+    return () => window.clearTimeout(id)
+  })
 
   // first view: the content fitted in, never zoomed past 100 % (runs once: `fitted` guards it)
   useLayoutEffect(() => {
@@ -426,8 +494,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const ys = [...items.flatMap((i) => [i.y, i.y + i.h]), ...b.strokes.flatMap((s) => s.pts.filter((_, k) => k % 2 === 1))]
     if (!xs.length) { setCam({ x: W / 2 - 160, y: Math.min(120, H / 3), z: 1 }); return }
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
-    const z = Math.min(1, (W - 80) / Math.max(1, x1 - x0), (H - 80) / Math.max(1, y1 - y0))
-    setCam({ z, x: W / 2 - ((x0 + x1) / 2) * z, y: H / 2 - ((y0 + y1) / 2) * z })
+    const whole = Math.min(1, (W - 80) / Math.max(1, x1 - x0), (H - 80) / Math.max(1, y1 - y0))
+    // a tall board (a lecture written down the board) opens at its top as wide as reads, not shrunk to fit whole
+    const across = Math.min(1, (W - 80) / Math.max(1, x1 - x0))
+    if (whole < 0.6 && across > whole * 1.15 && across >= 0.45) {
+      // as large as its width allows (up to life size): a lecture is read down the board, its width is what has to fit
+      const z = Math.min(1, across)
+      setCam({ z, x: W / 2 - ((x0 + x1) / 2) * z, y: 48 - y0 * z }); return
+    }
+    // a board far wider than where it is shown (a lecture laid out for a wide screen, opened in the narrow pane beside
+    // the chat): it opens readable at its top left corner, to be moved across, rather than as a strip too small to read
+    if (across < 0.45) {
+      const z = 0.55
+      setCam({ z, x: 24 - x0 * z, y: 40 - y0 * z }); return
+    }
+    setCam({ z: whole, x: W / 2 - ((x0 + x1) / 2) * whole, y: H / 2 - ((y0 + y1) / 2) * whole })
   })
 
   // where a view of a split page looks is kept a moment after it stops moving
@@ -754,9 +835,41 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     return id
   }
   /** the coach's window lives outside the board: leave full screen first so it can be seen */
-  const askCoach = async (context: string, x: number, y: number) => {
+  const askCoach = async (context: string, x: number, y: number, pin?: (q: string, md: string) => void, where?: string) => {
     if (full) { await leaveFull(); x = window.innerWidth / 2 - 200; y = 120 }
-    window.dispatchEvent(new CustomEvent('ctu:ask', { detail: { context, x, y } }))
+    window.dispatchEvent(new CustomEvent('ctu:ask', { detail: { context, x, y, pin, where } }))
+  }
+  /** what is selected, written out for the coach: the board's title, then each card as words, formulas and sources */
+  const contextOf = (ids: string[]) => {
+    return b.items.filter((i) => ids.includes(i.id)).map((i) => itemText(i)).filter(Boolean).join('\n\n')
+  }
+  /** the board's title (its first large heading), told to the coach with a question asked on it */
+  const boardTitle = () => {
+    const title = b.items.find((i) => i.type === 'text' && /^#\s/.test(i.md))
+    return title && title.type === 'text' ? title.md.replace(/^#+\s*/, '').split('\n')[0].trim().slice(0, 120) : name || ''
+  }
+  const askable = sel.some((id) => b.items.some((i) => i.id === id && itemText(i)))
+  /** the coach's popup about the selection; an answer can be pinned beside it on the board, with an arrow to it */
+  const pinNow = useRef<(ids: string[], q: string, md: string) => void>(() => {})
+  pinNow.current = (ids, q, md) => {
+    const cur = latest.current
+    const box0 = union(ids.flatMap((id) => { const r = rect(id); return r ? [r] : [] }))
+    if (!box0) return
+    const w = 420, right = box0.x + box0.w + 64
+    // beside the selection on the right where there is room, else under it
+    const clash = (x: number, y: number) => cur.items.some((i) => { const r = rect(i.id); return r && x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + 200 > r.y })
+    const at = !clash(right, box0.y) ? { x: right, y: box0.y } : { x: box0.x, y: box0.y + box0.h + 56 }
+    const id = uid()
+    const card: CanvasItem = { id, type: 'text', x: Math.round(at.x), y: Math.round(at.y), w, h: 120, md: `**${q.replace(/\*/g, '')}**\n\n${md}`, tone: boardTone(cur) === 'dark' ? 'clear' : 'sheet', size: 15 }
+    const arrow: Arrow = { id: uid(), from: { item: id }, to: { item: ids[0] }, bend: 0.2, rough: true, tip: 'open', width: 1.6, alpha: 0.7 }
+    commit({ ...cur, items: [...cur.items, card], arrows: [...cur.arrows, arrow] }, cur)
+    setSel([id])
+  }
+  const askAbout = (ids: string[], x: number, y: number) => {
+    const context = contextOf(ids)
+    if (!context.trim()) return
+    const keep = [...ids]
+    askCoach(context, x, y, (q, md) => pinNow.current(keep, q, md), boardTitle())
   }
   const patchItem = (id: string, p: Partial<CanvasItem>, record: boolean | string = true) => {
     const next = { ...b, items: b.items.map((i) => (i.id === id ? ({ ...i, ...p } as CanvasItem) : i)) }
@@ -868,6 +981,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     } finally { setExporting(false) }
   }
   /** zooms so everything on the board is in view (at most 200 %) */
+  /** a tall board (one the coach wrote) is shown from its top, as wide as reads, not shrunk to fit whole */
+  const fitTop = () => {
+    const el = box.current
+    const all = union([...latest.current.items.flatMap((i) => { const r = rect(i.id); return r ? [r] : [] }), ...latest.current.strokes.map(strokeBox)])
+    if (!el || !all) return
+    const W = el.clientWidth, H = el.clientHeight
+    const whole = Math.min((W - 64) / Math.max(1, all.w), (H - 110) / Math.max(1, all.h))
+    const z = Math.max(0.3, Math.min(1, Math.max(whole, Math.min((W - 64) / Math.max(1, all.w), 0.62))))
+    setCam({ z, x: W / 2 - (all.x + all.w / 2) * z, y: all.h * z <= H - 110 ? (H - 40) / 2 - (all.y + all.h / 2) * z : 40 - all.y * z })
+  }
   const fitAll = () => {
     const el = box.current
     const all = union([...b.items.flatMap((i) => { const r = rect(i.id); return r ? [r] : [] }), ...b.strokes.map(strokeBox)])
@@ -990,6 +1113,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
     }
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
+    // a picture selected on its own is live: a drag on it turns it, its bar and sliders are its own (its grip moves it)
+    if (target.closest('.fig-live .pic-draw, .fig-live .pic-bar, .fig-live .pic-sliders, .fig-live .pic-bad')) return
     setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen(false); setSplitOpen(false)
     setPop(null)
     box.current?.focus({ preventScroll: true })
@@ -1039,7 +1164,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (handle) {
       const id = target.closest('[data-item]')!.getAttribute('data-item')!
       const r = rect(id)!
-      setDrag({ k: 'resize', sx: fp.x, sy: fp.y, start: b, id, w: r.w, h: r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
+      // a picture's height is its drawing's (its bar and caption come on top of it)
+      const own = b.items.find((i) => i.id === id)
+      setDrag({ k: 'resize', sx: fp.x, sy: fp.y, start: b, id, w: r.w, h: own?.type === 'figure' ? own.h : r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
       return
     }
     if (target.closest('.bend-handle')) { setDrag({ k: 'bend', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')! }); return }
@@ -1260,6 +1387,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         // a text card given a height keeps it as its least height; it still grows with its text
         setB({ ...drag.start, items: drag.start.items.map((i) => (i.id !== drag.id ? i : i.type === 'text'
           ? { ...i, w: Math.round(w), ...(sh ? { h: Math.round(h), sized: true } : {}) }
+          // a formula and a key grow with what is written on them: only their width is theirs to set
+          : i.type === 'math' || i.type === 'legend' ? { ...i, w: Math.round(w) }
           : { ...i, w: Math.round(w), h: Math.round(h) })) })
         break
       }
@@ -1597,7 +1726,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           return <img className="crop-ghost" src={it.src} alt="" draggable={false} style={{ left: f.x, top: f.y, width: f.w, height: f.h, filter: imgFilter(it) }} />
         })()}
         {b.items.map((it) => (
-          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? CORNER : EDGES} graphEdit={graphEdit === it.id} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id}
+          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? CORNER : it.type === 'math' || it.type === 'legend' ? SIDE : EDGES} graphEdit={graphEdit === it.id} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id}
             {...cardCbs(it.id)} />
         ))}
 
@@ -1846,6 +1975,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             </>}
             <span className="st-sep" />
             <span className="st-group">
+              {askable && (
+                <button className="btn sm st-ask" title={tr('Ask the coach about what is selected')} onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); askAbout(sel, r.left, r.bottom + 8) }}>
+                  <MessageSquareText size={14} strokeWidth={1.7} />{tr('Ask about this')}</button>
+              )}
               {!(selArrows.length === sel.length) && (
                 <button className="icon-btn sm" title={tr('Duplicate  Ctrl D')} aria-label={tr('Duplicate')} onClick={() => duplicate(sel)}><Copy size={14} strokeWidth={1.7} /></button>
               )}
@@ -2154,7 +2287,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               placeable.length > 1 && item(<ArrowDownToLine {...I} />, tr('Align top edges'), () => align(placeable, 'top')),
               sep('s2'),
               item(<ImageDown {...I} />, tr('Export the selection as a picture…'), () => { setExp((x) => ({ ...x, area: 'selection' })); setExportOpen(true) }, 'Ctrl Shift E'),
-              text && item(<MessageSquareText {...I} />, tr('Ask the coach about this'), () => askCoach(text.md.slice(0, 600), menu.x, menu.y)),
+              askable && item(<MessageSquareText {...I} />, tr('Ask the coach about this'), () => askAbout(sel, menu.x, menu.y)),
               item(<Trash2 {...I} />, tr('Delete'), () => remove(sel), 'Del', true),
             ]
           }}
@@ -2181,7 +2314,23 @@ type CardCbs = {
   onScene: (p: { src?: string; cam?: SceneItem['cam'] }) => void
 }
 type SceneItem = Extract<CanvasItem, { type: 'scene' }>
-const CORNER: ('e' | 's' | 'se')[] = ['se'], EDGES: ('e' | 's' | 'se')[] = ['e', 's', 'se']
+const CORNER: ('e' | 's' | 'se')[] = ['se'], EDGES: ('e' | 's' | 'se')[] = ['e', 's', 'se'], SIDE: ('e' | 's' | 'se')[] = ['e']
+/** a card as the coach reads it: its words, its formula and the names of its parts, its key, its picture's lines */
+export function itemText(i: CanvasItem): string {
+  switch (i.type) {
+    case 'text': return i.md.trim().slice(0, 900)
+    case 'math': return [i.head && `**${i.head}**`, `$$${i.tex}$$`, ...(i.parts ?? []).map((p) => `- $${p.of}$: ${p.label}`), i.note].filter(Boolean).join('\n')
+    case 'legend': return [i.head && `**${i.head}**`, ...i.rows.map((r) => `- $${r.sym.replace(/^\$|\$$/g, '')}$: ${r.text}`)].filter(Boolean).join('\n')
+    case 'figure': return `${i.caption ? i.caption + '\n' : ''}\`\`\`${i.kind}\n${i.src.slice(0, 1400)}\n\`\`\``
+    case 'scene': return `\`\`\`scene\n${i.src.slice(0, 1400)}\n\`\`\``
+    case 'graph': return i.fns.map((f) => f.expr).filter(Boolean).map((e) => `$${e}$`).join(', ')
+    case 'image': return i.caption ?? ''
+  }
+}
+/** cards whose height is what is written on them */
+const GROWS = new Set<CanvasItem['type']>(['text', 'math', 'legend', 'figure'])
+const STILL_PIC = { still: true, plain: true }, LIVE_PIC = { plain: true }
+const capHtml = (s: string) => labelHtml(s, (x) => { try { return katex.renderToString(x, { throwOnError: false, strict: 'ignore' }) } catch { return x } })
 
 const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, onScene, graphEdit, setGraphEdit, handles, font, size, cropping, mathFollows }: {
   it: CanvasItem; cropping: boolean; mathFollows: boolean; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; solo: boolean; editing: boolean
@@ -2207,7 +2356,7 @@ const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEd
     + (it.type === 'text' ? (it.ink ? ' has-ink' : '') + (it.caps ? ' caps' : '') + (it.chalky ? ' chalky' : '') : '')
     + (cropping ? ' cropping' : '') + (it.type === 'text' && math !== 'tex' ? ' own-math' : '') + (it.type === 'text' && code ? ' own-code' : '')
   // a text card's type: its own, else the board's
-  const type = it.type === 'text' ? { '--card-font': FONT_STACK[cardFont], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}),
+  const type = it.type === 'math' || it.type === 'legend' ? { '--card-font': FONT_STACK[font] } : it.type === 'text' ? { '--card-font': FONT_STACK[cardFont], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}),
     // a formula or code in a font of its own is sized against the card's text: as large as the words when it is their font
     ...(math !== 'tex' ? { '--math-font': FONT_STACK[math === 'same' ? cardFont : math], '--math-scale': FONT_SCALE[math === 'same' ? cardFont : math] / FONT_SCALE[cardFont] } : {}),
     ...(code ? { '--code-font': FONT_STACK[code === 'same' ? cardFont : code], '--code-scale': FONT_SCALE[code === 'same' ? cardFont : code] / FONT_SCALE[cardFont] } : {}) } : {}
@@ -2217,7 +2366,7 @@ const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEd
     <div ref={ref} className={cls} data-item={it.id} lang={it.type === 'text' && looksTurkish(it.md) ? 'tr' : undefined}
       style={{ ...type, ...(it.rot && !cropping ? { transform: `rotate(${it.rot}deg)` } : {}),
         // a picture mixes with the board under it as a whole (its glow and caption included)
-        ...(it.type === 'image' ? { mixBlendMode: it.blend, opacity: it.opacity } : {}), left: it.x, top: it.y, width: it.w, height: it.type === 'text' ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
+        ...(it.type === 'image' ? { mixBlendMode: it.blend, opacity: it.opacity } : {}), left: it.x, top: it.y, width: it.w, height: GROWS.has(it.type) ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
         ...(own && ownText ? { '--tone-own': own, '--t1': ownText, '--t2': ownText, '--t3': ownText, '--white': ownText } : {}) } as CSSProperties}>
       {it.type === 'text' && (editing
         ? <MdEditor value={it.md} onChange={onText} onDone={onEndEdit} compact />
@@ -2228,6 +2377,18 @@ const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEd
       {/* on the board a scene is a still picture, so a drag moves the card: it turns and zooms in its editor */}
       {it.type === 'scene' && (
         <SceneFigure still src={it.src} cam={it.cam} height={it.h} onSrc={(src) => onScene({ src })} onCam={(cam) => onScene({ cam })} edit={graphEdit} setEdit={setGraphEdit} />
+      )}
+      {it.type === 'math' && <MathCard src={it.tex} parts={it.parts} head={it.head} note={it.note} size={it.size} />}
+      {it.type === 'legend' && <LegendCard rows={it.rows} head={it.head} />}
+      {/* the coach's picture: still while the board is worked on; selected on its own it turns, plays and steps */}
+      {it.type === 'figure' && (
+        <PictureMode.Provider value={solo && !editing ? LIVE_PIC : STILL_PIC}>
+          <div className={solo ? 'fig-live' : 'fig-still'}>
+            {solo && <div className="fig-grip" title={tr('Drag to move')}><GripHorizontal size={14} strokeWidth={1.8} /></div>}
+            <Picture kind={it.kind} src={it.src} height={it.h} />
+          </div>
+          {it.caption && <div className="fig-cap" dangerouslySetInnerHTML={{ __html: capHtml(it.caption) }} />}
+        </PictureMode.Provider>
       )}
       {it.type === 'image' && (() => {
         const f = imgFilter(it), frame: CSSProperties = { borderRadius: it.radius ?? 12, ...(isHex(it.border) ? { boxShadow: `0 0 0 1.5px ${it.border}` } : {}) }

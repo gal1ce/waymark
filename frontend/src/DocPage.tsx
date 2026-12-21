@@ -6,7 +6,17 @@ import { PAGE_SIZES, sheetOf } from './page'
 import { t, type Key } from './i18n'
 import { Select } from './controls'
 
-/** The sheet: real paper proportions (A4 unless chosen otherwise), zoomed down to fit the column, growing by whole
+/** How large a sheet is shown: its real size (the default), a fixed size, or 'fit', which fills the column up to half
+ *  again its real size. Always smaller when the column is narrower than the sheet. Kept for every page. */
+type PageZoom = 'fit' | 1 | 1.25 | 1.5
+const ZOOM_KEY = 'ctu.pageZoom'
+const MAX_FIT = 1.5
+function savedZoom(): PageZoom {
+  const v = localStorage.getItem(ZOOM_KEY)
+  return v === 'fit' ? 'fit' : v === '1.25' ? 1.25 : v === '1.5' ? 1.5 : 1
+}
+
+/** The sheet: real paper proportions (A4 unless chosen otherwise), zoomed to fit the column, growing by whole
  *  sheets when the writing runs past one, with a dashed line and the page number where each new sheet starts. */
 export function DocPage({ title, setTitle, blank, created, words, setup, onSetup, bar, children }: {
   /** without a title (scratch paper) the sheet starts with the blocks */
@@ -30,7 +40,9 @@ export function DocPage({ title, setTitle, blank, created, words, setup, onSetup
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  const zoom = Math.min(1, avail / sheet.w)
+  const [zoomPref, setZoomPref] = useState<PageZoom>(savedZoom)
+  const zoom = Math.max(0.2, Math.min(zoomPref === 'fit' ? MAX_FIT : zoomPref, avail / sheet.w))
+  const pickZoom = (z: PageZoom) => { setZoomPref(z); localStorage.setItem(ZOOM_KEY, String(z)) }
   useLayoutEffect(() => {
     const el = inner.current
     if (!el) return
@@ -56,6 +68,9 @@ export function DocPage({ title, setTitle, blank, created, words, setup, onSetup
             onClick={() => set({ landscape: !sheet.landscape || undefined })}>
             {sheet.landscape ? <RectangleHorizontal size={15} strokeWidth={1.7} /> : <RectangleVertical size={15} strokeWidth={1.7} />}
           </button>
+          <Select size="sm" label={t('Page zoom')} value={zoomPref} onChange={pickZoom}
+            options={([[1, '100%', t('Real size')], [1.25, '125%', ''], [1.5, '150%', ''], ['fit', t('Fit width'), t('As wide as the window allows')]] as [PageZoom, string, string][])
+              .map(([value, label, hint]) => ({ value, label, text: value === 'fit' ? t('Fit') : label, ...(hint ? { hint } : {}) }))} />
           <ColsPick cols={setup?.cols ?? 1} set={(cols) => set({ cols: cols > 1 ? cols : undefined })} />
           <PageLook open={look} setOpen={setLook} font={font} paper={paper} rules={!!setup?.rules} set={set} />
         </span>

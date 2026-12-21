@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, explainers, health, insights, khan, library, llm, lessons, monitor, notes, notices, projects,
+from . import (account, agent, attach, backup, beej, bus, codecheck, coach, config, db, explainers, health, insights, khan, library, llm, lessons, monitor, notes, notices, projects, tikz,
                lan, onboarding, planlog, planner, practice, profile, providers, reset, seed, state, tests_eod, tracks, updates, xp)
 from .config import (APP_ROOT, COACH_MD, DATA_DIR, DB_PATH, FAKE_CLOCK, KINTSUGI, STUDY_REPO, has_api_key,
                      now, today)
@@ -1580,6 +1580,17 @@ class PagePatch(BaseModel):
     topic: str | None = None
 
 
+class TikzSrc(BaseModel):
+    src: str
+
+
+@app.post("/api/tikz")
+async def tikz_render(body: TikzSrc):
+    """A TikZ / pgfplots figure drawn by this computer's LaTeX, as SVG; or what is wrong with it."""
+    svg, err = await tikz.render(body.src)
+    return {"svg": svg} if svg else {"error": err}
+
+
 @app.get("/api/notes")
 def notes_list():
     return {"pages": notes.pages()}
@@ -1946,6 +1957,9 @@ if DIST.exists():
     def spa(full_path: str):
         f = (_DIST_ROOT / full_path).resolve()
         # only files inside frontend/dist; '../' and absolute paths fall back to the app page
+        # the app page and its loose files are asked for again on every load (a browser otherwise keeps an old page
+        # after a rebuild, and that page loads the old code); the hashed files under /assets never change
+        fresh = {"Cache-Control": "no-cache"}
         if full_path and _DIST_ROOT in f.parents and f.is_file():
-            return FileResponse(f)
-        return FileResponse(_DIST_ROOT / "index.html")
+            return FileResponse(f, headers=fresh)
+        return FileResponse(_DIST_ROOT / "index.html", headers=fresh)

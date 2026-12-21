@@ -526,7 +526,49 @@ function build(setup: SceneSetup, host: Element, size: number, chalk: boolean, m
     group.add(dot)
     if (p.label) tags.push({ p: p.p, text: p.label.text, anchor: p.label.anchor, note: p.t === 'note' })
   }
+  floor(setup, group, size, dark, ink, lineMat, segs)
   return { group, tags }
+}
+
+/** A light grid square under the shape, as in a textbook's 3D figure: it shows which way is down and how far away
+ *  things are, and each labelled point drops a dashed line to it. Ordinary shapes get one by themselves; the drawn
+ *  ones (a black hole, a wormhole, lights, 4D shapes) and deep space only when asked (floor on). */
+function floor(setup: SceneSetup, group: THREE.Group, size: number, dark: boolean, ink: THREE.Color,
+  lineMat: (c: THREE.Color, w: number, dashed?: boolean, alpha?: number) => LineMaterial, segs: (pairs: number[], m: LineMaterial) => LineSegments2) {
+  if (setup.floor === 'off' || (setup.floor !== 'on' && (setup.special || setup.look === 'space'))) return
+  const prims = setup.lines.flatMap((l) => l.prims)
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  const add = (x: number, y: number, z: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z)
+  }
+  let shapes = 0
+  for (const p of prims) {
+    if (p.t === 'surface') { shapes++; for (let i = 0; i < p.pts.length; i += 3) add(p.pts[i], p.pts[i + 1], p.pts[i + 2]) }
+    else if (p.t === 'solid') { shapes++; solidPoints(p).forEach((q) => add(...q)) }
+    else if (p.t === 'line') { if (!(p.s.color === 'gray' && p.arrow)) { shapes++; p.pts.forEach((q) => add(...q)) } }
+    else if (p.t === 'point' || p.t === 'note') add(...p.p)
+  }
+  if (!shapes || !Number.isFinite(x0)) return
+  // a round step (1, 2 or 5 × 10^k) giving about ten squares across the larger side, the square a step past the shape
+  const span = Math.max(x1 - x0, y1 - y0, (z1 - z0) * 0.5, 1e-6)
+  const raw = span / 10, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map((k) => k * mag).find((k) => k >= raw) ?? raw
+  const gx0 = Math.floor(x0 / step - 1) * step, gx1 = Math.ceil(x1 / step + 1) * step
+  const gy0 = Math.floor(y0 / step - 1) * step, gy1 = Math.ceil(y1 / step + 1) * step
+  // a flat shape lies on its floor; anything with height stands a little above it
+  const fz = z1 - z0 < span * 0.02 ? z0 - span * 0.002 : z0 - (z1 - z0) * 0.06
+  const pairs: number[] = []
+  for (let x = gx0; x <= gx1 + step / 2; x += step) pairs.push(x, gy0, fz, x, gy1, fz)
+  for (let y = gy0; y <= gy1 + step / 2; y += step) pairs.push(gx0, y, fz, gx1, y, fz)
+  const col = dark ? ink.clone() : ink.clone()
+  group.add(segs(pairs, lineMat(col, 1, false, dark ? 0.14 : 0.16)))
+  // the square's edge a touch stronger, so it reads as a sheet seen in perspective
+  group.add(segs([gx0, gy0, fz, gx1, gy0, fz, gx1, gy0, fz, gx1, gy1, fz, gx1, gy1, fz, gx0, gy1, fz, gx0, gy1, fz, gx0, gy0, fz], lineMat(col, 1.2, false, dark ? 0.3 : 0.32)))
+  // drops from the labelled points to the floor
+  const drops: number[] = []
+  for (const p of prims) if (p.t === 'point' && p.p[2] - fz > span * 0.04) drops.push(p.p[0], p.p[1], p.p[2], p.p[0], p.p[1], fz)
+  if (drops.length) group.add(segs(drops, lineMat(col, 1.1, true, 0.5)))
+  void size
 }
 
 /** A wide scene with notes is laid out as a board split in two: the shape in the left half, the title and the notes
@@ -582,7 +624,7 @@ function disposeGroup(g: THREE.Object3D) {
 
 /** The scene at a size. `src` is the scene's lines (sliders already set). Dragging turns it unless `still`;
  *  on a touch screen a scene in the flow of a page turns only sideways, so the page still scrolls through it. */
-export default function SceneView({ src, height: given, cam, onCam, still, big, onPick, title }: {
+export default function SceneView({ src, height: given, cam, onCam, still, big, onPick, title, plain }: {
   src: string; height: number; cam?: SceneCam; onCam?: (c: SceneCam) => void
   /** the picture's title: written at the head of the board when the scene is laid out as one */
   title?: string
@@ -592,6 +634,8 @@ export default function SceneView({ src, height: given, cam, onCam, still, big, 
   still?: boolean
   /** shown on its own (enlarged): the wheel zooms and a finger turns it any way */
   big?: boolean
+  /** never laid out as a board of its own (it is a picture on one): its notes are callouts by the shape */
+  plain?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const tagBox = useRef<HTMLDivElement>(null)
@@ -687,7 +731,8 @@ export default function SceneView({ src, height: given, cam, onCam, still, big, 
       // on a board the shape keeps to its own part of the picture and leaves the rest to the notes and the board
       // a black hole on a board is turned on its side, tall in its half (the camera rolled a quarter turn), so its
     // width on screen is what the fit sees as height: the room is given the other way round
-    const tall = !!board && prims.some((p) => p.t === 'blackhole')
+    // (not on a teaching board's picture, where it sits among cards drawn upright: there it lies as it is seen)
+    const tall = !!board && !plain && prims.some((p) => p.t === 'blackhole')
     const room: [number, number] = !board ? [0.8, 0.8] : tall ? [0.62 * height / w, 0.7 * board.room * w / height] : [board.room, 0.84]
     th.fit = fitCamera(prims, th.camera, w / height, view.current, room, !!board)
       th.fitted = true
@@ -719,7 +764,7 @@ export default function SceneView({ src, height: given, cam, onCam, still, big, 
     camera.lookAt(fit.c)
     // on a board the shape is drawn left of the middle: the picture is the same, moved over
     const shift = boardOf(w, setup.lines.flatMap((l) => l.prims))
-    if (shift && setup.lines.some((l) => l.prims.some((p) => p.t === 'blackhole'))) { camera.rotateZ(-Math.PI / 2 + 0.25); camera.updateMatrixWorld() }
+    if (shift && !plain && setup.lines.some((l) => l.prims.some((p) => p.t === 'blackhole'))) { camera.rotateZ(-Math.PI / 2 + 0.25); camera.updateMatrixWorld() }
     if (shift) camera.setViewOffset(w, height, (0.5 - shift.mx) * w, 0, w, height)
     else camera.clearViewOffset()
     camera.updateProjectionMatrix()

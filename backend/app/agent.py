@@ -54,15 +54,70 @@ TOOLS = [
     {"name": "create_explainer", "description": "Open a step-by-step explanation page beside the chat for a new idea that needs several steps "
                                                 "(it reads one step at a time, with Back/Next, an 'I don't get this step' button and the check question at the end, "
                                                 "and can be copied to the notes). Each step teaches one thing in a few sentences and usually has one picture "
-                                                "(a graph, diagram or scene block, with its title) that the text refers to. Use it when the user asks you to explain "
+                                                "(a ```tikz figure drawn as in a textbook, or a graph or scene the user can move) that the text refers to. Use it when the user asks you to explain "
                                                 "a topic, or when a lesson would otherwise be one long message. Returns its link.",
      "input_schema": {"type": "object", "properties": {"title": {"type": "string", "description": "the idea, a few words, in the reply language"},
                                                        "steps": {"type": "array", "description": "3-10 steps in teaching order: why it exists, its parts, a small worked case, the rule, the result",
                                                                  "items": {"type": "object", "properties": {"heading": {"type": "string"},
-                                                                                                             "text": {"type": "string", "description": "Markdown with $LaTeX$; may hold one ```graph, ```diagram or ```scene block"}},
+                                                                                                             "text": {"type": "string", "description": "Markdown with $LaTeX$; may hold one ```tikz figure (or a ```graph / ```scene block)"}},
                                                                            "required": ["heading", "text"], "additionalProperties": False}},
                                                        "check": {"type": "string", "description": "one check question for the end, without its answer"}},
                       "required": ["title", "steps", "check"], "additionalProperties": False}},
+    {"name": "make_board", "description": "Draw a teaching board: a page in the user's notes laid out like a good lecturer's blackboard, opened beside "
+                                          "the chat. On it: a large picture (a tikz figure drawn as in a textbook: a 3D surface, a graph, a construction, a diagram; several at once is fine), "
+                                          "the formulas written large with each part named by a label and arrow, a key saying what every symbol means, "
+                                          "a worked example with numbers, the key idea, warnings, and arrows tying them together. The user can select any "
+                                          "part and ask you about it in a popup. Use it whenever the user asks you to explain a topic with notes, to draw "
+                                          "or visualise something, or to make notes, even for a simple topic. Returns its link.",
+     "input_schema": {"type": "object", "properties": {
+         "title": {"type": "string", "description": "the topic, a few words, in the reply language"},
+         "subtitle": {"type": "string", "description": "one line: what the board shows / the question it answers"},
+         "style": {"type": "string", "enum": ["ink", "chalk"], "description": "ink = clean dark board with a book serif (default); chalk = hand-written chalk look"},
+         "blocks": {"type": "array", "description": "5-12 blocks in reading order. Laid out in three columns: pictures take two (size full: three), the rest one. "
+                                                   "A good board: the main picture first, then the formula(s), the symbols key, the worked example, the key idea, a warning.",
+                    "items": {"type": "object", "properties": {
+                        "kind": {"type": "string", "enum": ["tikz", "scene", "graph", "diagram", "formula", "symbols", "note", "steps"]},
+                        "id": {"type": "string", "description": "a short name, only if a link points to or from this block"},
+                        "size": {"type": "string", "enum": ["small", "half", "wide", "full"], "description": "small/half = one column, wide = two, full = all three"},
+                        "src": {"type": "string", "description": "tikz: a TikZ/pgfplots picture (as in a ```tikz block, without the fence); scene/graph/diagram: the lines of such a block"},
+                        "caption": {"type": "string", "description": "a picture: one sentence under it saying what to see; may hold $LaTeX$"},
+                        "height": {"type": "integer", "description": "scene/graph/diagram: its drawing's height in px (optional, 240-700); a tikz picture keeps its own proportions"},
+                        "tex": {"type": "string", "description": "formula: LaTeX without $ signs"},
+                        "parts": {"type": "array", "description": "formula: its parts named, each `of` copied exactly as written in tex (a whole group, e.g. \\frac{v^2}{r}); "
+                                                                  "the label says what the part is or does, a few words",
+                                  "items": {"type": "object", "properties": {"of": {"type": "string"}, "label": {"type": "string"},
+                                                                             "side": {"type": "string", "enum": ["above", "below"]},
+                                                                             "color": {"type": "string", "enum": ["blue", "red", "green", "orange", "purple", "amber"]}},
+                                            "required": ["of", "label"]}},
+                        "heading": {"type": "string", "description": "formula/symbols/note/steps: a short heading"},
+                        "note": {"type": "string", "description": "formula: one line under it (when it holds, its unit, what it says in words)"},
+                        "rows": {"type": "array", "description": "symbols: every symbol used on the board with its meaning and unit",
+                                 "items": {"type": "object", "properties": {"sym": {"type": "string", "description": "LaTeX without $"}, "text": {"type": "string"}},
+                                           "required": ["sym", "text"]}},
+                        "text": {"type": "string", "description": "note: Markdown with $LaTeX$, a few sentences or a short list"},
+                        "tone": {"type": "string", "enum": ["plain", "key", "warn", "example"], "description": "note: key = the key idea, warn = a common mistake, example = a worked example"},
+                        "items": {"type": "array", "items": {"type": "string"}, "description": "steps: the steps in order, each Markdown with $LaTeX$"}},
+                        "required": ["kind"]}},
+         "links": {"type": "array", "description": "arrows between blocks by id, e.g. from the formula to the picture it describes",
+                   "items": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "label": {"type": "string"}},
+                             "required": ["from", "to"]}}},
+         "required": ["title", "blocks"]}},
+    {"name": "write_page", "description": "Write a page of notes in the user's notebook, opened beside the chat: a document read top to bottom, "
+                                          "like a page of a good textbook or a clean lecture handout. Sections in order, each Markdown with $LaTeX$ "
+                                          "($$...$$ for displayed derivations, \\boxed{} for the result) and figures as ```tikz blocks (or ```graph / "
+                                          "```scene for something to drag or turn); a section with beside: true sits next to the one before it, so two "
+                                          "or three small figures or a figure and its explanation stand side by side. Use it when the user asks for "
+                                          "notes, a summary, a derivation or a write-up as a page (a document) rather than a board. Returns its link.",
+     "input_schema": {"type": "object", "properties": {
+         "title": {"type": "string", "description": "the page's title, in the reply language"},
+         "sections": {"type": "array", "description": "the page from top to bottom",
+                      "items": {"type": "object", "properties": {
+                          "text": {"type": "string", "description": "Markdown with $LaTeX$ and ```tikz figures; ## for a section heading"},
+                          "beside": {"type": "boolean", "description": "sits beside the section before it, as a column"},
+                          "align": {"type": "string", "enum": ["center", "right", "justify"]},
+                          "tone": {"type": "string", "enum": ["muted", "accent"], "description": "rarely: muted = a one- or two-line caption or side remark, set in grey; accent = one short sentence that must stand out (the key idea), set in colour. Never for a whole section, a list, a table or a warning; leave it out for ordinary text"}},
+                                "required": ["text"], "additionalProperties": False}}},
+                      "required": ["title", "sections"], "additionalProperties": False}},
     {"name": "get_test", "description": "One test question by question: the question, the user's answer, the right answer, the explanation, "
                                         "seconds spent and how often the answer was changed. Use it whenever the user talks about a test or a question "
                                         "number (\"I couldn't do 4 and 5\"): you never need to ask them which ones they got wrong.",
@@ -110,6 +165,8 @@ TOOL_LABEL = {
     "add_day_note": "Adding a day note", "append_coach_log": "Writing to the coach log", "update_future_day": "Re-planning a future day",
     "remember": "Saving a memory note", "create_practice_test": "Creating a practice test", "get_test": "Reading your test",
     "get_activity": "Reading what you did", "read_document": "Reading your document", "create_explainer": "Writing an explanation",
+    "make_board": "Drawing a board",
+    "write_page": "Writing a page",
 }
 
 
@@ -235,7 +292,18 @@ async def run_tool(name: str, args: dict) -> str:
     if name == "create_explainer":
         from . import explainers
         turn = _turn_tests.get()
+        from . import tikz
+        bad = [f"step {i + 1}: {e}" for i, st in enumerate(args.get("steps") or []) if isinstance(st, dict)
+               for e in await tikz.check_text(str(st.get("text") or ""))]
+        if bad:
+            return "Not created: " + "; ".join(bad[:4]) + ". Fix these figures and call create_explainer again."
         return explainers.create_tool(args, turn["convo"] if turn else None)
+    if name == "make_board":
+        from . import boards
+        return await boards.create_tool(args)
+    if name == "write_page":
+        from . import boards
+        return await boards.write_page_tool(args)
     if name == "get_test":
         tid = int(args.get("id") or 0)
         t = (db.q1("SELECT id FROM tests WHERE id=?", (tid,)) if tid else

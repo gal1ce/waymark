@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime
 
-from . import bus, codecheck, db, llm, offline, practice, profile, prompts, state
+from . import bus, codecheck, db, llm, offline, practice, profile, prompts, state, tikz
 from .config import STUDY_REPO, has_api_key, now, today
 
 log = logging.getLogger("ctu.tests")
@@ -41,6 +41,7 @@ Q_SCHEMA = llm.strict({
                 "accept": {"type": "array", "items": {"type": "string"}},
                 "explanation": {"type": "string"},
                 "answer_format": {"type": "string"},
+                "figure": {"type": "string"},
             }}},
     }})
 
@@ -212,6 +213,7 @@ async def _replace(system: str, prompt: str, dropped: list[tuple[dict, str]], ke
         new = await asyncio.to_thread(_polish, new, lv) if new else []
         for i, q in enumerate(new):
             q["id"] = f"r{i + 1}"
+        new = await _check_figures(new, lv) if new else []
         new = await _check_complete(new, lv) if new else []
         if new:
             lv.log(f"Got {len(new)} replacement question{'s' if len(new) > 1 else ''}")
@@ -246,7 +248,7 @@ _NEEDS = re.compile(r"(?i)\b(?:the|this|these|that|following|given|above|below)\
 def _maybe_incomplete(q: dict) -> bool:
     """Cheap first look: the question names an object (\"the piecewise function\") but shows no formula, code or
     worked-out definition. Only a hint; the model check decides."""
-    if (q.get("math") or "").strip() or (q.get("code") or "").strip():
+    if (q.get("math") or "").strip() or (q.get("code") or "").strip() or (q.get("figure") or "").strip():
         return False
     text = q.get("prompt", "")
     if not _NEEDS.search(re.sub(r"\$[^$]*\$", " ", text)):
@@ -259,12 +261,48 @@ CHECK_SCHEMA = llm.strict({"type": "object", "properties": {"missing": {"type": 
     "type": "object", "properties": {"id": {"type": "string"}, "why": {"type": "string"}}}}}})
 
 
+FIGURE_RULE = ("figure: a picture the question is about, drawn as a textbook draws one, when it asks about something seen: "
+               "a graph to read values or a slope from, a geometry figure with its given lengths and angles marked, a "
+               "3D solid, vectors or forces, a circuit, a region to integrate over. It is the source of one TikZ / "
+               "pgfplots picture (\\begin{tikzpicture}...\\end{tikzpicture}; pgfplots, tikz-3dplot, circuitikz and the "
+               "usual TikZ libraries are loaded; no \\usepackage, no files): thin black lines, one accent colour, "
+               "labels in $maths$ next to what they name and never on a line, \\small text, 8 to 11 cm wide. It shows "
+               "only what the question gives, never the answer or a value the user must find. Empty string when the "
+               "question needs no picture; most questions need none.")
+
+
+async def _check_figures(qs: list[dict], lv: "_Live", dropped: list[tuple[dict, str]] | None = None) -> list[dict]:
+    """Every question's picture is drawn before the test is saved: one LaTeX can't draw is dropped with its question
+    (and asked for again, like broken code), so the test screen never shows a broken figure."""
+    out = []
+    for q in qs:
+        src = (q.get("figure") or "").strip()
+        if not src:
+            q.pop("figure", None)
+            out.append(q)
+            continue
+        if not tikz.available():
+            q.pop("figure", None)     # no LaTeX here: the picture can't be shown, the completeness check decides
+            out.append(q)
+            continue
+        q["figure"] = src
+        svg, err = await tikz.render(src)
+        if svg:
+            out.append(q)
+            continue
+        lv.log(f"Question {q['id'][1:]}: dropped, its figure could not be drawn ({err})", "warn")
+        if dropped is not None:
+            dropped.append((q, f"its figure could not be drawn: {err}"))
+    return out
+
+
 async def _check_complete(qs: list[dict], lv: "_Live", dropped: list[tuple[dict, str]] | None = None) -> list[dict]:
     """Drop any question a student can't answer from what the test screen shows (e.g. 'the piecewise function'
     with no function). A model reads each question exactly as shown; the cheap look above is the fallback."""
     shown = "\n\n".join(
         f"id={q['id']}\nPrompt: {q['prompt']}" + (f"\nMath: {q['math']}" if q.get("math") else "")
         + (f"\nCode:\n{q['code']}" if q.get("code") else "")
+        + (f"\nFigure shown above it (TikZ source of the drawing):\n{q['figure']}" if q.get("figure") else "")
         + (f"\nChoices: {' | '.join(q.get('choices') or [])}" if q.get("choices") else "") for q in qs)
     bad: dict[str, str] = {}
     try:
@@ -408,6 +446,8 @@ async def _fill(tid: int, chapters: str = "") -> None:
                 system, prompt, effort = prompts.eod_system(), _day_context(ds), "high"
                 lv.log("Read today's tasks, files and sticking points")
             prompt += "\n\n" + SELF_CONTAINED
+            if tikz.available():
+                prompt += "\n- " + FIGURE_RULE
             if old := db.kv_get(f"test_rewrite_avoid_{tid}", None):
                 prompt += ("\n\nThe user asked for this test to be written again. These were its questions before; "
                            "write different ones:\n" + "\n".join(f"- {x}" for x in old))
@@ -437,6 +477,7 @@ async def _fill(tid: int, chapters: str = "") -> None:
         if source == "agent":
             dropped: list[tuple[dict, str]] = []   # broken code or missing information: each one is asked for again
             qs = await asyncio.to_thread(_polish, qs, lv, dropped)
+            qs = await _check_figures(qs, lv, dropped) if qs else []
             kept = await _check_complete(qs, lv, dropped) if qs else []
             if dropped:
                 kept += await _replace(system, prompt, dropped, kept, lv, effort)
