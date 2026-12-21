@@ -1,7 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import Markdown from 'react-markdown'
-import rehypeKatex from 'rehype-katex'
-import remarkMath from 'remark-math'
 import {
   BookMarked, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, ExternalLink, FileCode2, FolderOpen,
   GraduationCap, Hammer, ListFilter, Loader2, Lock, NotebookPen, Pause, Play, Plus, RotateCcw, X,
@@ -18,7 +15,7 @@ import { busyProps, useBusy, useShake } from './interact'
 import { KhanTestLauncher, KhanUnitPanel } from './Khan'
 import { Fold } from './Fold'
 import { CoachMd } from './Coach'
-import { fixMathInMd, MathText } from './mathtex'
+import { MathText } from './mathtex'
 import { useSaved } from './settingsui'
 import { LessonWriting, useLessonLive } from './lessonlive'
 import { carried, splitSource, stepCount, StepList, TaskRing, TaskTip } from './taskparts'
@@ -609,8 +606,8 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
           {/* a Khan unit is worked in its panel below; the how-to above it is reference once read, so it folds */}
           {carriedFrom && <span className="carried-tag">{tr('Carried over from {d}', { d: fmtDate(carriedFrom) })}</span>}
           {detail.trim() && (t.kind === 'khan_study'
-            ? <Fold title={tr('How this task works')} remember="khan-study-how"><div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(detail)}</Markdown></div></Fold>
-            : <div className="md"><Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(detail)}</Markdown></div>)}
+            ? <Fold title={tr('How this task works')} remember="khan-study-how"><div className="md"><CoachMd text={detail} ctx={ctx} /></div></Fold>
+            : <div className="md"><CoachMd text={detail} ctx={ctx} /></div>)}
           <StepList t={t} ctx={ctx} active={active} />
           <TaskTip t={t} />
           {hasLesson && (

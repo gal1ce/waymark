@@ -476,9 +476,16 @@ def drop_temporary(c: sqlite3.Connection | None = None, older_than: str | None =
         return run(conn())
 
 
+def _m19_explainers(c: sqlite3.Connection) -> None:
+    """Step-by-step explanations the coach writes (create_explainer): body is {"steps": [{"heading", "text"}], "check"},
+    each text Markdown that may hold pictures (graph, diagram, scene)."""
+    c.execute("CREATE TABLE IF NOT EXISTS explainers (id INTEGER PRIMARY KEY, title TEXT NOT NULL, convo_id INTEGER, "
+              "body TEXT NOT NULL, created_at TEXT NOT NULL)")
+
+
 MIGRATIONS = [_m1_convos, _m2_test_cancel, _m3_test_pause, _m4_seed_refresh, _m5_indexes, _m6_khan, _m7_khan_texts, _m8_notes, _m9_notices, _m10_profile,
               _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects, _m17_temp_titles,
-              _m18_library]
+              _m18_library, _m19_explainers]
 
 
 def _migrate(c: sqlite3.Connection) -> None:

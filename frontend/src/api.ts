@@ -61,7 +61,9 @@ export type Health = {
   phases: Phase[]
 }
 export type Phase = { key: string; track: string; label: string; what: string; roadmap: string; approved: boolean }
-export type Question = { id: string; type: 'mcq' | 'output' | 'short'; topic: string; prompt: string; math?: string; code?: string; lang?: string; choices?: string[]; answer_format?: string }
+export type Question = { id: string; type: 'mcq' | 'output' | 'short'; topic: string; prompt: string; math?: string; code?: string; lang?: string; choices?: string[]; answer_format?: string
+  /** a TikZ picture the question is about (drawn by the backend before the test was saved) */
+  figure?: string }
 /** What test generation is doing right now (no question text or answers). */
 /** A lesson being written for a study task: the steps, the model, the text so far (`lesson_progress` on the stream). */
 export type LessonLive = {
@@ -304,6 +306,16 @@ export type CanvasItem = { id: string; x: number; y: number; w: number; h: numbe
        *  The font of its code: 'same' the card's, or any font; unset, the typewriter one */
       math?: FontKey | 'tex' | 'same'; code?: FontKey | 'same' }
   | { type: 'graph'; fns: GraphFn[]; view?: GraphView; look?: GraphLook }
+  /** a 3D scene (scenecore.ts lines) and the way it is looked at */
+  | { type: 'scene'; src: string; cam?: { az: number; el: number; zoom?: number } }
+  /** a picture the coach drew, as its fenced block in a reply: a graph, a diagram or a 3D scene with its title, steps,
+   *  sliders and animation. Selected on its own it comes alive (it turns, plays and steps); otherwise it is a picture */
+  | { type: 'figure'; kind: 'graph' | 'diagram' | 'scene' | 'tikz'; src: string; caption?: string }
+  /** a formula written large, with its parts named: each part's label sits above or below it with a short arrow
+   *  (the way a teacher writes "thickness" over the σ of a formula); `head` is a heading over it, `note` a line under it */
+  | { type: 'math'; tex: string; parts?: MathPart[]; head?: string; note?: string; size?: number }
+  /** what each symbol means, a symbol per row (the key beside a formula) */
+  | { type: 'legend'; rows: { sym: string; text: string }[]; head?: string }
   | { type: 'image'; src: string; caption?: string
       /** the part of the picture shown, as fractions of it (x, y from its top-left corner; w, h of its size) */
       crop?: { x: number; y: number; w: number; h: number }
@@ -349,7 +361,29 @@ export type BoardLook = {
   /** formulas on this board are written in each card's font rather than the classic LaTeX one */
   mathFollows?: boolean
 }
-export type Board = { items: CanvasItem[]; arrows: Arrow[]; strokes: Stroke[] } & BoardLook
+/** a named part of a formula: `of` is the part's LaTeX as written in the formula, `label` what it is (words, may hold $maths$) */
+export type MathPart = { of: string; label: string; side?: 'above' | 'below'; color?: string }
+export type Board = { items: CanvasItem[]; arrows: Arrow[]; strokes: Stroke[]
+  /** a board the coach wrote, not laid out yet: the page lays it out (teach.ts) the first time it is opened */
+  plan?: TeachPlan } & BoardLook
+/** A board the coach writes with make_board: its blocks in reading order, laid out in columns on a blackboard. */
+export type TeachPlan = {
+  title: string; subtitle?: string
+  /** 'ink': printed, as in a book (the default); 'chalk': written by hand on the blackboard */
+  style?: 'ink' | 'chalk'
+  blocks: TeachBlock[]
+  links?: { from: string; to: string; label?: string }[]
+  /** set when the plan goes under what a page already holds */
+  append?: boolean
+}
+export type TeachBlock = { id?: string; size?: 'small' | 'half' | 'wide' | 'full' } & (
+  | { kind: 'scene' | 'graph' | 'diagram' | 'tikz'; src: string; caption?: string; height?: number
+      /** a tikz figure's height over its width, and the width (board px) its writing reads at, as drawn when the board was made */
+      ratio?: number; natural?: number }
+  | { kind: 'formula'; tex: string; parts?: MathPart[]; heading?: string; note?: string }
+  | { kind: 'symbols'; rows: { sym: string; text: string }[]; heading?: string }
+  | { kind: 'note'; heading?: string; text: string; tone?: 'plain' | 'key' | 'warn' | 'example' }
+  | { kind: 'steps'; heading?: string; items: string[] })
 /** How a block is laid out on a page. In the flow (the default) blocks follow each other down the sheet; blocks next to each
  *  other that share a `row` sit side by side as columns, `span` being each one's share of the width (1 by default).
  *  A block with `free` is taken out of the flow and sits where it was put on the sheet (page pixels from the sheet's
@@ -363,6 +397,8 @@ export type DocBlock = { id: string } & BlockLayout & (
   | ({ type: 'image'; src: string; caption?: string; fit?: Fit } & FigBox)
   /** a drawing written line by line (diagramcore.ts), seen from `cam` (azimuth and elevation in degrees) */
   | ({ type: 'diagram'; src: string; cam?: { az: number; el: number } } & FigBox)
+  /** a 3D scene written line by line (scenecore.ts), seen from `cam` (degrees; zoom 1 fits it) */
+  | ({ type: 'scene'; src: string; cam?: { az: number; el: number; zoom?: number } } & FigBox)
   | ({ type: 'canvas'; height?: number } & Board))
 /** Where a picture or graph sits on a page: its size in page pixels, and either a preset alignment or a left offset
  *  (`x`, from the left edge of the text column) after it was dragged sideways. No height on a picture = its own proportions. */
@@ -385,6 +421,8 @@ export type TextStyle = { font?: PageFont; size?: TextSize; talign?: TextAlign; 
 export type TextTone = 'muted' | 'accent'
 export type TextSize = 's' | 'l' | 'xl'
 export type TextAlign = 'center' | 'right' | 'justify'
+/** a step-by-step explanation the coach wrote (create_explainer); each step's text is Markdown that may hold pictures */
+export type Explainer = { id: number; title: string; convo_id: number | null; created_at: string; steps: { heading: string; text: string }[]; check: string }
 export type PageBody = { blocks: DocBlock[]; page?: PageSetup; ink?: Stroke[] } | { canvas: Board }
 export type NotePage = { id: number; title: string; kind: 'doc' | 'canvas'; topic: string; created_at: string; updated_at: string; preview?: string }
 export type NotePageFull = NotePage & { body: PageBody }
@@ -541,6 +579,7 @@ export const api = {
   rewriteTest: (id: number) => req<{ id: number }>('POST', `/tests/${id}/rewrite`),
   tests: () => req<{ id: number; date: string; kind: string; status: string; cancelled?: number; used_sec?: number; score: number | null; max: number | null }[]>('GET', '/tests'),
   test: (id: number) => req<Test>('GET', `/tests/${id}`),
+  explainer: (id: number) => req<Explainer>('GET', `/explainers/${id}`),
   startTest: (id: number) => req<Test>('POST', `/tests/${id}/start`),
   saveAnswers: (id: number, answers: Record<string, string>, trace?: QTrace) => req('PUT', `/tests/${id}/answers`, { answers, trace }),
   submit: (id: number, answers: Record<string, string>, trace?: QTrace) => req<Test>('POST', `/tests/${id}/submit`, { answers, trace }),
@@ -570,6 +609,8 @@ export const api = {
   notesList: () => req<{ pages: NotePage[] }>('GET', '/notes'),
   notesNew: (title: string, kind: 'doc' | 'canvas') => req<NotePageFull>('POST', '/notes', { title, kind }),
   notesGet: (id: number) => req<NotePageFull>('GET', `/notes/${id}`),
+  /** a TikZ / pgfplots figure drawn by this computer's LaTeX: its SVG, or what is wrong with it */
+  tikz: (src: string) => req<{ svg?: string; error?: string }>('POST', '/tikz', { src }),
   notesSave: (id: number, patch: { title?: string; body?: PageBody; topic?: string }) => req<NotePage>('PUT', `/notes/${id}`, patch),
   /** pages about a topic; without one, the topics a page can be about */
   notesAbout: (topic = '') => req<{ pages: NotePage[]; choices: string[] }>('GET', `/notes/about?topic=${encodeURIComponent(topic)}`),

@@ -18,3 +18,6 @@ frontend/dist/
 __pycache__/
 packages/
 build/
+backend/data/tikz/
+backend/data/chat-files/
+backend/data/PLAN.md

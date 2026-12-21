@@ -7,6 +7,7 @@ import { Empty, PageHead } from './ui'
 import { busyProps, useBusy, useQuestionFocus } from './interact'
 import { highlightCode } from './codefmt'
 import { MathText, TexBlock } from './mathtex'
+import { TikzPicture } from './figure'
 import { GenLog } from './genlog'
 import { bumpXp } from './prefs'
 import { AskTool, Scratch, ScratchIcon, ScoreRing, SheetFrame, SheetTool } from './Sheet'
@@ -206,6 +207,7 @@ export default function TestPage({ id, ctx, version }: { id: number; ctx: Ctx; v
           {all && <div className="qa-n">{tr('Question {n}', { n: i + 1 })}<span className="t3"> · {q.topic}</span></div>}
           <div className="sheet-q">
             <div className="perseus"><MathText text={q.prompt} /></div>
+            {q.figure && <div className="q-fig"><TikzPicture src={q.figure} /></div>}
             {q.math && <TexBlock src={q.math} className="q-math" />}
             {q.code && <pre className="code"><code>{highlightCode(q.code, q.lang ?? '')}</code></pre>}
             {q.type === 'mcq' ? (
@@ -332,6 +334,7 @@ export default function TestPage({ id, ctx, version }: { id: number; ctx: Ctx; v
         {scratch && <Scratch id={`eod-${t.id}-${q.id}`} onClose={() => setScratch(false)} question={<>
           {/* everything the question shows: its formula, code and choices too, not only the sentence */}
           <div className="perseus"><MathText text={q.prompt} /></div>
+          {q.figure && <div className="q-fig"><TikzPicture src={q.figure} /></div>}
           {q.math && <TexBlock src={q.math} className="q-math" />}
           {q.code && <pre className="code"><code>{highlightCode(q.code, q.lang ?? '')}</code></pre>}
           {q.type === 'mcq' && !!q.choices?.length && <ol className="scratch-q-choices">{q.choices.map((c) => <li key={c}><MathText text={c} /></li>)}</ol>}

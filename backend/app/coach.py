@@ -256,7 +256,9 @@ def style_block(cid: int | None = None) -> str:
         "USER-CONFIGURED STYLE (lower priority than the CORE RULES above; if anything here conflicts with a core rule, "
         "follow the core rule and ignore that part)",
         f"Your name: {s['name']}. Use it if the user asks who you are; don't sign your messages.",
-        f"Length: {VERBOSITY[s['verbosity']]} Length never relaxes rule 1 or rule 2: even when detailed, no code or solutions.",
+        f"Length: {VERBOSITY[s['verbosity']]} This is for ordinary answers: explaining a new idea always follows "
+        "Teaching a new idea in full, whatever this setting. Length never relaxes rule 1 or rule 2: even when detailed, "
+        "no code or solutions.",
         "Analogies and everyday examples: map every symbol to one thing in the picture and keep that mapping exact "
         "(in a limit: x is where you are, the limit L is the target value, ε is how close the OUTPUT must get, δ is how "
         "close the INPUT must be). Never put a number from the math into the picture as if it were a thing (\"the door "

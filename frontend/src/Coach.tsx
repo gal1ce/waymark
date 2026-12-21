@@ -8,7 +8,7 @@ import remarkMath from 'remark-math'
 import remarkGfm from 'remark-gfm'
 import {
   ArrowUp, Brain, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardList, Copy, FileText, Flag, FolderClosed, FolderOpen, Globe, History,
-  ImageUp, Lock, NotebookPen, PanelRightOpen, PenLine, PictureInPicture2, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Square, StickyNote, Trash2, ThumbsDown, ThumbsUp, Volume2, Wrench, X,
+  ImageUp, Lock, NotebookPen, PanelRightOpen, PenLine, PictureInPicture2, Pencil, Pin, Plus, RotateCcw, Settings2, ShieldCheck, Square, StickyNote, Trash2, ThumbsDown, ThumbsUp, Volume2, Wrench, X,
   type LucideIcon,
 } from 'lucide-react'
 import { api, ApiError, fmtDate, streamChat, type AiModel, type ChatBody, type ChatFile, type ChatMsg, type ChatResult, type ChatStep, type CoachSettings, type Convo, type Mascot, type Effort, type ReplyLanguage, type GenLive, type StreamEv, type Task } from './api'
@@ -16,6 +16,7 @@ import type { Ctx } from './App'
 import { fixMathInMd, rehypeGluePunct } from './mathtex'
 import { GenLog } from './genlog'
 import { CODE_WITH_PICTURES, PicturesFor } from './coachviz'
+import { PictureMode } from './figure'
 import { AttTray, MsgFiles, onlyFiles, PlusMenu, useChatFiles } from './chatfiles'
 import { squareAvatar } from './picture'
 import { t as tr, tx } from './i18n'
@@ -1464,6 +1465,17 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
     if (!page || !onPreview) return
     for (const x of draft?.tests ?? []) if (!seenTests.current.has(x.id)) { seenTests.current.add(x.id); onPreview(`#/test/${x.id}`) }
   }, [draft?.tests, page, onPreview])
+  // and so does an explanation page it writes, once its link is in the reply
+  const seenExplain = useRef(new Set<string>())
+  const draftText = draft?.text ?? ''
+  useEffect(() => {
+    if (!page || !onPreview) return
+    // a board it draws, too (make_board: a canvas page in the notes)
+    for (const m of draftText.matchAll(/\(#\/(explain|notes)\/(\d+)\)/g)) {
+      const href = `#/${m[1]}/${m[2]}`
+      if (!seenExplain.current.has(href)) { seenExplain.current.add(href); onPreview(href) }
+    }
+  }, [draftText, page, onPreview])
   useEffect(() => { if (page && openId != null && openId !== cid) open(openId) }, [page, openId])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!page) return
@@ -1490,6 +1502,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       ta?.focus(); ta?.setSelectionRange(t.length, t.length)
     })
   }
+  const pictureMode = useMemo(() => ({ onFix: fillBox }), [page])  // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (x: Sugg) => {
     if (x.send) sendText(x.send)
     else fillBox(x.fill ?? '')
@@ -1593,6 +1606,7 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
   </>
   if (page) {
     return (
+      <PictureMode.Provider value={pictureMode}>
       <AppLinkCtx.Provider value={take}>
         <div className="nix">
           <section className={'nix-main' + (empty && view === 'chat' ? ' is-empty' : '') + (temp ? ' is-temp' : '')}>
@@ -1625,10 +1639,12 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
           </section>
         </div>
       </AppLinkCtx.Provider>
+      </PictureMode.Provider>
     )
   }
 
   return (
+    <PictureMode.Provider value={pictureMode}>
     <aside className={'coach' + (floating ? ' floating' : '') + (temp ? ' is-temp' : '')} aria-label={tr('Coach')}>
       <div className="coach-head" onPointerDown={floating ? onHeadDown : (e) => tearOff(e)}
         title={floating ? tr('Drag to move · resize from the corner') : onTearOff ? tr('Drag out to float') : undefined}>
@@ -1679,19 +1695,49 @@ export function CoachPanel({ ctx, current, hasKey, locked, onClose, page = false
       </>}
       <Scrollbar key={view + String(cid)} target={scroller} />
     </aside>
+    </PictureMode.Provider>
   )
 }
 
 /** Small floating chat opened from the right-click menu, quoting what was clicked. Follow-ups stay in the same
  *  conversation; "Open in panel" continues it with the full history. */
-export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving, onClose, onOpenPanel }: {
+/** "Pin to the board": the answer as a card beside what was asked about; once pinned it says so */
+function PinButton({ onPin }: { onPin: () => void }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button className="btn ghost sm ask-pin" disabled={done} onClick={() => { onPin(); setDone(true) }}>
+      {done ? <Check size={14} strokeWidth={2} /> : <Pin size={14} strokeWidth={1.8} />}{done ? tr('Pinned to the board') : tr('Pin to the board')}
+    </button>
+  )
+}
+
+/** How a thread sits inside a page (an explanation's step) instead of floating over it: no head to drag, the quote
+ *  left out (it is right above), its own conversation, and for a check question the user's answer to it */
+export type InlineAsk = {
+  /** the conversation the thread belongs to (the explanation's own); else the day's */
+  convo?: number | null
+  /** the box takes the user's answer to this question, sent to be checked */
+  answer?: boolean
+  /** the words in the empty box */
+  placeholder?: string
+  /** part of the page for good: no close button */
+  fixed?: boolean
+}
+
+export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving, onClose, onOpenPanel, inline }: {
   /** preset: a question picked in the right-click menu (AskMenu), sent as soon as the popup opens */
-  at: { x: number; y: number; context: string; preset?: { label: string; prompt: string } }; ctx: Ctx; page: string; current: Task | null; hasKey: boolean
+  at: { x: number; y: number; context: string; preset?: { label: string; prompt: string }
+    /** where the question came from can keep an answer: a board pins it beside the part asked about */
+    pin?: (q: string, md: string) => void
+    /** what the quote is part of (a board's title): told to the coach, not shown */
+    where?: string }; ctx: Ctx; page: string; current: Task | null; hasKey: boolean
   /** a graded test is open: closed book, in a conversation of its own that the panel doesn't open */
   exam?: boolean
   /** closed, on its way out (motion.ts) */
   leaving?: boolean
   onClose: () => void; onOpenPanel: () => void
+  /** set: a thread written into the page (see InlineAsk) */
+  inline?: InlineAsk
 }) {
   const name = ctx.meta?.coach_name || 'Coach'
   const [q, setQ] = useState('')
@@ -1713,7 +1759,7 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
   // scales the box, and a rect measured mid-animation is too small, which pushed the popup past the bottom edge
   useLayoutEffect(() => {
     const el = box.current
-    if (!el) return
+    if (!el || inline) return
     const place = () => {
       const w = el.offsetWidth || 420, h = el.offsetHeight || 240
       const left = Math.max(16, Math.min(ax, window.innerWidth - w - 16)), top = Math.max(16, Math.min(ay, window.innerHeight - h - 16))
@@ -1725,8 +1771,8 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
     window.addEventListener('resize', place)
     return () => { ro.disconnect(); window.removeEventListener('resize', place) }
   }, [ax, ay])
-  useEffect(() => { body.current?.scrollTo({ top: body.current.scrollHeight }) }, [ex.length, !!draft])
-  useEffect(() => { if (!busy) input.current?.focus() }, [busy])
+  useEffect(() => { if (!inline) body.current?.scrollTo({ top: body.current.scrollHeight }) }, [ex.length, !!draft]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!busy) input.current?.focus({ preventScroll: !!inline }) }, [busy]) // eslint-disable-line react-hooks/exhaustive-deps
   // a question picked in the menu goes at once (once: StrictMode runs effects twice)
   const sentPreset = useRef(false)
   useEffect(() => { if (at.preset && !sentPreset.current) { sentPreset.current = true; send(at.preset) } }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1735,7 +1781,7 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
   const send = async (preset?: { label: string; prompt: string }) => {
     if (busy || !hasKey) return
     const typed = preset ? '' : q.trim()
-    const blank = !typed && first && !!context && !exam  // empty question about a quote: "explain this" (not in a test)
+    const blank = !typed && first && !!context && !exam && !inline?.answer  // empty question about a quote: "explain this" (not in a test)
     if (!typed && !blank) return
     const question = preset?.label || typed || tr('Explain this')
     const quote = first && context ? context.slice(0, 600).split('\n').map((l) => `> ${l}`).join('\n') + '\n\n' : ''
@@ -1744,10 +1790,11 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
     const onScreen = exam ? questionText() : ''
     const shown = onScreen && !(first && context === onScreen)
       ? `[the test question on screen]\n${onScreen.split('\n').map((l) => `> ${l}`).join('\n')}\n\n` : ''
-    const text = (first ? `[from the ${page} page]\n` : '') + shown + quote + (preset ? preset.prompt : blank ? '[no question typed: explain the quoted part]' : typed)
+    const said = inline?.answer && typed ? `[my answer to the check question quoted above: tell me what is right, what is wrong or missing and why; don't give the full solution unless my answer is right or I ask]\n${typed}` : typed
+    const text = (first ? `[from the ${page} page${at.where ? `, the board “${at.where.replace(/[\]\n]/g, ' ')}”` : ''}]\n` : '') + shown + quote + (preset ? preset.prompt : blank ? '[no question typed: explain the quoted part]' : said)
     setEx((x) => [...x, { q: question, a: null }]); setQ('')
-    const keep = (id: number) => { setConvo(id); if (!exam) storeConvo(ctx.meta?.today, id) }
-    const r = await run(exam ? { text, convo_id: convo, new: convo == null, exam } : { text, convo_id: convo ?? storedConvo(ctx.meta?.today) }, null, keep)
+    const keep = (id: number) => { setConvo(id); if (!exam && !inline?.convo) storeConvo(ctx.meta?.today, id) }
+    const r = await run(exam ? { text, convo_id: convo, new: convo == null, exam } : { text, convo_id: convo ?? inline?.convo ?? storedConvo(ctx.meta?.today) }, null, keep)
     if (r) await flowDone(popupKey)
     // in one paint with the reply that played out, as in the panel
     const tests = getTurn(popupKey).draft?.tests
@@ -1767,15 +1814,17 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
   }
   const toPanel = () => { if (convo) showConvo(ctx.meta?.today, convo); onOpenPanel() }
   const placeholder = !hasKey ? tr('The coach is off: it needs an API key (Settings)')
+    : inline?.placeholder && first ? inline.placeholder
     : !first ? tr('Ask a follow-up')
     : exam ? tr('Which rule, formula or word do you need?')
     : context ? tr('Ask, or press Enter to explain this') : tr('What do you want to ask {name}?', { name })
   const closedWhy = tr('Graded test: rules, formulas and words, never the answer to this question')
 
   return (
-    <div className={'ask' + (exam ? ' closed' : '') + (leaving ? ' leaving' : '')} ref={box} role="dialog" aria-label={`Ask ${name}`} style={{ ...pos, transformOrigin: `${at.x - pos.left}px ${at.y - pos.top}px` }}>
+    <div className={'ask' + (exam ? ' closed' : '') + (leaving ? ' leaving' : '') + (inline ? ' inline' : '')} ref={box} role={inline ? 'region' : 'dialog'} aria-label={`Ask ${name}`}
+      style={inline ? undefined : { ...pos, transformOrigin: `${at.x - pos.left}px ${at.y - pos.top}px` }}>
       {/* the head is the handle: who answers, from where, and in a test that it's closed book */}
-      <div className="ask-head" onPointerDown={(e) => drag.start(e, box.current)}>
+      <div className="ask-head" onPointerDown={inline ? undefined : (e) => drag.start(e, box.current)}>
         <CoachAvatar ctx={ctx} size="sm" busy={busy} />
         <div className="ask-id">
           <span className="ask-title">{name}</span>
@@ -1784,11 +1833,11 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
         {exam && <span className="ask-badge" title={closedWhy}><Lock size={11} strokeWidth={2} />{tr('Closed book')}</span>}
         <span className="ask-acts">
           {!exam && <button className="icon-btn sm" onClick={toPanel} aria-label={tr('Open in panel')} title={tr('Continue this in the coach panel')}><PanelRightOpen size={15} strokeWidth={1.5} /></button>}
-          <button className="icon-btn sm" onClick={onClose} aria-label={tr('Close')} title={`${tr('Close')}  Esc`}><X size={15} strokeWidth={1.5} /></button>
+          {!inline?.fixed && <button className="icon-btn sm" onClick={onClose} aria-label={tr('Close')} title={`${tr('Close')}  Esc`}><X size={15} strokeWidth={1.5} /></button>}
         </span>
       </div>
       <div className="ask-body" ref={body}>
-        {context && (
+        {context && !inline && (
           <div className="ask-quote" title={context.length > 280 ? context.slice(0, 600) : undefined}>
             <Markdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{fixMathInMd(context)}</Markdown>
           </div>
@@ -1801,6 +1850,7 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
             {e.a != null && <div className="msg assistant"><div className="msg-b">
               {e.tests?.map((t) => <GenLog key={t.id} id={t.id} init={t.live} compact />)}
               <Reply text={e.a} steps={e.steps} ctx={ctx} onNav={onClose} unfold />
+              {at.pin && <PinButton onPin={() => at.pin!(e.q, e.a!)} />}
             </div></div>}
           </div>
         ))}
@@ -1812,9 +1862,9 @@ export function AskPopup({ at, ctx, page, current, hasKey, exam = false, leaving
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
         {busy
           ? <button className="btn send" type="submit" aria-label={tr('Stop')} title={tr('Stop')}><Square size={12} strokeWidth={2.2} /></button>
-          : <button className="btn primary send" type="submit" disabled={!hasKey || (!q.trim() && !(first && context && !exam))} aria-label={tr('Ask')}><ArrowUp size={15} strokeWidth={2} /></button>}
+          : <button className="btn primary send" type="submit" disabled={!hasKey || (!q.trim() && !(first && context && !exam && !inline?.answer))} aria-label={tr('Ask')}><ArrowUp size={15} strokeWidth={2} /></button>}
       </form>
-      {!exam && <RuleLine current={current} short ctx={ctx} />}
+      {!exam && !inline && <RuleLine current={current} short ctx={ctx} />}
     </div>
   )
 }

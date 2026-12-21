@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Box, Check, ChartSpline, Eraser, GripVertical, ImagePlus, Move, PenLine, Plus, Trash2, Type, Undo2 } from 'lucide-react'
+import { Box, Check, Rotate3d, ChartSpline, Eraser, GripVertical, ImagePlus, Move, PenLine, Plus, Trash2, Type, Undo2 } from 'lucide-react'
 import { api, type TextStyle, type Board, type BlockLayout, type DocBlock, type FigBox, type Fit, type FreePos, type Stroke } from './api'
 import { PageInk, type InkTool } from './PageInk'
 import { inkBottom, PAGE_INKS, PAGE_SIZES_PX } from './ink'
@@ -10,6 +10,8 @@ import { Figure, FreeBox, TextStyleMenu, type FigDrop } from './DocFigure'
 import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
 import { DiagramFigure } from './Diagram'
 import { DIAGRAM_STARTER } from './diagramcore'
+import { SceneFigure } from './figure'
+import { SCENE_STARTER } from './scenecore'
 import { MdEditor, NoteMd } from './NoteMd'
 import { scrollerOf, zoomOf } from './page'
 import { t, type Key } from './i18n'
@@ -18,12 +20,13 @@ import { LOOK_KEYS, pickLook } from './boardlook'
 const uid = () => Math.random().toString(36).slice(2, 10)
 
 /** the size a block gets when it is put down somewhere on the sheet: width and (for the outline shown) height */
-const PLACE: Record<string, [number, number]> = { text: [300, 64], graph: [380, 260], image: [320, 220], diagram: [360, 300] }
+const PLACE: Record<string, [number, number]> = { text: [300, 64], graph: [380, 260], image: [320, 220], diagram: [360, 300], scene: [380, 300] }
 
 const ADD: { type: DocBlock['type']; label: Key; icon: ReactNode; note: Key }[] = [
   { type: 'text', label: 'Text', icon: <Type size={16} strokeWidth={1.7} />, note: 'Paragraphs, headings, $maths$' },
   { type: 'graph', label: 'Graph', icon: <ChartSpline size={16} strokeWidth={1.7} />, note: 'Plot equations, sliders' },
   { type: 'diagram', label: 'Diagram', icon: <Box size={16} strokeWidth={1.7} />, note: '3D boxes, arrows, labels' },
+  { type: 'scene', label: '3D scene', icon: <Rotate3d size={16} strokeWidth={1.7} />, note: 'Surfaces and curves in space' },
   { type: 'image', label: 'Image', icon: <ImagePlus size={16} strokeWidth={1.7} />, note: 'A picture or a screenshot' },
 ]
 
@@ -33,6 +36,7 @@ function fresh(type: DocBlock['type']): DocBlock {
   if (type === 'graph') return { id, type, fns: STARTER }
   if (type === 'image') return { id, type, src: '' }
   if (type === 'diagram') return { id, type, src: DIAGRAM_STARTER }
+  if (type === 'scene') return { id, type, src: SCENE_STARTER }
   return { id, type: 'canvas', height: 420, items: [], arrows: [], strokes: [] }
 }
 
@@ -317,7 +321,7 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
     const z = zoomOf(paper), [w, h] = PLACE[type] ?? PLACE.text
     const x = (cx - pr.left) / z - w / 2, y = (cy - pr.top) / z - (type === 'text' ? 18 : h / 2)
     const p: FreePos = { x: Math.round(Math.max(4, Math.min(x, sheetW - w - 4))), y: Math.round(Math.max(4, y)), w: Math.min(w, sheetW - 8) }
-    if (type === 'graph' || type === 'diagram') p.h = h
+    if (type === 'graph' || type === 'diagram' || type === 'scene') p.h = h
     return p
   }
   /** the click that follows a press used to put a block down must not also do what a click there does */
@@ -376,7 +380,7 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
     const box = cell.querySelector<HTMLElement>('.pfig') ?? cell.querySelector<HTMLElement>('.doc-text, .md-ed, .board') ?? cell
     const r = box.getBoundingClientRect()
     const pos: FreePos = { x: Math.round((r.left - pr.left) / z), y: Math.round((r.top - pr.top) / z), w: Math.round(r.width / z) }
-    if ((b.type === 'image' && b.height != null) || b.type === 'graph' || b.type === 'diagram') pos.h = Math.round(r.height / z)
+    if ((b.type === 'image' && b.height != null) || b.type === 'graph' || b.type === 'diagram' || b.type === 'scene') pos.h = Math.round(r.height / z)
     if (b.type === 'text') { pos.x += 10; pos.w -= 20 }   // the text's own box, without the hover padding
     change(blocks.map((x) => (x.id === b.id ? ({ ...omit(x, 'row', 'span', 'x', 'align'), free: pos } as DocBlock) : x)))
     setSel(b.type === 'text' ? null : b.id)
@@ -388,7 +392,7 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
     const z = zoomOf(paper), pr = paper.getBoundingClientRect()
     const els = [...root.querySelectorAll<HTMLElement>(':scope > .doc-line')]
     const k = els.findIndex((l) => (l.getBoundingClientRect().top - pr.top) / z > b.free!.y)
-    const keep: Partial<DocBlock> = b.type === 'image' || b.type === 'graph' || b.type === 'diagram' ? { width: b.free.w, height: b.free.h } as Partial<DocBlock> : {}
+    const keep: Partial<DocBlock> = b.type === 'image' || b.type === 'graph' || b.type === 'diagram' || b.type === 'scene' ? { width: b.free.w, height: b.free.h } as Partial<DocBlock> : {}
     applyDrop(b.id, { line: k < 0 ? lines.length : k }, keep)
   }
 
@@ -555,7 +559,7 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
         {b.md.trim() ? <NoteMd text={b.md} /> : <span className="doc-empty">{t('Write…')}</span>}
       </div>
 
-  const figure = (b: Extract<DocBlock, { type: 'image' | 'graph' | 'diagram' }>, width: number) => {
+  const figure = (b: Extract<DocBlock, { type: 'image' | 'graph' | 'diagram' | 'scene' }>, width: number) => {
     const common = {
       box: { width: b.width, height: b.height, x: b.x, align: b.align }, colW: b.free ? sheetW : width, selected: sel === b.id,
       onSelect: () => { setSel(b.id); if (editing) endText(editing) },
@@ -570,6 +574,14 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
           below={<input className="pfig-cap" value={b.caption ?? ''} onChange={(e) => patch(b.id, { caption: e.target.value })} placeholder={t('Add a caption')} aria-label={t('Caption')} />}>
           {() => b.src ? <img className="pfig-img" src={b.src} alt={b.caption ?? ''} draggable={false} style={{ objectFit: (b.free ? b.free.h : b.height) != null ? b.fit ?? 'cover' : 'fill' }}
             onLoad={(e) => { const im = e.currentTarget; const a = im.naturalHeight / Math.max(1, im.naturalWidth); if (a && aspects[b.id] !== a) setAspects((x) => ({ ...x, [b.id]: a })) }} /> : null}
+        </Figure>
+      )
+    }
+    if (b.type === 'scene') {
+      return (
+        <Figure {...common} kind="diagram" defaultW={b.free ? Math.min(colW, 440) : Math.min(width, 560)} defaultH={360} onEdit={() => setGraphEdit(b.id)}>
+          {(_, h) => <SceneFigure src={b.src} cam={b.cam} height={h} onSrc={(src) => patch(b.id, { src })} onCam={(cam) => patch(b.id, { cam })}
+            edit={graphEdit === b.id} setEdit={(on) => setGraphEdit(on ? b.id : null)} />}
         </Figure>
       )
     }
@@ -632,7 +644,7 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
 
   const free = blocks.filter((b) => b.free)
   const freeView = free.map((b) => {
-    if (b.type === 'image' || b.type === 'graph' || b.type === 'diagram') return <div key={b.id} data-row={b.id} data-free="" className="free-fig">{figure(b, sheetW)}</div>
+    if (b.type === 'image' || b.type === 'graph' || b.type === 'diagram' || b.type === 'scene') return <div key={b.id} data-row={b.id} data-free="" className="free-fig">{figure(b, sheetW)}</div>
     return (
       <FreeBox key={b.id} id={b.id} pos={b.free!} bounds={sheetW} on={editing === b.id || sel === b.id} kind={b.type}
         onPos={(p) => patch(b.id, { free: p })} onLayout={() => toFlow(b)} onDelete={() => drop1(b.id)}
@@ -683,7 +695,7 @@ export function DocEditor({ blocks, onChange, ctx, sheet, ink = NO_INK, onInk }:
                         {textOf(b, k === 0 && j === 0)}
                       </div>
                     )}
-                    {(b.type === 'graph' || b.type === 'image' || b.type === 'diagram') && figure(b, n > 1 ? width : colW)}
+                    {(b.type === 'graph' || b.type === 'image' || b.type === 'diagram' || b.type === 'scene') && figure(b, n > 1 ? width : colW)}
                     {b.type === 'canvas' && board(b)}
                   </div>
                 </Fragment>

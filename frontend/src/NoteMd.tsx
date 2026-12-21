@@ -3,7 +3,9 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
-import { fenceMultiline, MD_CODE } from './codefmt'
+import { fenceMultiline } from './codefmt'
+import { CODE_WITH_PICTURES, PicturesFor } from './coachviz'
+import { PictureMode } from './figure'
 import { Bold, Code, Heading2, Italic, List, Quote, Sigma, SquareSigma } from 'lucide-react'
 import { t as tr, type Key } from './i18n'
 import { rehypeGluePunct, texDelims } from './mathtex'
@@ -11,15 +13,47 @@ import { rehypeGluePunct, texDelims } from './mathtex'
 const REMARK = [remarkGfm, remarkMath]
 const REHYPE: never[] = [[rehypeKatex, { throwOnError: false, strict: false }] as never, rehypeGluePunct as never]
 
-/** Markdown with LaTeX: $inline$ and $$display$$, tables, lists, code. Memoised: parsing and KaTeX are slow, and a
- *  board re-renders its cards whenever the view moves. */
-export const NoteMd = memo(function NoteMd({ text, className = '' }: { text: string; className?: string }) {
+const STILL = { still: true }
+const LIVE = {}
+const COMPONENTS = { ...CODE_WITH_PICTURES, a: ({ href, children }: { href?: string; children?: React.ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }
+
+/** Markdown with LaTeX: $inline$ and $$display$$, tables, lists, code, and the coach's pictures (```graph, ```diagram,
+ *  ```scene). Memoised: parsing and KaTeX are slow, and a board re-renders its cards whenever the view moves.
+ *  `still`: the pictures are drawn without their bar and don't turn (a card on a board, where dragging moves it). */
+export const NoteMd = memo(function NoteMd({ text, className = '', still }: { text: string; className?: string; still?: boolean }) {
+  const md = texDelims(fenceMultiline(text))
+  const root = useRef<HTMLDivElement>(null)
+  // a displayed formula wider than its column (a card on a board, a narrow page) is written a little smaller to fit, as
+  // a book sets a long equation, or when that isn't enough broken over lines after its = signs, instead of running past
+  // the edge or scrolling inside the card
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el) return
+    const fit = () => {
+      for (const d of el.querySelectorAll<HTMLElement>('.katex-display')) {
+        const k = d.firstElementChild as HTMLElement | null
+        if (!k) continue
+        k.style.fontSize = ''
+        d.classList.remove('wrap')
+        const room = d.clientWidth, need = k.scrollWidth
+        if (room <= 0 || need <= room + 1) continue
+        const f = (room - 2) / need
+        if (f >= 0.8) k.style.fontSize = `${f.toFixed(3)}em`
+        else d.classList.add('wrap')      // too long to shrink and still read: it breaks after its = signs instead
+      }
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [md])
   return (
-    <div className={'note-md ' + className}>
-      <Markdown remarkPlugins={REMARK} rehypePlugins={REHYPE}
-        components={{ ...MD_CODE, a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}>
-        {texDelims(fenceMultiline(text))}
-      </Markdown>
+    <div className={'note-md ' + className} ref={root}>
+      <PictureMode.Provider value={still ? STILL : LIVE}>
+        <PicturesFor text={md}>
+          <Markdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>{md}</Markdown>
+        </PicturesFor>
+      </PictureMode.Provider>
     </div>
   )
 })

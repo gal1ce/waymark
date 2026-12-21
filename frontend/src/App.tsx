@@ -14,6 +14,7 @@ import CalendarView from './CalendarView'
 import ProgressView from './ProgressView'
 import ProfileView from './ProfileView'
 import TestPage, { TestsList } from './TestPage'
+import ExplainerPage from './Explainer'
 import { KhanTestPage } from './Khan'
 import Reader from './Reader'
 import BeejPage from './BeejPage'
@@ -39,7 +40,7 @@ export type View =
   | { kind: 'nix'; id?: number } | { kind: 'dash' } | { kind: 'day'; date: string } | { kind: 'calendar'; month?: string } | { kind: 'progress' }
   | { kind: 'tests' } | { kind: 'test'; id: number } | { kind: 'profile' } | { kind: 'khanTest'; id: number }
   | { kind: 'notes'; id?: number } | { kind: 'settings'; section?: string; sub?: string } | { kind: 'setup' } | { kind: 'beej'; page: string; sec?: string }
-  | { kind: 'projects' } | { kind: 'project'; id: number }
+  | { kind: 'projects' } | { kind: 'project'; id: number } | { kind: 'explain'; id: number }
 
 export type Ctx = {
   /** a toast; warnings and errors are also kept in the notification history */
@@ -80,6 +81,7 @@ const toHash = (v: View): string => {
     case 'progress': return '#/progress'
     case 'tests': return '#/tests'
     case 'test': return `#/test/${v.id}`
+    case 'explain': return `#/explain/${v.id}`
     case 'khanTest': return `#/khan-test/${v.id}`
     case 'profile': return '#/profile'
     case 'notes': return v.id ? `#/notes/${v.id}` : '#/notes'
@@ -98,6 +100,7 @@ export const fromHash = (h: string): View => {
   if (a === 'progress' || a === 'ilerleme') return { kind: 'progress' }
   if (a === 'tests' || a === 'testler') return { kind: 'tests' }
   if (a === 'test' && b) return { kind: 'test', id: Number(b) }
+  if (a === 'explain' && b) return { kind: 'explain', id: Number(b) }
   if (a === 'khan-test' && b) return { kind: 'khanTest', id: Number(b) }
   if (a === 'profile' || a === 'profil' || a === 'gecmis') return { kind: 'profile' }
   if (a === 'today' || a === 'bugun') return { kind: 'day', date: '' }
@@ -147,7 +150,7 @@ function Resizer({ edge, onDrag, onReset, onStep, label }: { edge: 'left' | 'rig
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.closest('input, textarea, select, [contenteditable="true"]') != null)
 
 type Menu = { x: number; y: number; context: string; selection: string }
-type Ask = { x: number; y: number; context: string; preset?: Preset }
+type Ask = { x: number; y: number; context: string; preset?: Preset; pin?: (q: string, md: string) => void; where?: string }
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
@@ -333,7 +336,12 @@ export default function App() {
   }, [])
   // a part of the page with its own right-click menu (a board) still offers "Ask the coach": it sends this event
   useEffect(() => {
-    const on = (e: Event) => { const d = (e as CustomEvent<{ context: string; x?: number; y?: number }>).detail; if (d) ask(d.context, d.x !== undefined && d.y !== undefined ? { x: d.x, y: d.y } : undefined) }
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ context: string; x?: number; y?: number; pin?: Ask['pin']; where?: string }>).detail
+      if (!d) return
+      ask(d.context, d.x !== undefined && d.y !== undefined ? { x: d.x, y: d.y } : undefined)
+      if (d.pin || d.where) setAskAt((a) => (a ? { ...a, pin: d.pin, where: d.where } : a))
+    }
     window.addEventListener('ctu:ask', on)
     return () => window.removeEventListener('ctu:ask', on)
   }, [ask])
@@ -357,6 +365,7 @@ export default function App() {
   const pane = (v: View): ReactNode => {
     if (v.kind === 'day') return <DayView date={v.date || todayDate} ctx={ctx} />
     if (v.kind === 'test') return <TestPage id={v.id} ctx={ctx} version={version} />
+    if (v.kind === 'explain') return <ExplainerPage key={v.id} id={v.id} ctx={ctx} />
     if (v.kind === 'khanTest') return <KhanTestPage id={v.id} ctx={ctx} />
     if (v.kind === 'notes') return <Notes id={v.id} ctx={ctx} />
     if (v.kind === 'tests') return <TestsList ctx={ctx} version={version} />
@@ -507,6 +516,7 @@ export default function App() {
           {view.kind === 'progress' && <ProgressView ctx={ctx} />}
           {view.kind === 'tests' && <TestsList ctx={ctx} version={version} />}
           {view.kind === 'test' && <TestPage id={view.id} ctx={ctx} version={version} />}
+          {view.kind === 'explain' && <ExplainerPage key={view.id} id={view.id} ctx={ctx} />}
           {view.kind === 'khanTest' && <KhanTestPage id={view.id} ctx={ctx} />}
           {view.kind === 'profile' && <ProfileView ctx={ctx} />}
           {view.kind === 'notes' && <Notes id={view.id} ctx={ctx} />}

@@ -1,18 +1,24 @@
 import { t as tr } from './i18n'
 import { isTouch } from './interact'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import {
-  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine,
+  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDownToLine, ArrowLeftRight,
   BringToFront, Captions, Circle, ChevronsDownUp, Shapes, Slash, Square, Paintbrush, ClipboardCopy, Crop, ImageUp, Palette, Minus, Plus, RotateCw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, ClipboardPaste, Ellipsis, MessageSquareText, Scissors, SendToBack, SquareDashedMousePointer,
-  ChartSpline, Copy, Expand, LayoutGrid, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
+  ChartSpline, Rotate3d, Copy, Expand, LayoutGrid, ImageDown, Maximize2, Minimize2, Presentation, Eraser, GripHorizontal, GripVertical, RotateCcw, Compass, Pencil, Hand, ImagePlus, MousePointer2, MoveUpRight, PenLine, Redo2, Trash2, Type, Undo2, WandSparkles,
 } from 'lucide-react'
+import katex from 'katex'
+import { labelHtml } from './graphcore'
 import { strokePath } from './ink'
 import { api, type Arrow, type Board, type BoardGrid, type CanvasItem, type ChalkBg, type End, type Stroke } from './api'
 import { boardTone, defaultAlpha, GRID_SIZE, isDark, isHex, layers, LOOK_KEYS, rulingVars, type Cam } from './boardlook'
 import { joins, morph, morphAt, read, redraw, type Morph } from './tidy'
 import { classify, warm } from './inkmodel'
 import { GraphFigure, GraphLookMenu, STARTER } from './Graph'
+import { Picture, PictureMode, SceneFigure } from './figure'
+import { LegendCard, MathCard } from './BoardMath'
+import { colsFor, place as placePlan, planBoard, type Laid } from './teach'
+import { SCENE_STARTER } from './scenecore'
 import { overlayRoot, zoomOf } from './page'
 import { MdEditor, NoteMd } from './NoteMd'
 import CtxMenu from './CtxMenu'
@@ -23,7 +29,7 @@ import ColorPick from './ColorPick'
 import { Slider } from './controls'
 import { DEFAULT_FONT, DEFAULT_SIZE, FONT_GROUPS, FONT_SCALE, FONT_STACK, looksTurkish, stepSize, type FontKey } from './fonts'
 
-export type Tool = 'select' | 'hand' | 'text' | 'graph' | 'image' | 'arrow' | 'pen' | 'shape' | 'eraser'
+export type Tool = 'select' | 'hand' | 'text' | 'graph' | 'scene' | 'image' | 'arrow' | 'pen' | 'shape' | 'eraser'
 type Pt = { x: number; y: number }
 
 export const INKS = ['ink', 'blue', 'red', 'green', 'amber', 'purple'] as const
@@ -202,6 +208,8 @@ type Drag =
   | { k: 'erase'; start: Board; hit: boolean }
   | { k: 'arrow'; from: End; to: Pt }
   | { k: 'bend'; start: Board; id: string }
+  /** an arrow's end dragged to a new place: onto a card it ties to the card, on empty board it is a free point */
+  | { k: 'end'; start: Board; id: string; which: 'from' | 'to' }
   | { k: 'rotate'; start: Board; id: string; cx: number; cy: number }
   | { k: 'crop'; start: Board; id: string; dir: string; full: Rect; r0: Rect; sx: number; sy: number }
   | { k: 'cropPan'; start: Board; id: string; full: Rect; r0: Rect; sx: number; sy: number }
@@ -231,7 +239,27 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   split?: { n: number; set: (n: number) => void }
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const [b, setB] = useState<Board>(board ?? EMPTY)
+  // a board the coach wrote comes as a plan: laid out here, on guessed heights first (see the settling below)
+  /** the width a lecture is laid out for: the screen's, not the pane it first opens in. Laid out once and kept, it
+   *  would stay a single column of cards if it were first opened in the narrow preview beside the chat; a wide board
+   *  opened there shows its top left corner at a readable size instead (fitTop), and fills the screen when enlarged */
+  const roomFor = (el: HTMLElement) => Math.max(el.clientWidth, window.innerWidth - 120)
+  const layOut = (x: Board, cols: number): Laid => {
+    const { plan, ...rest } = x
+    const laid = planBoard(plan!, plan!.append ? rest : undefined, cols)
+    if (!plan!.append) laid.board = { ...rest, ...laid.board, items: laid.board.items, arrows: laid.board.arrows, strokes: laid.board.strokes }
+    return laid
+  }
+  // one state for the board and its plan's layout, so the two always agree (StrictMode makes the first one twice)
+  const [first] = useState(() => (board?.plan ? layOut(board, 3) : null))
+  const settling = useRef<(Laid & { colsSet?: boolean }) | null>(first)
+  const expand = (x: Board | undefined): Board => {
+    if (!x?.plan) return x ?? EMPTY
+    const laid = layOut(x, box.current ? colsFor(roomFor(box.current)) : 3)
+    settling.current = { ...laid, colsSet: !!box.current }
+    return laid.board
+  }
+  const [b, setB] = useState<Board>(() => first?.board ?? board ?? EMPTY)
   const latest = useRef(b)   // the board as it is now, for work that finishes later (tidying)
   latest.current = b
   /** a new text card: a sheet on paper, bare chalk on a blackboard */
@@ -249,7 +277,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const penTick = () => penListeners.current.forEach((f) => f())
   // panning and pinching move the view at most once a frame, however often the pointer reports
   const viewFrame = useRef<{ id: number; cam?: Cam; turn?: number } | null>(null)
+  // while the view moves, glows and chalk grain are left off (a CSS class, no re-render): a filter is worked out
+  // again on every frame, which a tablet's GPU can't keep up with; they come back a moment after it stops
+  const movingTimer = useRef<number | undefined>(undefined)
+  const viewMoving = () => {
+    const el = box.current
+    if (!el) return
+    el.classList.add('view-moving')
+    window.clearTimeout(movingTimer.current)
+    movingTimer.current = window.setTimeout(() => box.current?.classList.remove('view-moving'), 220)
+  }
+  useEffect(() => () => window.clearTimeout(movingTimer.current), [])
+  const viewMovingRef = useRef(viewMoving)
+  viewMovingRef.current = viewMoving
   const viewSoon = (c: Cam, t?: number) => {
+    viewMoving()
     const f = viewFrame.current ?? (viewFrame.current = { id: 0 })
     f.cam = c
     if (t !== undefined) f.turn = t
@@ -330,6 +372,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const [full, setFull] = useState<null | 'api' | 'css'>(null)
   const [fullZoom, setFullZoom] = useState(1)
   const [note, setNote] = useState<string | null>(null)   // a line over the board: how to leave, or a message the app sent
+  const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null)   // a button in that line (Undo)
   /** the board's size as last seen, and until when a change of size should keep the middle in the middle */
   const lastSize = useRef<{ w: number; h: number } | null>(null)
   /** the board's size on screen: the background layers cover exactly this */
@@ -388,7 +431,51 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   const erased = useRef(false)
 
   // outside changes (another block saved, page reloaded) replace the working copy when nothing is in hand
-  useEffect(() => { if (!drag && !editing) setB(board ?? EMPTY) }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (board?.plan) {
+      // the first view to open it lays it out and saves it so (the others then get the board, not the plan)
+      if (settling.current && latest.current !== board) { onChange(latest.current); return }
+      const nb = expand(board); setB(nb); onChange(nb); return
+    }
+    if (!drag && !editing) setB(board ?? EMPTY)
+  }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the plan's columns, from the width of the window it is first opened in (before anything is painted)
+  useLayoutEffect(() => {
+    const l = settling.current
+    if (!l || l.colsSet || !box.current || !board?.plan) return
+    const cols = colsFor(roomFor(box.current))
+    if (cols === l.cols) { settling.current = { ...l, colsSet: true }; return }
+    const laid = layOut(board, cols)
+    settling.current = { ...laid, colsSet: true }
+    latest.current = laid.board
+    setB(laid.board)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // settling: once every card of the plan has been drawn (its formulas set, its fonts in), the plan is laid out
+  // again on the real heights, and the view shows its top at a size that reads
+  const settleTries = useRef(0)
+  useEffect(() => {
+    const l = settling.current
+    if (!l || !l.colsSet) return
+    const ids = l.slots.map((s) => s.id)
+    if (!ids.every((id) => sizes.current.has(id))) return
+    const id = window.setTimeout(() => {
+      document.fonts?.ready.then(() => {
+        const cur = settling.current
+        if (!cur) return
+        const next = placePlan({ ...cur, board: latest.current }, (i) => sizes.current.get(i)?.h ?? latest.current.items.find((x) => x.id === i)?.h ?? 100)
+        const moved = next.board.items.some((it, k) => it.y !== latest.current.items[k]?.y || it.x !== latest.current.items[k]?.x)
+        settleTries.current++
+        latest.current = next.board
+        setB(next.board); onChange(next.board)
+        // the formulas' names are placed after the formula is: once more, when they have moved the heights
+        if (!moved || settleTries.current >= 3) { settling.current = null; requestAnimationFrame(() => fitTop()) }
+        else settling.current = { ...cur, board: next.board }
+      })
+    }, 260)
+    return () => window.clearTimeout(id)
+  })
 
   // first view: the content fitted in, never zoomed past 100 % (runs once: `fitted` guards it)
   useLayoutEffect(() => {
@@ -407,8 +494,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const ys = [...items.flatMap((i) => [i.y, i.y + i.h]), ...b.strokes.flatMap((s) => s.pts.filter((_, k) => k % 2 === 1))]
     if (!xs.length) { setCam({ x: W / 2 - 160, y: Math.min(120, H / 3), z: 1 }); return }
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
-    const z = Math.min(1, (W - 80) / Math.max(1, x1 - x0), (H - 80) / Math.max(1, y1 - y0))
-    setCam({ z, x: W / 2 - ((x0 + x1) / 2) * z, y: H / 2 - ((y0 + y1) / 2) * z })
+    const whole = Math.min(1, (W - 80) / Math.max(1, x1 - x0), (H - 80) / Math.max(1, y1 - y0))
+    // a tall board (a lecture written down the board) opens at its top as wide as reads, not shrunk to fit whole
+    const across = Math.min(1, (W - 80) / Math.max(1, x1 - x0))
+    if (whole < 0.6 && across > whole * 1.15 && across >= 0.45) {
+      // as large as its width allows (up to life size): a lecture is read down the board, its width is what has to fit
+      const z = Math.min(1, across)
+      setCam({ z, x: W / 2 - ((x0 + x1) / 2) * z, y: 48 - y0 * z }); return
+    }
+    // a board far wider than where it is shown (a lecture laid out for a wide screen, opened in the narrow pane beside
+    // the chat): it opens readable at its top left corner, to be moved across, rather than as a strip too small to read
+    if (across < 0.45) {
+      const z = 0.55
+      setCam({ z, x: 24 - x0 * z, y: 40 - y0 * z }); return
+    }
+    setCam({ z: whole, x: W / 2 - ((x0 + x1) / 2) * whole, y: H / 2 - ((y0 + y1) / 2) * whole })
   })
 
   // where a view of a split page looks is kept a moment after it stops moving
@@ -457,6 +557,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
   }
   const undo = () => { const p = hx.past.pop(); if (!p) return; hx.future.push(b); setB(p); onChange(p); setSel([]) }
   const redo = () => { const n = hx.future.pop(); if (!n) return; hx.past.push(b); setB(n); onChange(n) }
+  const undoNow = useRef(undo)   // for a button that outlives this render (the note's Undo)
+  undoNow.current = undo
 
   const toWorld = (cx: number, cy: number): Pt => {
     // a board inside a page is scaled with the sheet: screen pixels → the board's own pixels first
@@ -506,6 +608,19 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       strokes: b.strokes.filter((s) => !set.has(s.id)),
     })
     setSel([])
+  }
+  /** everything on the board goes (its look stays): one undo step, and the line that says so has an Undo button */
+  const clearAll = () => {
+    if (!b.items.length && !b.strokes.length && !b.arrows.length) return
+    commit({ ...b, items: [], strokes: [], arrows: [] })
+    setSel([]); setEditing(null); setCropId(null)
+    say(tr('The page is cleared'), 6000, { label: tr('Undo'), run: () => { undoNow.current(); setNote(null); setNoteAct(null) } })
+  }
+  const selectAll = () => setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id))
+  /** an arrow turned round: its head points the other way, its curve stays where it was */
+  const reverseArrows = (ids: string[]) => {
+    const set = new Set(ids)
+    commit({ ...b, arrows: b.arrows.map((a) => (set.has(a.id) ? { ...a, from: a.to, to: a.from, bend: -(a.bend ?? 0.12) || 0 } : a)) })
   }
   /** the parts named by `ids`, with the arrows whose two ends are among them */
   const partsOf = (ids: string[]): Parts => {
@@ -720,9 +835,41 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     return id
   }
   /** the coach's window lives outside the board: leave full screen first so it can be seen */
-  const askCoach = async (context: string, x: number, y: number) => {
+  const askCoach = async (context: string, x: number, y: number, pin?: (q: string, md: string) => void, where?: string) => {
     if (full) { await leaveFull(); x = window.innerWidth / 2 - 200; y = 120 }
-    window.dispatchEvent(new CustomEvent('ctu:ask', { detail: { context, x, y } }))
+    window.dispatchEvent(new CustomEvent('ctu:ask', { detail: { context, x, y, pin, where } }))
+  }
+  /** what is selected, written out for the coach: the board's title, then each card as words, formulas and sources */
+  const contextOf = (ids: string[]) => {
+    return b.items.filter((i) => ids.includes(i.id)).map((i) => itemText(i)).filter(Boolean).join('\n\n')
+  }
+  /** the board's title (its first large heading), told to the coach with a question asked on it */
+  const boardTitle = () => {
+    const title = b.items.find((i) => i.type === 'text' && /^#\s/.test(i.md))
+    return title && title.type === 'text' ? title.md.replace(/^#+\s*/, '').split('\n')[0].trim().slice(0, 120) : name || ''
+  }
+  const askable = sel.some((id) => b.items.some((i) => i.id === id && itemText(i)))
+  /** the coach's popup about the selection; an answer can be pinned beside it on the board, with an arrow to it */
+  const pinNow = useRef<(ids: string[], q: string, md: string) => void>(() => {})
+  pinNow.current = (ids, q, md) => {
+    const cur = latest.current
+    const box0 = union(ids.flatMap((id) => { const r = rect(id); return r ? [r] : [] }))
+    if (!box0) return
+    const w = 420, right = box0.x + box0.w + 64
+    // beside the selection on the right where there is room, else under it
+    const clash = (x: number, y: number) => cur.items.some((i) => { const r = rect(i.id); return r && x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + 200 > r.y })
+    const at = !clash(right, box0.y) ? { x: right, y: box0.y } : { x: box0.x, y: box0.y + box0.h + 56 }
+    const id = uid()
+    const card: CanvasItem = { id, type: 'text', x: Math.round(at.x), y: Math.round(at.y), w, h: 120, md: `**${q.replace(/\*/g, '')}**\n\n${md}`, tone: boardTone(cur) === 'dark' ? 'clear' : 'sheet', size: 15 }
+    const arrow: Arrow = { id: uid(), from: { item: id }, to: { item: ids[0] }, bend: 0.2, rough: true, tip: 'open', width: 1.6, alpha: 0.7 }
+    commit({ ...cur, items: [...cur.items, card], arrows: [...cur.arrows, arrow] }, cur)
+    setSel([id])
+  }
+  const askAbout = (ids: string[], x: number, y: number) => {
+    const context = contextOf(ids)
+    if (!context.trim()) return
+    const keep = [...ids]
+    askCoach(context, x, y, (q, md) => pinNow.current(keep, q, md), boardTitle())
   }
   const patchItem = (id: string, p: Partial<CanvasItem>, record: boolean | string = true) => {
     const next = { ...b, items: b.items.map((i) => (i.id === id ? ({ ...i, ...p } as CanvasItem) : i)) }
@@ -752,7 +899,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (mod && e.shiftKey && e.key.toLowerCase() === 'e' && mode !== 'scratch') { e.preventDefault(); setLookOpen(false); setInkOpen(false); setExp((x) => ({ ...x, area: sel.length ? 'selection' : 'all' })); setExportOpen(true); return }
     if (mod && e.key.toLowerCase() === 'c' && sel.length) { e.preventDefault(); copy(sel); return }
     if (mod && e.key.toLowerCase() === 'x' && sel.length) { e.preventDefault(); copy(sel, true); return }
-    if (mod && e.key.toLowerCase() === 'a' && mode !== 'scratch') { e.preventDefault(); setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)); return }
+    if (mod && e.key.toLowerCase() === 'a' && mode !== 'scratch') { e.preventDefault(); selectAll(); return }
     if (mod || e.altKey) return
     if (e.key === ' ') { e.preventDefault(); setSpace(true); return }
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); remove(sel); return }
@@ -772,12 +919,15 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (e.code === 'KeyR' && mode !== 'scratch') { e.preventDefault(); setTurn(turn + (e.shiftKey ? -15 : 15)); return }
     const keys: Record<string, Tool> = mode === 'scratch'
       ? { h: 'hand', p: 'pen', s: 'shape', e: 'eraser' }
-      : { v: 'select', h: 'hand', t: 'text', g: 'graph', i: 'image', a: 'arrow', p: 'pen', s: 'shape', e: 'eraser' }
+      : { v: 'select', h: 'hand', t: 'text', g: 'graph', d: 'scene', i: 'image', a: 'arrow', p: 'pen', s: 'shape', e: 'eraser' }
     const k = keys[e.key.toLowerCase()]
     if (k) { e.preventDefault(); if (k === 'image') pickImage(); else setTool(k) }
   }
 
-  const say = (text: string, ms = 2600) => { setNote(text); window.setTimeout(() => setNote((n) => (n === text ? null : n)), ms) }
+  const say = (text: string, ms = 2600, act?: { label: string; run: () => void }) => {
+    setNote(text); setNoteAct(act ?? null)
+    window.setTimeout(() => setNote((n) => { if (n !== text) return n; setNoteAct(null); return null }), ms)
+  }
   /** what goes full screen: the split page when this is one of its views, else this board */
   const fullEl = () => fullHost?.current ?? box.current
   const enterFull = async () => {
@@ -831,6 +981,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     } finally { setExporting(false) }
   }
   /** zooms so everything on the board is in view (at most 200 %) */
+  /** a tall board (one the coach wrote) is shown from its top, as wide as reads, not shrunk to fit whole */
+  const fitTop = () => {
+    const el = box.current
+    const all = union([...latest.current.items.flatMap((i) => { const r = rect(i.id); return r ? [r] : [] }), ...latest.current.strokes.map(strokeBox)])
+    if (!el || !all) return
+    const W = el.clientWidth, H = el.clientHeight
+    const whole = Math.min((W - 64) / Math.max(1, all.w), (H - 110) / Math.max(1, all.h))
+    const z = Math.max(0.3, Math.min(1, Math.max(whole, Math.min((W - 64) / Math.max(1, all.w), 0.62))))
+    setCam({ z, x: W / 2 - (all.x + all.w / 2) * z, y: all.h * z <= H - 110 ? (H - 40) / 2 - (all.y + all.h / 2) * z : 40 - all.y * z })
+  }
   const fitAll = () => {
     const el = box.current
     const all = union([...b.items.flatMap((i) => { const r = rect(i.id); return r ? [r] : [] }), ...b.strokes.map(strokeBox)])
@@ -879,6 +1039,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       // a graph on the board zooms itself only with Alt (see GraphPlot's panKey); any other wheel is the board's
       const t = e.target as HTMLElement, gp = t.closest('.gplot')
       if (t.closest('.md-ed, .gfns') || (gp && (gp.classList.contains('pan-key') ? e.altKey : gp.matches(':focus-within')))) return
+      if (e.ctrlKey || e.metaKey || live !== 'block') viewMovingRef.current()
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
         const r = el.getBoundingClientRect(), k = zoomOf(el), { x: px, y: py } = unturn((e.clientX - r.left) / k, (e.clientY - r.top) / k)
@@ -904,7 +1065,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     const aid = t.closest('[data-arrow]')?.getAttribute('data-arrow')
     if (aid) { setLabelEdit(aid); return }
     const id = t.closest('[data-item]')?.getAttribute('data-item')
-    if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph') setGraphEdit(id); return }
+    if (id) { const k = b.items.find((i) => i.id === id)?.type; if (k === 'text') startEdit(id); else if (k === 'graph' || k === 'scene') setGraphEdit(id); return }
     const p = toWorld(cx, cy)
     const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(p.x - 20), y: Math.round(p.y - 20), w: 260, h: 60, tone: cardTone }
     commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true)
@@ -952,6 +1113,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
     }
     if (target.closest('.md-ed, .board-tools, .sel-tools, .arrow-label-ed, .gfig-btn, .board-look')) return
+    // a picture selected on its own is live: a drag on it turns it, its bar and sliders are its own (its grip moves it)
+    if (target.closest('.fig-live .pic-draw, .fig-live .pic-bar, .fig-live .pic-sliders, .fig-live .pic-bad')) return
     setLookOpen(false); setInkOpen(false); setExportOpen(false); setDockOpen(false); setSplitOpen(false)
     setPop(null)
     box.current?.focus({ preventScroll: true })
@@ -980,6 +1143,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       return
     }
     if (tool === 'graph') { add({ id: uid(), type: 'graph', fns: STARTER, x: Math.round(p.x - 320), y: Math.round(p.y - 170), w: 640, h: 320 }); return }
+    if (tool === 'scene') { add({ id: uid(), type: 'scene', src: SCENE_STARTER, x: Math.round(p.x - 260), y: Math.round(p.y - 190), w: 520, h: 380 }); return }
     if (tool === 'image') { pickImage(p); setTool('select'); return }
     // select tool
     if (cropId) {
@@ -1000,12 +1164,22 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (handle) {
       const id = target.closest('[data-item]')!.getAttribute('data-item')!
       const r = rect(id)!
-      setDrag({ k: 'resize', sx: fp.x, sy: fp.y, start: b, id, w: r.w, h: r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
+      // a picture's height is its drawing's (its bar and caption come on top of it)
+      const own = b.items.find((i) => i.id === id)
+      setDrag({ k: 'resize', sx: fp.x, sy: fp.y, start: b, id, w: r.w, h: own?.type === 'figure' ? own.h : r.h, dir: (handle.dataset.dir as 'e' | 's' | 'se') ?? 'se' })
       return
     }
     if (target.closest('.bend-handle')) { setDrag({ k: 'bend', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')! }); return }
+    const endHandle = target.closest<HTMLElement>('.end-handle')
+    if (endHandle) { setDrag({ k: 'end', start: b, id: target.closest('[data-arrow]')!.getAttribute('data-arrow')!, which: endHandle.dataset.end as 'from' | 'to' }); return }
     const arrowId = target.closest('[data-arrow]')?.getAttribute('data-arrow')
-    if (arrowId) { setSel(e.shiftKey ? [...sel, arrowId] : [arrowId]); return }
+    if (arrowId) {
+      // an arrow is picked up like a card: its free ends move, ends tied to cards stay on them
+      const ids = sel.includes(arrowId) ? sel : e.shiftKey ? [...sel, arrowId] : [arrowId]
+      setSel(ids)
+      setDrag({ k: 'move', sx: fp.x, sy: fp.y, start: b, ids, moved: false })
+      return
+    }
     const id = cardAt(target, p)
     if (id) {
       if (editing === id) return
@@ -1079,6 +1253,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     fns: (id: string, fns: GraphItem['fns']) => patchItem(id, { fns } as Partial<CanvasItem>),
     view: (id: string, view: NonNullable<GraphItem['view']>) => patchItem(id, { view } as Partial<CanvasItem>),
     graph: (id: string, on: boolean) => setGraphEdit(on ? id : null),
+    scene: (id: string, p: { src?: string; cam?: SceneItem['cam'] }) => patchItem(id, p as Partial<CanvasItem>),
   })
   cardNow.current = {
     ...cardNow.current,
@@ -1086,6 +1261,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     end: () => endEdit(),
     fns: (id, fns) => patchItem(id, { fns } as Partial<CanvasItem>),
     view: (id, view) => patchItem(id, { view } as Partial<CanvasItem>),
+    scene: (id, p) => patchItem(id, p as Partial<CanvasItem>),
   }
   const cardFns = useRef(new Map<string, CardCbs>())
   const cardCbs = (id: string): CardCbs => {
@@ -1093,7 +1269,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     if (!c) {
       const n = cardNow
       c = { onSize: (w, h) => n.current.size(id, w, h), onText: (md) => n.current.text(id, md), onEndEdit: () => n.current.end(),
-        onFns: (f) => n.current.fns(id, f), onView: (v) => n.current.view(id, v), setGraphEdit: (on) => n.current.graph(id, on) }
+        onFns: (f) => n.current.fns(id, f), onView: (v) => n.current.view(id, v), onScene: (p) => n.current.scene(id, p), setGraphEdit: (on) => n.current.graph(id, on) }
       cardFns.current.set(id, c)
     }
     return c
@@ -1118,8 +1294,29 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     })
   }
 
+  // moving, resizing or turning something redraws the board once a frame, with the pointer's latest place: a pen
+  // or a fast mouse reports far more often than a tablet can draw. Lifting the pointer applies the last one first.
+  type Moved = Pick<React.PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'pointerType' | 'pointerId' | 'nativeEvent'>
+  const moveFrame = useRef<{ id: number; e: Moved } | null>(null)
+  const moveNow = useRef<(e: Moved) => void>(() => {})
+  const flushMove = () => {
+    const f = moveFrame.current
+    if (!f) return
+    cancelAnimationFrame(f.id)
+    moveFrame.current = null
+    flushSync(() => moveNow.current(f.e))
+  }
+  useEffect(() => () => { if (moveFrame.current) cancelAnimationFrame(moveFrame.current.id) }, [])
   const move = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch' && fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (!drag) return
+    // (the pen keeps every point in a ref and draws one path; the eraser must see every point it passes)
+    if (drag.k === 'pinch' || drag.k === 'pan' || drag.k === 'pen' || drag.k === 'erase') { moveNow.current(e); return }
+    const ev: Moved = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, altKey: e.altKey, pointerType: e.pointerType, pointerId: e.pointerId, nativeEvent: e.nativeEvent }
+    if (moveFrame.current) { moveFrame.current.e = ev; return }
+    moveFrame.current = { e: ev, id: requestAnimationFrame(() => { const f = moveFrame.current; moveFrame.current = null; if (f) moveNow.current(f.e) }) }
+  }
+  moveNow.current = (e: Moved) => {
     if (!drag) return
     if (drag.k === 'pinch') {
       if (fingers.current.size < 2) return
@@ -1190,6 +1387,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         // a text card given a height keeps it as its least height; it still grows with its text
         setB({ ...drag.start, items: drag.start.items.map((i) => (i.id !== drag.id ? i : i.type === 'text'
           ? { ...i, w: Math.round(w), ...(sh ? { h: Math.round(h), sized: true } : {}) }
+          // a formula and a key grow with what is written on them: only their width is theirs to set
+          : i.type === 'math' || i.type === 'legend' ? { ...i, w: Math.round(w) }
           : { ...i, w: Math.round(w), h: Math.round(h) })) })
         break
       }
@@ -1220,6 +1419,16 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
         else for (const sq of [-180, -90, 0, 90, 180]) if (Math.abs(deg - sq) < 4) deg = sq
         deg = Math.round(deg)
         setB({ ...drag.start, items: drag.start.items.map((i) => { if (i.id !== drag.id) return i; const { rot: _, ...rest } = i; return (deg && deg !== -180 ? { ...rest, rot: deg } : deg === -180 ? { ...rest, rot: 180 } : rest) as CanvasItem }) })
+        break
+      }
+      case 'end': {
+        const a = drag.start.arrows.find((x) => x.id === drag.id)
+        if (!a) return
+        const other = drag.which === 'from' ? a.to : a.from
+        const id = e.altKey ? null : itemAt(e.clientX, e.clientY)
+        // onto a card (not the one the other end is on): tied to it; elsewhere a free point
+        const end: End = id && !('item' in other && other.item === id) ? { item: id } : { x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 }
+        setB({ ...drag.start, arrows: drag.start.arrows.map((x) => (x.id === drag.id ? { ...x, [drag.which]: end } : x)) })
         break
       }
       case 'bend': {
@@ -1260,6 +1469,12 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     lastChar.current = { raw, out: neat.map((x) => x.id), at: Date.now() }
   }
   const up = (e: React.PointerEvent) => {
+    // a move still waiting for its frame is applied first, and the rest of the lift runs with the board it made
+    if (moveFrame.current) { flushMove(); upLater.current(e); return }
+    upLater.current(e)
+  }
+  const upLater = useRef<(e: React.PointerEvent) => void>(() => {})
+  upLater.current = (e: React.PointerEvent) => {
     window.clearTimeout(penHold.current)
     if (e.pointerType === 'touch') {
       fingers.current.delete(e.pointerId)
@@ -1290,7 +1505,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       }
       case 'erase': if (erased.current) commit(b, d.start); break
       case 'move': if (d.moved) commit(b, d.start); break
-      case 'resize': case 'bend': case 'rotate': case 'crop': case 'cropPan': commit(b, d.start); break
+      case 'resize': case 'bend': case 'rotate': case 'crop': case 'cropPan': case 'end': commit(b, d.start); break
       case 'arrow': {
         const id = itemAt(e.clientX, e.clientY)
         const to: End = id ? { item: id } : { x: d.to.x, y: d.to.y }
@@ -1376,6 +1591,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
       { t: 'hand', icon: <Hand size={17} strokeWidth={1.7} />, label: tr('Move the board'), key: 'H' },
       { t: 'text', icon: <Type size={17} strokeWidth={1.7} />, label: tr('Text card (Markdown + LaTeX)'), key: 'T' },
       { t: 'graph', icon: <ChartSpline size={17} strokeWidth={1.7} />, label: tr('Graph'), key: 'G' },
+      { t: 'scene', icon: <Rotate3d size={17} strokeWidth={1.7} />, label: tr('3D scene'), key: 'D' },
       { t: 'image', icon: <ImagePlus size={17} strokeWidth={1.7} />, label: tr('Image (or paste one)'), key: 'I' },
       { t: 'arrow', icon: <MoveUpRight size={17} strokeWidth={1.7} />, label: tr('Arrow: drag from one card to another'), key: 'A' },
       { t: 'pen', icon: <PenLine size={17} strokeWidth={1.7} />, label: tr('Pen (stop and hold for a straight line, or Shift)'), key: 'P' },
@@ -1407,7 +1623,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
   }
   const cursor = drag?.k === 'pan' ? 'grabbing' : space || tool === 'hand' ? 'grab' : tool === 'pen' || tool === 'shape' ? 'crosshair' : tool === 'eraser' ? 'cell'
-    : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' ? 'crosshair' : 'default'
+    : tool === 'text' ? 'text' : tool === 'arrow' || tool === 'graph' || tool === 'scene' ? 'crosshair' : 'default'
 
   return (
     <div className={`board b-${mode}` + (docked ? ` dock-${dock}` : '') + (tool === 'pen' || tool === 'shape' || tool === 'eraser' || tool === 'arrow' ? ' drawing' : '') + (drag?.k === 'pinch' ? ' pinching' : '') + (full ? ' b-full' + (full === 'css' && !fullHost ? ' b-full-css' : '') : '') + (tone === 'dark' ? ' look-chalk' + (isHex(b.bg) ? '' : ` chalk-${b.bg ?? 'black'}`) : tone === 'light' ? ' look-light' : '')} ref={box} tabIndex={0}
@@ -1464,9 +1680,21 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             const on = sel.includes(a.id)
             return (
               <g key={a.id} data-arrow={a.id} className={'arrow' + (on ? ' on' : '')}>
-                <path d={g.d} className="arrow-hit" />
+                {/* the line takes a touch this wide on screen, whatever the zoom */}
+                <path d={g.d} className="arrow-hit" style={{ strokeWidth: 24 / cam.z }} />
                 <ArrowView a={a} g={g} color={ink(a.color)} />
-                {on && one === a.id && tool === 'select' && <circle className="bend-handle" cx={g.mid.x} cy={g.mid.y} r={6 / cam.z} />}
+                {on && one === a.id && tool === 'select' && <>
+                  {([['from', g.a], ['to', g.b]] as const).map(([w, q]) => (
+                    <g key={w} className={'end-handle' + ('item' in a[w] ? ' tied' : '')} data-end={w}>
+                      <circle className="handle-hit" cx={q.x} cy={q.y} r={16 / cam.z} />
+                      <circle className="handle-dot" cx={q.x} cy={q.y} r={6.5 / cam.z} style={{ strokeWidth: 2 / cam.z }} />
+                    </g>
+                  ))}
+                  <g className="bend-handle">
+                    <circle className="handle-hit" cx={g.mid.x} cy={g.mid.y} r={16 / cam.z} />
+                    <circle className="handle-dot" cx={g.mid.x} cy={g.mid.y} r={6 / cam.z} style={{ strokeWidth: 2 / cam.z }} />
+                  </g>
+                </>}
               </g>
             )
           })}
@@ -1498,7 +1726,7 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           return <img className="crop-ghost" src={it.src} alt="" draggable={false} style={{ left: f.x, top: f.y, width: f.w, height: f.h, filter: imgFilter(it) }} />
         })()}
         {b.items.map((it) => (
-          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? CORNER : EDGES} graphEdit={graphEdit === it.id} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id}
+          <Item key={it.id} it={it} cropping={cropId === it.id} mathFollows={!!b.mathFollows} font={b.textFont ?? DEFAULT_FONT} size={b.textSize ?? DEFAULT_SIZE} handles={it.type === 'image' ? CORNER : it.type === 'math' || it.type === 'legend' ? SIDE : EDGES} graphEdit={graphEdit === it.id} on={sel.includes(it.id)} solo={one === it.id} editing={editing === it.id}
             {...cardCbs(it.id)} />
         ))}
 
@@ -1669,6 +1897,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
                 </span>
               </span>
             )}
+            {selItem?.type === 'scene' && (
+              <span className="st-group">
+                <button className="btn ghost sm" onClick={() => setGraphEdit(selItem.id)}><Pencil size={13} strokeWidth={1.8} />{tr('Edit scene')}</button>
+              </span>
+            )}
             {selItem?.type === 'graph' && (
               <span className="st-group">
                 <button className="btn ghost sm" onClick={() => setGraphEdit(selItem.id)}><Pencil size={13} strokeWidth={1.8} />{tr('Edit graph')}</button>
@@ -1727,7 +1960,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               <span className="st-group">
                 <button className="btn ghost sm" onClick={() => setLabelEdit(selArrow.id)}>{tr('Label')}</button>
                 <button className="btn ghost sm" onClick={() => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })}>{(selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved')}</button>
+                <button className="icon-btn sm" title={tr('Reverse the arrow')} aria-label={tr('Reverse the arrow')} onClick={() => reverseArrows([selArrow.id])}><ArrowLeftRight size={14} strokeWidth={1.7} /></button>
               </span>
+              {'item' in selArrow.from && 'item' in selArrow.to && <span className="st-hint">{tr('Tied to two cards: drag an end to move it')}</span>}
             </>}
             {placeable.length > 1 && <>
               {!inkOnly && <span className="st-sep st-lead" />}
@@ -1740,6 +1975,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
             </>}
             <span className="st-sep" />
             <span className="st-group">
+              {askable && (
+                <button className="btn sm st-ask" title={tr('Ask the coach about what is selected')} onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); askAbout(sel, r.left, r.bottom + 8) }}>
+                  <MessageSquareText size={14} strokeWidth={1.7} />{tr('Ask about this')}</button>
+              )}
               {!(selArrows.length === sel.length) && (
                 <button className="icon-btn sm" title={tr('Duplicate  Ctrl D')} aria-label={tr('Duplicate')} onClick={() => duplicate(sel)}><Copy size={14} strokeWidth={1.7} /></button>
               )}
@@ -1821,7 +2060,9 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
           <button className="tool" onClick={redo} disabled={!hx.future.length} title={tr('Redo  Ctrl Shift Z')} aria-label={tr('Redo')}><Redo2 size={17} strokeWidth={1.7} /></button>
           {mode === 'scratch'
             ? <button className="tool danger" onClick={() => commit({ ...b, strokes: [] })} disabled={!b.strokes.length} title={tr('Clear the paper')} aria-label={tr('Clear the paper')}><Trash2 size={17} strokeWidth={1.7} /></button>
-            : <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>}
+            : sel.length || (!b.items.length && !b.strokes.length && !b.arrows.length)
+              ? <button className="tool" onClick={() => remove(sel)} disabled={!sel.length} title={tr('Remove the selection')} aria-label={tr('Remove the selection')}><Trash2 size={17} strokeWidth={1.7} /></button>
+              : <button className="tool danger" onClick={clearAll} title={tr('Clear the page (Ctrl Z brings it back)')} aria-label={tr('Clear the page')}><Trash2 size={17} strokeWidth={1.7} /></button>}
           <button className="tool zoom mono" onClick={() => setCam((c) => ({ ...c, z: 1 }))} title={tr('Back to 100 %')}>{Math.round(cam.z * 100)}%</button>
           {turn !== 0 && (
             <button className="tool zoom mono turn-chip" onClick={() => setTurn(0)} title={tr('The view is turned {d}°: click to straighten it', { d: turn })} aria-label={tr('Straighten the view')}>
@@ -2001,9 +2242,10 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               boardClip && item(<ClipboardPaste {...I} />, tr('Paste here'), () => paste(menu.at), 'Ctrl V'),
               item(<Type {...I} />, tr('Text card here'), () => { const it: CanvasItem = { id: uid(), type: 'text', md: '', x: Math.round(menu.at.x), y: Math.round(menu.at.y), w: 260, h: 60, tone: cardTone }; commit({ ...b, items: [...b.items, it] }); setSel([it.id]); startEdit(it.id, true) }, 'T'),
               item(<ChartSpline {...I} />, tr('Graph here'), () => add({ id: uid(), type: 'graph', fns: STARTER, x: Math.round(menu.at.x), y: Math.round(menu.at.y), w: 640, h: 320 }), 'G'),
+              item(<Rotate3d {...I} />, tr('3D scene here'), () => add({ id: uid(), type: 'scene', src: SCENE_STARTER, x: Math.round(menu.at.x), y: Math.round(menu.at.y), w: 520, h: 380 }), 'D'),
               item(<ImagePlus {...I} />, tr('Image here'), () => pickImage(menu.at), 'I'),
               sep('s1'),
-              item(<SquareDashedMousePointer {...I} />, tr('Select all'), () => setSel([...b.items, ...b.strokes, ...b.arrows].map((x) => x.id)), 'Ctrl A'),
+              item(<SquareDashedMousePointer {...I} />, tr('Select all'), selectAll, 'Ctrl A'),
               item(<Presentation {...I} />, tr('Board look…'), () => setLookOpen(true)),
               (b.items.length > 0 || b.strokes.length > 0) && item(<Expand {...I} />, tr('Fit everything in view'), fitAll, 'Shift 1'),
               (b.items.length > 0 || b.strokes.length > 0) && item(<ImageDown {...I} />, tr('Export as a picture…'), () => { setExp((x) => ({ ...x, area: 'all' })); setExportOpen(true) }, 'Ctrl Shift E'),
@@ -2012,6 +2254,8 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               item(<RotateCcw {...I} />, tr('Turn the view left'), () => setTurn(turn - 15), 'Shift R'),
               item(<RotateCw {...I} />, tr('Turn the view right'), () => setTurn(turn + 15), 'R'),
               turn !== 0 && item(<Compass {...I} />, tr('Straighten the view'), () => setTurn(0)),
+              (b.items.length > 0 || b.strokes.length > 0 || b.arrows.length > 0) && sep('s3'),
+              (b.items.length > 0 || b.strokes.length > 0 || b.arrows.length > 0) && item(<Trash2 {...I} />, tr('Clear the page'), clearAll, undefined, true),
             ]
             const text = selItem?.type === 'text' ? selItem : null
             return [
@@ -2027,9 +2271,11 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               selItem?.type === 'image' && item(<Captions {...I} />, selItem.caption ? tr('Edit caption') : tr('Add caption'), () => setCapEdit(selItem.id)),
               selItem?.type === 'image' && item(<ImageUp {...I} />, tr('Replace the picture…'), () => replaceImage(selItem.id)),
               selItem?.type === 'graph' && item(<Pencil {...I} />, tr('Edit graph'), () => setGraphEdit(selItem.id)),
+              selItem?.type === 'scene' && item(<Pencil {...I} />, tr('Edit scene'), () => setGraphEdit(selItem.id)),
               selArrow && item(<Type {...I} />, tr('Label'), () => setLabelEdit(selArrow.id)),
               selArrow && item(<MoveUpRight {...I} />, (selArrow.bend ?? 0.12) ? tr('Straight') : tr('Curved'), () => patchArrow(selArrow.id, { bend: (selArrow.bend ?? 0.12) ? 0 : 0.12 })),
-              (text || selItem?.type === 'image' || selItem?.type === 'graph' || selArrow) && sep('s0'),
+              selArrows.length > 0 && item(<ArrowLeftRight {...I} />, tr('Reverse the arrow'), () => reverseArrows(selArrows.map((a) => a.id))),
+              (text || selItem?.type === 'image' || selItem?.type === 'graph' || selItem?.type === 'scene' || selArrow) && sep('s0'),
               item(<Scissors {...I} />, tr('Cut'), () => copy(sel, true), 'Ctrl X'),
               item(<Copy {...I} />, tr('Copy'), () => copy(sel), 'Ctrl C'),
               boardClip && item(<ClipboardPaste {...I} />, tr('Paste'), () => paste(), 'Ctrl V'),
@@ -2041,12 +2287,13 @@ export default function BoardView({ board, onChange, mode, height, onHeight, too
               placeable.length > 1 && item(<ArrowDownToLine {...I} />, tr('Align top edges'), () => align(placeable, 'top')),
               sep('s2'),
               item(<ImageDown {...I} />, tr('Export the selection as a picture…'), () => { setExp((x) => ({ ...x, area: 'selection' })); setExportOpen(true) }, 'Ctrl Shift E'),
-              text && item(<MessageSquareText {...I} />, tr('Ask the coach about this'), () => askCoach(text.md.slice(0, 600), menu.x, menu.y)),
+              askable && item(<MessageSquareText {...I} />, tr('Ask the coach about this'), () => askAbout(sel, menu.x, menu.y)),
               item(<Trash2 {...I} />, tr('Delete'), () => remove(sel), 'Del', true),
             ]
           }}
         </BoardMenu>, overlayRoot())}
-      {note && <div className="board-note" role="status">{note}</div>}
+      {note && <div className={'board-note' + (noteAct ? ' has-act' : '')} role="status">{note}
+        {noteAct && <button className="btn ghost sm" onPointerDown={(e) => e.stopPropagation()} onClick={noteAct.run}>{noteAct.label}</button>}</div>}
       {mode === 'block' && onHeight && !full && (
         <div className="block-resize" aria-hidden onPointerDown={(e) => {
           e.stopPropagation()
@@ -2064,10 +2311,28 @@ type GraphItem = Extract<CanvasItem, { type: 'graph' }>
 type CardCbs = {
   onSize: (w: number, h: number) => void; onText: (md: string) => void; onEndEdit: () => void; setGraphEdit: (on: boolean) => void
   onFns: (f: GraphItem['fns']) => void; onView: (v: NonNullable<GraphItem['view']>) => void
+  onScene: (p: { src?: string; cam?: SceneItem['cam'] }) => void
 }
-const CORNER: ('e' | 's' | 'se')[] = ['se'], EDGES: ('e' | 's' | 'se')[] = ['e', 's', 'se']
+type SceneItem = Extract<CanvasItem, { type: 'scene' }>
+const CORNER: ('e' | 's' | 'se')[] = ['se'], EDGES: ('e' | 's' | 'se')[] = ['e', 's', 'se'], SIDE: ('e' | 's' | 'se')[] = ['e']
+/** a card as the coach reads it: its words, its formula and the names of its parts, its key, its picture's lines */
+export function itemText(i: CanvasItem): string {
+  switch (i.type) {
+    case 'text': return i.md.trim().slice(0, 900)
+    case 'math': return [i.head && `**${i.head}**`, `$$${i.tex}$$`, ...(i.parts ?? []).map((p) => `- $${p.of}$: ${p.label}`), i.note].filter(Boolean).join('\n')
+    case 'legend': return [i.head && `**${i.head}**`, ...i.rows.map((r) => `- $${r.sym.replace(/^\$|\$$/g, '')}$: ${r.text}`)].filter(Boolean).join('\n')
+    case 'figure': return `${i.caption ? i.caption + '\n' : ''}\`\`\`${i.kind}\n${i.src.slice(0, 1400)}\n\`\`\``
+    case 'scene': return `\`\`\`scene\n${i.src.slice(0, 1400)}\n\`\`\``
+    case 'graph': return i.fns.map((f) => f.expr).filter(Boolean).map((e) => `$${e}$`).join(', ')
+    case 'image': return i.caption ?? ''
+  }
+}
+/** cards whose height is what is written on them */
+const GROWS = new Set<CanvasItem['type']>(['text', 'math', 'legend', 'figure'])
+const STILL_PIC = { still: true, plain: true }, LIVE_PIC = { plain: true }
+const capHtml = (s: string) => labelHtml(s, (x) => { try { return katex.renderToString(x, { throwOnError: false, strict: 'ignore' }) } catch { return x } })
 
-const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, graphEdit, setGraphEdit, handles, font, size, cropping, mathFollows }: {
+const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEdit, onFns, onView, onScene, graphEdit, setGraphEdit, handles, font, size, cropping, mathFollows }: {
   it: CanvasItem; cropping: boolean; mathFollows: boolean; handles: ('e' | 's' | 'se')[]; font: FontKey; size: number; on: boolean; graphEdit: boolean; solo: boolean; editing: boolean
 } & CardCbs) {
   const ref = useRef<HTMLDivElement>(null)
@@ -2091,7 +2356,7 @@ const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEd
     + (it.type === 'text' ? (it.ink ? ' has-ink' : '') + (it.caps ? ' caps' : '') + (it.chalky ? ' chalky' : '') : '')
     + (cropping ? ' cropping' : '') + (it.type === 'text' && math !== 'tex' ? ' own-math' : '') + (it.type === 'text' && code ? ' own-code' : '')
   // a text card's type: its own, else the board's
-  const type = it.type === 'text' ? { '--card-font': FONT_STACK[cardFont], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}),
+  const type = it.type === 'math' || it.type === 'legend' ? { '--card-font': FONT_STACK[font] } : it.type === 'text' ? { '--card-font': FONT_STACK[cardFont], '--card-fs': (it.size ?? size) + 'px', ...(it.ink ? { '--card-ink': ink(it.ink) } : {}),
     // a formula or code in a font of its own is sized against the card's text: as large as the words when it is their font
     ...(math !== 'tex' ? { '--math-font': FONT_STACK[math === 'same' ? cardFont : math], '--math-scale': FONT_SCALE[math === 'same' ? cardFont : math] / FONT_SCALE[cardFont] } : {}),
     ...(code ? { '--code-font': FONT_STACK[code === 'same' ? cardFont : code], '--code-scale': FONT_SCALE[code === 'same' ? cardFont : code] / FONT_SCALE[cardFont] } : {}) } : {}
@@ -2101,13 +2366,29 @@ const Item = memo(function Item({ it, on, solo, editing, onSize, onText, onEndEd
     <div ref={ref} className={cls} data-item={it.id} lang={it.type === 'text' && looksTurkish(it.md) ? 'tr' : undefined}
       style={{ ...type, ...(it.rot && !cropping ? { transform: `rotate(${it.rot}deg)` } : {}),
         // a picture mixes with the board under it as a whole (its glow and caption included)
-        ...(it.type === 'image' ? { mixBlendMode: it.blend, opacity: it.opacity } : {}), left: it.x, top: it.y, width: it.w, height: it.type === 'text' ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
+        ...(it.type === 'image' ? { mixBlendMode: it.blend, opacity: it.opacity } : {}), left: it.x, top: it.y, width: it.w, height: GROWS.has(it.type) ? undefined : it.h, minHeight: it.type === 'text' ? (it.sized ? it.h : 40) : undefined,
         ...(own && ownText ? { '--tone-own': own, '--t1': ownText, '--t2': ownText, '--t3': ownText, '--white': ownText } : {}) } as CSSProperties}>
       {it.type === 'text' && (editing
         ? <MdEditor value={it.md} onChange={onText} onDone={onEndEdit} compact />
-        : it.md.trim() ? <NoteMd text={it.md} /> : <span className="t3">{tr('Empty card')}</span>)}
+        : it.md.trim() ? <NoteMd text={it.md} still /> : <span className="t3">{tr('Empty card')}</span>)}
       {it.type === 'graph' && (
         <GraphFigure panKey fns={it.fns} view={it.view} look={it.look} onFns={onFns} onView={onView} height={it.h} edit={graphEdit} setEdit={setGraphEdit} />
+      )}
+      {/* on the board a scene is a still picture, so a drag moves the card: it turns and zooms in its editor */}
+      {it.type === 'scene' && (
+        <SceneFigure still src={it.src} cam={it.cam} height={it.h} onSrc={(src) => onScene({ src })} onCam={(cam) => onScene({ cam })} edit={graphEdit} setEdit={setGraphEdit} />
+      )}
+      {it.type === 'math' && <MathCard src={it.tex} parts={it.parts} head={it.head} note={it.note} size={it.size} />}
+      {it.type === 'legend' && <LegendCard rows={it.rows} head={it.head} />}
+      {/* the coach's picture: still while the board is worked on; selected on its own it turns, plays and steps */}
+      {it.type === 'figure' && (
+        <PictureMode.Provider value={solo && !editing ? LIVE_PIC : STILL_PIC}>
+          <div className={solo ? 'fig-live' : 'fig-still'}>
+            {solo && <div className="fig-grip" title={tr('Drag to move')}><GripHorizontal size={14} strokeWidth={1.8} /></div>}
+            <Picture kind={it.kind} src={it.src} height={it.h} />
+          </div>
+          {it.caption && <div className="fig-cap" dangerouslySetInnerHTML={{ __html: capHtml(it.caption) }} />}
+        </PictureMode.Provider>
       )}
       {it.type === 'image' && (() => {
         const f = imgFilter(it), frame: CSSProperties = { borderRadius: it.radius ?? 12, ...(isHex(it.border) ? { boxShadow: `0 0 0 1.5px ${it.border}` } : {}) }

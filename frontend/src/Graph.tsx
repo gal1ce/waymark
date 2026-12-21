@@ -183,7 +183,8 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
   look?: GraphLook
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const grid = look?.grid !== false, axes = look?.axes !== false, numbers = look?.numbers !== false, frame = look?.frame !== false, hand = !!look?.hand
+  const L = { ...DEFAULT_LOOK, ...look }
+  const grid = !!L.grid, axes = !!L.axes, numbers = !!L.numbers, frame = !!L.frame, hand = !!L.hand
   const arrows = !!look?.arrows, xName = look?.xName?.trim(), yName = look?.yName?.trim()
   const own = frameStyle(look)
   const fid = 'hand' + useId().replace(/:/g, '')
@@ -303,10 +304,11 @@ export function GraphPlot({ fns, reads, view, onView, height = 280, still, panKe
         </g>}
         {axes && xName && <PlotLabel x={w - 4} y={ax} text={xName} anchor={ax > h - 30 ? 'nw' : 'sw'} className="axis" />}
         {axes && yName && <PlotLabel x={ay} y={4} text={yName} anchor={ay > w - 40 ? 'sw' : 'se'} className="axis" />}
-        {numbers && xs.filter((t) => Math.abs(t) > sxStep / 1e6).map((t) => (
+        {/* a number that would be cut by the plot's edge isn't written */}
+        {numbers && xs.filter((t) => Math.abs(t) > sxStep / 1e6 && tickFits(sx(t), fmtTick(t, sxStep), w)).map((t) => (
           <text key={'tx' + t} x={sx(t)} y={Math.min(h - 4, ax + 14)} className="g-tick" textAnchor="middle">{fmtTick(t, sxStep)}</text>
         ))}
-        {numbers && ys.filter((t) => Math.abs(t) > syStep / 1e6).map((t) => (
+        {numbers && ys.filter((t) => Math.abs(t) > syStep / 1e6 && sy(t) > 9 && sy(t) < h - 3).map((t) => (
           <text key={'ty' + t} x={Math.max(4, Math.min(w - 4, ay - 6))} y={sy(t) + 4} className="g-tick" textAnchor={ay - 6 < 30 ? 'start' : 'end'}>{fmtTick(t, syStep)}</text>
         ))}
         <g filter={hand ? `url(#${fid})` : undefined}>
@@ -438,7 +440,7 @@ export function GraphCard({ fns, view, onFns, onView, height = 320, stack, autoF
         })}
         <button className="gx-add" onClick={() => insert(fns.length)}><Plus size={14} strokeWidth={1.8} />{t('Add a line')}<span className="gx-eg">y = …, a = 2, x² + y² = 9, y &gt; x, (1, 2) "A", y = x {'{'}0 &lt; x &lt; 3{'}'}</span></button>
       </div>
-      <div className="gx-plot"><GraphPlot fns={fns} reads={reads} view={view} onView={onView} height={height} /></div>
+      <div className="gx-plot"><GraphPlot fns={fns} reads={reads} view={view} onView={onView} height={height} look={EDIT_LOOK} /></div>
     </div>
   )
 }
@@ -512,6 +514,14 @@ export function GraphFigure({ fns, view, onFns, onView, height, still, panKey, e
   )
 }
 
+/** How a graph looks unless its own look says otherwise, in the chat, a document and on a board: axes and their numbers,
+ *  no grid and no frame, so it floats on the page. A look that sets grid or frame keeps it. */
+/** the formula editor's plot: a grid to read values off, in its frame */
+const EDIT_LOOK: GraphLook = { grid: true, frame: true }
+export const DEFAULT_LOOK = { grid: false, axes: true, numbers: true, frame: false } as const satisfies GraphLook
+/** an x number centred at `x` stays whole inside a plot `w` wide (about 6.5 px a character) */
+const tickFits = (x: number, text: string, w: number) => { const half = text.length * 3.3 + 2; return x - half >= 0 && x + half <= w }
+
 type Flag = 'grid' | 'axes' | 'numbers' | 'frame' | 'hand' | 'arrows'
 const LOOKS: { k: Flag; label: 'Grid' | 'Axes' | 'Numbers' | 'Frame' | 'Hand-drawn' | 'Arrows on the axes' }[] = [
   { k: 'grid', label: 'Grid' }, { k: 'axes', label: 'Axes' }, { k: 'arrows', label: 'Arrows on the axes' }, { k: 'numbers', label: 'Numbers' }, { k: 'frame', label: 'Frame' }, { k: 'hand', label: 'Hand-drawn' },
@@ -546,12 +556,13 @@ export function GraphLookMenu({ look, onLook }: { look?: GraphLook; onLook: (l: 
     document.addEventListener('pointerdown', down, true); window.addEventListener('keydown', key, true)
     return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true) }
   }, [open])
-  const on = (k: Flag) => (OPT_IN.has(k) ? !!look?.[k] : look?.[k] !== false)
+  const on = (k: Flag) => (OPT_IN.has(k) ? !!look?.[k] : !!(look?.[k] ?? DEFAULT_LOOK[k as keyof typeof DEFAULT_LOOK]))
   const tidy = (next: GraphLook) => onLook(Object.keys(next).length ? next : undefined)
   const flip = (k: Flag) => {
     const next: GraphLook = { ...look }
     if (OPT_IN.has(k)) { if (look?.[k]) delete next[k]; else next[k] = true }
-    else if (on(k)) next[k] = false; else delete next[k]
+    // a switch back to the default drops the setting; away from it, the look keeps it
+    else if (on(k) === !!DEFAULT_LOOK[k as keyof typeof DEFAULT_LOOK]) next[k] = !on(k); else delete next[k]
     tidy(next)
   }
   const name = (k: 'xName' | 'yName', v: string) => { const next: GraphLook = { ...look }; if (v) next[k] = v; else delete next[k]; tidy(next) }

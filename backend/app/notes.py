@@ -29,7 +29,8 @@ def assets_dir() -> Path:
 def _empty(kind: str) -> dict:
     if kind == "canvas":
         return {"canvas": {"items": [], "arrows": [], "strokes": []}}
-    return {"blocks": [{"id": secrets.token_hex(4), "type": "text", "md": ""}]}
+    # A3: wide enough for a derivation with a figure beside it (pages made before this stay as they were)
+    return {"blocks": [{"id": secrets.token_hex(4), "type": "text", "md": ""}], "page": {"size": "A3"}}
 
 
 def _row(r: dict, body: bool) -> dict:
