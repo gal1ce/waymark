@@ -29,6 +29,31 @@ _MAKE_W = re.compile(r"(olu[şs]tur|haz[ıi]rla|[üu]ret|\byap\b|\byapar\s*m[ıi
                      r"sayfas[ıi]na|\bcreate\b|\bmake\b|\bgenerate\b|\bbuild\b|\bprepare\b|\bgive me\b|\bset up\b|\bto the tests? page)", re.I)
 _NOT_PRACTICE = re.compile(r"(g[üu]n\s*sonu|end[- ]of[- ]day|\beod\b|kapal[ıi] kitap|closed[- ]book)", re.I)
 _ASK_Q = re.compile(r"soru\s*sor|\bask\s+(?:you\s+)?(?:a\s+|some\s+|more\s+)?questions?", re.I)
+# The user asking about their own next step or about the app ("Practice set'e basıp test mi oluşturcam?", "nasıl test
+# oluştururum", "should I make a quiz?", "test oluşturma") is answered, not acted on: the verb is the user's own
+# (I will / do I / should I), passive, or a "don't". The model still has the tool if it reads a wish in it.
+_MAKE_STEM = r"(?:olu[şs]tur|haz[ıi]rla|[üu]ret|\byap)"
+_SELF_Q = re.compile(
+    _MAKE_STEM + r"(?:"
+    r"y?[aeıi]?c[ae](?:[gğ][ıi]m|m)\b|y?[aeıi]?c[ae]k\s+m[ıi]y[ıi]m"         # oluşturcam, oluşturacağım, yapıcam, yapacak mıyım
+    r"|[aeıiuü]?r[ıiuü]m\b"                                                   # oluştururum, hazırlarım, yaparım
+    r"|y?[ae]y[ıi]m\b"                                                        # oluşturayım (mı)
+    r"|m[ae]m\b|m[ae]l[ıi]|m[ae]k\s+m[ıi]\b"                                  # oluşturmam (mı gerekiyor), oluşturmalı mıyım
+    r"|m[ae](?:\s*$|\s*[.,!?]|\s+(?:gerek|laz[ıi]m))|m[ae]y[ıi]n\b|m[ae]d[ıi]n\b"  # oluşturma!, oluşturmayın, oluşturmadın
+    r"|[ıiuü]?yor"                                                             # oluşturuyor muyum / musun
+    r"|[ıiuü]l(?:[ıiuü]r|[ıiuü]yor|[ıiuü]n)"                                  # nasıl oluşturulur
+    r"|y?[ae]bil[ıi]r\s+m[ıi]y[ıi]m|y?[ae]bil[ıi]yor\s+mu?y?[ıiuü]m"          # oluşturabilir miyim
+    r")"
+    r"|\b(?:how|where|when|why|what)\s+(?:do|can|should|would|will|am)\s+i\b|\b(?:should|do|must|shall)\s+i\b"
+    r"|\bam\s+i\s+supposed\b|\b(?:don'?t|do\s+not|no\s+need\s+to)\s+(?:make|create|generate|build|prepare)\b", re.I)
+# ...unless the same message also asks for one outright ("ne yapacağımı bilmiyorum, bana bir test hazırla")
+_ASK_YOU = re.compile(
+    r"(?:olu[şs]tur|haz[ıi]rla|[üu]ret)(?:\b|[ıiuü]?ver|y?[ıiuü]n\b|[aeıiuü]?r\s*m[ıiuü]s[ıiuü]n|y?[ae]bil[ıi]r\s*m[ıi]s[ıi]n"
+    r"|m[ae]n[ıi]\s+isti|m[ae]k\s+isti)"
+    r"|\b(?:yap|ver|koy)(?:[ae]r\s*m[ıi]s[ıi]n|[ae]bil[ıi]r\s*m[ıi]s[ıi]n)"
+    r"|\b(?:make|create|generate|build|prepare|give)\s+(?:me|us)\b|^\s*(?:please\s+)?(?:make|create|generate|build|prepare)\b"
+    r"|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:make|create|generate|build|prepare|write|give)\b"
+    r"|\bi\s+(?:want|need|would\s+like)\s+(?:a|an|another|some)\b", re.I | re.M)
 
 _FOLD = str.maketrans("üçöşığÜÇÖŞİĞ", "ucosigUCOSIG")
 _TR_ONES = {"bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5, "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9}
@@ -117,12 +142,17 @@ def own_words(text: str) -> str:
     return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(">") and not re.fullmatch(r"\s*\[[^\]]*\]\s*", l))
 
 
+def about_own_step(text: str) -> bool:
+    """A question about what the user should do, or a "don't", rather than a request for a test."""
+    return bool(_SELF_Q.search(text)) and not _ASK_YOU.search(text)
+
+
 def parse(text: str, history: list[dict]) -> list[Intent]:
     """The practice tests one chat message asks for (at most MAX_PER_TURN); [] when it doesn't ask for one."""
     text = own_words(text)
     asks =_TEST_W.search(text) and _MAKE_W.search(text)
     more = _MORE.search(text) and not _ASK_Q.search(text)
-    if not (asks or more) or _NOT_PRACTICE.search(text):
+    if not (asks or more) or _NOT_PRACTICE.search(text) or about_own_step(text):
         return []
     ref: int | str | None = None
     if m := _REF_ID.search(text):

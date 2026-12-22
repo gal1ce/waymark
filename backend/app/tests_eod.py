@@ -562,6 +562,67 @@ def _threshold_label(t: dict) -> str:
     return "The end-of-day test is a measurement, not a threshold: wrong answers become sticking points and go into tomorrow's plan."
 
 
+LIST_MAX = 2000   # the Tests page groups them; past this the oldest are left off (a few a day for years)
+
+
+def _practice_topic(spec: dict) -> dict | None:
+    """The plan track (or the plan's subject) a practice test asked for in chat is about, from its topics."""
+    text = " ".join([spec.get("topics") or "", *(spec.get("topic_list") or [])])
+    if not text.strip():
+        return None
+    low = text.lower()
+    for tr in profile.tracks():
+        if tr.get("label") and (tr["label"].lower() in low or low.strip() in tr["label"].lower()):
+            return {"key": tr["key"], "label": tr["label"]}
+    for name, pat in profile.topics():
+        if pat.search(text):
+            return {"key": f"topic:{name.lower()}", "label": name}
+    return None
+
+
+def listing() -> list[dict]:
+    """Every test for the Tests page, newest first, each with what it is about (topic: the plan track or block of the
+    task it was made from, the subject a chat practice test asked for, or the end of the day), its title and whether
+    it is hidden. Nothing is guessed: a test with no task and no known subject gets its own topic text, or none."""
+    rows = db.q("SELECT t.id, t.date, t.kind, t.status, t.cancelled, t.used_sec, t.score, t.max, t.source, t.created_at, "
+                "t.hidden, t.task_id, k.title AS task_title, k.meta AS task_meta, b.kind AS block_kind, b.title AS block_title "
+                "FROM tests t LEFT JOIN tasks k ON k.id=t.task_id LEFT JOIN blocks b ON b.id=k.block_id "
+                "ORDER BY t.id DESC LIMIT ?", (LIST_MAX,))
+    out = []
+    for r in rows:
+        meta = json.loads(r.pop("task_meta") or "{}") if r.get("task_meta") else {}
+        bk, bt = r.pop("block_kind"), r.pop("block_title")
+        topic, title = None, r.get("task_title")
+        if r["kind"] == "eod":
+            topic = {"key": "eod", "label": "End-of-day test"}
+        elif r["kind"] == "c_quiz":
+            topic = {"key": "c", "label": "C"}
+        elif meta.get("track") and profile.track(meta["track"]):
+            topic = {"key": meta["track"], "label": profile.track(meta["track"]).get("label") or meta["track"]}
+        elif bk and bk not in ("break", "test"):
+            topic = {"key": bk, "label": bt or bk}
+        if r["kind"] == "practice":
+            sp = db.kv_get(f"practice_spec_{r['id']}", {}) or {}
+            if not title:
+                title = sp.get("topics") or None
+            if topic is None:
+                topic = _practice_topic(sp) or ({"key": "practice:" + " ".join(sp["topics"].lower().split()), "label": sp["topics"]}
+                                                if sp.get("topics") else None)
+        r["hidden"] = bool(r.get("hidden"))
+        r["topic"], r["title"] = topic, title
+        out.append(r)
+    return out
+
+
+def set_hidden(tid: int, hidden: bool) -> None:
+    """Hide a test from the Tests list, or show it again. Nothing else changes: its score, sticking points and
+    history stay where they are."""
+    if not db.q1("SELECT id FROM tests WHERE id=?", (tid,)):
+        raise state.Refused("No such test.")
+    db.ex("UPDATE tests SET hidden=? WHERE id=?", (int(bool(hidden)), tid))
+    bus.publish("test", {"id": tid, "hidden": bool(hidden)})
+
+
 def delete(tid: int) -> None:
     """Take a test away for good: its questions, answers and score, the sticking points its wrong answers made, its
     events and what the app kept beside it. Its score leaves Progress and XP with it. Refused while it is being

@@ -1,11 +1,11 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArchiveRestore, ArrowLeft, ChevronDown, Search, ChevronRight, Download, FileText, HardDrive, KeyRound, Keyboard, Library, ListChecks, MessageSquareText,
+  ArchiveRestore, ArrowLeft, Check, ChevronDown, Search, ChevronRight, Download, FileText, HardDrive, KeyRound, Keyboard, Library, ListChecks, MessageSquareText,
   Monitor, Moon, Palette, PencilLine, RefreshCw, RotateCcw, Stethoscope, Sun, TabletSmartphone, Trash2, X,
 } from 'lucide-react'
 import type { Ctx } from './App'
-import { ACCENTS, DEFAULT_ACCENT, useAccent, type Side, type ThemePref } from './prefs'
+import { ACCENTS, DEFAULT_ACCENT, useAccent, useLookPref, type LookValue, type Side, type ThemePref } from './prefs'
 import { CoachSettingsView } from './Coach'
 import { t, tx, type Key, type Lang } from './i18n'
 import { api, type Health, type PlanView, type TrackStatus } from './api'
@@ -22,8 +22,8 @@ import { Grid, Group, PathField, Row } from './settingsui'
 
 const THEMES: { k: ThemePref; label: Key; note: Key; icon: ReactNode }[] = [
   { k: 'system', label: 'System', note: 'Follows this computer, switches with it', icon: <Monitor size={16} strokeWidth={1.6} /> },
-  { k: 'light', label: 'Light', note: 'Dot paper, inked accent', icon: <Sun size={16} strokeWidth={1.6} /> },
-  { k: 'dark', label: 'Dark', note: 'Neutral graphite, easy at night', icon: <Moon size={16} strokeWidth={1.6} /> },
+  { k: 'light', label: 'Light', note: 'Light pages, dark ink', icon: <Sun size={16} strokeWidth={1.6} /> },
+  { k: 'dark', label: 'Dark', note: 'Dark pages, easy at night', icon: <Moon size={16} strokeWidth={1.6} /> },
 ]
 
 const LAYOUTS: { label: Key; nav: Side; coach: Side; cols: string[] }[] = [
@@ -54,7 +54,7 @@ const GROUPS: { label: Key; items: Section[] }[] = [
       words: ['Keys', 'Model for tests and plans', 'Model for the coach chat', 'Thinking effort for tests and plans', 'Search the web'] },
     { id: 'coach', label: 'Coach', about: 'Its name, how it replies, and what it remembers about you.', icon: <MessageSquareText size={16} strokeWidth={1.6} />,
       words: ['Name', 'Picture', 'Reply length', 'Reply language', 'Thinking', 'Personality', 'Memory'] },
-    { id: 'appearance', label: 'Appearance', about: 'Theme, language, colour and where the panels sit.', icon: <Palette size={16} strokeWidth={1.6} />,
+    { id: 'appearance', label: 'Appearance', about: 'Palette, light or dark, accent, background, corners, motion, language and where the panels sit.', icon: <Palette size={16} strokeWidth={1.6} />,
       words: ['Theme', 'Language', 'Accent', 'Layout'] },
     { id: 'keys', label: 'Keyboard', about: 'Shortcuts that work across the app.', icon: <Keyboard size={16} strokeWidth={1.6} />, words: ['Shortcuts'] },
     { id: 'tablet', label: 'Tablet', about: 'Use Waymark on a tablet or phone at home, over Wi-Fi.', icon: <TabletSmartphone size={16} strokeWidth={1.6} />,
@@ -249,13 +249,66 @@ function PlanUnits({ p, ctx }: { p: PlanView; ctx: Ctx }) {
 }
 
 // ------------------------------------------------------------------ appearance
+const LOOKS: { k: LookValue<'look'>; label: Key; note: Key }[] = [
+  { k: 'paper', label: 'Paper', note: 'Cool graphite and blue-grey paper: the app as it was made' },
+  { k: 'ink', label: 'Ink', note: 'Plain near-black (#131313) at night, neutral white by day; your accent' },
+  { k: 'mono', label: 'Mono', note: 'Greys only: the accent is the ink itself, black or white' },
+]
+const GROUNDS: { k: LookValue<'ground'>; label: Key }[] = [
+  { k: 'plain', label: 'Plain' }, { k: 'faint', label: 'Faint dots' }, { k: 'dots', label: 'Dot paper' },
+]
+const CORNERS: { k: LookValue<'corners'>; label: Key }[] = [
+  { k: 'square', label: 'Square' }, { k: 'soft', label: 'Soft' }, { k: 'round', label: 'Round' },
+]
+const MOTIONS: { k: LookValue<'motion'>; label: Key }[] = [
+  { k: 'system', label: 'Like this computer' }, { k: 'reduce', label: 'Reduced' },
+]
+
+/** A row of choices that are each a small picture and a word; one is on. */
+function OptPicks<V extends string>({ label, value, opts, set, pic }: {
+  label: string; value: V; opts: { k: V; label: Key }[]; set: (v: V) => void; pic?: (k: V) => ReactNode
+}) {
+  return (
+    <div className="opt-picks" role="radiogroup" aria-label={label}>
+      {opts.map((o) => (
+        <button key={o.k} type="button" role="radio" aria-checked={value === o.k} className="opt-pick" onClick={() => set(o.k)}>
+          {pic?.(o.k)}<span>{t(o.label)}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function AppearanceSection({ ctx }: { ctx: Ctx }) {
   const [accent, setAccent] = useAccent()
+  const [look, setLook] = useLookPref('look')
+  const [ground, setGround] = useLookPref('ground')
+  const [corners, setCorners] = useLookPref('corners')
+  const [motion, setMotion] = useLookPref('motion')
+  const dark = document.documentElement.dataset.theme === 'dark'
   return (
     <Grid>
-      <Group title={t('Visual style')}>
-        <Row label={t('Theme')} hint={t('Light or dark, or follow this computer.')}>
-          <div className="mini-picks" role="radiogroup" aria-label={t('Theme')}>
+      <Group title={t('Theme')} wide>
+        <Row stack label={t('Palette')} hint={t('The colours of every page, in light and in dark. Changes at once and stays on this computer.')}>
+          <div className="look-grid" role="radiogroup" aria-label={t('Palette')}>
+            {LOOKS.map((x) => (
+              <button key={x.k} type="button" role="radio" aria-checked={look === x.k} className={`look-pick ${x.k}${dark ? ' dark' : ''}`} onClick={() => setLook(x.k)}>
+                <span className="look-pic" aria-hidden>
+                  <span className="lp-side" />
+                  <span className="lp-main">
+                    <span className="lp-card wide"><span className="lp-line" /><span className="lp-btn" /></span>
+                    <span className="lp-card"><span className="lp-line" /><span className="lp-line dim" /><span className="lp-bar"><i /></span></span>
+                    <span className="lp-card"><span className="lp-line dim" /><span className="lp-line" /></span>
+                  </span>
+                </span>
+                <span className="look-name">{t(x.label)}</span>
+                <span className="look-note">{t(x.note)}</span>
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row label={t('Mode')} hint={t('Light or dark, or follow this computer.')}>
+          <div className="mini-picks" role="radiogroup" aria-label={t('Mode')}>
             {THEMES.map((x) => (
               <button key={x.k} type="button" role="radio" aria-checked={ctx.theme === x.k} className={'mini-pick' + (ctx.theme === x.k ? ' on' : '')}
                 onClick={() => ctx.setTheme(x.k)} title={`${t(x.label)} · ${t(x.note)}`}>
@@ -265,16 +318,32 @@ function AppearanceSection({ ctx }: { ctx: Ctx }) {
             ))}
           </div>
         </Row>
-        <Row label={t('Accent')} hint={t('Buttons, links, the selection and focus rings.')}>
-          <div className="accent-row" role="radiogroup" aria-label={t('Accent colour')}>
+        <Row label={t('Accent')} hint={look === 'mono' ? t('Mono has no accent colour: buttons, links and focus rings are drawn in the ink. Your pick comes back with the other palettes.')
+          : t('Buttons, links, the selection and focus rings.')}>
+          <div className={'accent-row' + (look === 'mono' ? ' off' : '')} role="radiogroup" aria-label={t('Accent colour')} aria-disabled={look === 'mono'}>
             {ACCENTS.map((a) => (
-              <button key={a.hex} role="radio" aria-checked={accent === a.hex} className={'accent-sw' + (accent === a.hex ? ' on' : '')}
-                style={{ background: a.hex }} title={t(a.name as Key) + (a.hex === DEFAULT_ACCENT ? ' ' + t('(default)') : '')} aria-label={t(a.name as Key)} onClick={() => setAccent(a.hex)} />
+              <button key={a.hex} role="radio" aria-checked={accent === a.hex} className={'accent-sw' + (accent === a.hex ? ' on' : '')} disabled={look === 'mono'}
+                style={{ background: a.hex }} title={t(a.name as Key) + (a.hex === DEFAULT_ACCENT ? ' ' + t('(default)') : '')} aria-label={t(a.name as Key)} onClick={() => setAccent(a.hex)}>
+                {accent === a.hex && <Check size={15} strokeWidth={2.4} aria-hidden />}
+              </button>
             ))}
-            <span className={'accent-custom-wrap' + (ACCENTS.some((a) => a.hex === accent) ? '' : ' on')}>
-              <ColorField value={accent} onChange={setAccent} label={t('Custom accent colour')}><span>{t('Custom')}</span></ColorField>
-            </span>
+            {look !== 'mono' && (
+              <span className={'accent-custom-wrap' + (ACCENTS.some((a) => a.hex === accent) ? '' : ' on')}>
+                <ColorField value={accent} onChange={setAccent} label={t('Custom accent colour')}><span>{t('Custom')}</span></ColorField>
+              </span>
+            )}
           </div>
+        </Row>
+      </Group>
+      <Group title={t('Page')}>
+        <Row label={t('Background')} hint={t('What is behind the cards. Plain keeps every card solid against the page.')}>
+          <OptPicks label={t('Background')} value={ground} opts={GROUNDS} set={setGround} pic={(k) => <span className={'ground-pic ' + k} aria-hidden />} />
+        </Row>
+        <Row label={t('Corners')} hint={t('How round cards, buttons and fields are.')}>
+          <OptPicks label={t('Corners')} value={corners} opts={CORNERS} set={setCorners} pic={(k) => <span className={'corner-pic ' + k} aria-hidden />} />
+        </Row>
+        <Row label={t('Motion')} hint={t('Reduced turns off sliding panels and fades, whatever this computer is set to.')}>
+          <OptPicks label={t('Motion')} value={motion} opts={MOTIONS} set={setMotion} />
         </Row>
         <Row label={t('Layout')} hint={t('Which side the navigation and the coach panel sit on.')}>
           <div className="mini-picks" role="radiogroup" aria-label={t('Layout')}>

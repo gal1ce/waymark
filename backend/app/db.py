@@ -483,9 +483,15 @@ def _m19_explainers(c: sqlite3.Connection) -> None:
               "body TEXT NOT NULL, created_at TEXT NOT NULL)")
 
 
+def _m20_test_hidden(c: sqlite3.Connection) -> None:
+    """A test can be hidden from the Tests list without deleting it: its score, sticking points and history stay."""
+    if "hidden" not in {r[1] for r in c.execute("PRAGMA table_info(tests)")}:
+        c.execute("ALTER TABLE tests ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS = [_m1_convos, _m2_test_cancel, _m3_test_pause, _m4_seed_refresh, _m5_indexes, _m6_khan, _m7_khan_texts, _m8_notes, _m9_notices, _m10_profile,
               _m11_plan, _m12_note_topic, _m13_english_seed, _m14_skip_passed_study, _m15_chat_meta, _m16_projects, _m17_temp_titles,
-              _m18_library, _m19_explainers]
+              _m18_library, _m19_explainers, _m20_test_hidden]
 
 
 def _migrate(c: sqlite3.Connection) -> None:

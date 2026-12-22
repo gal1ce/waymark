@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { CalcTool } from './Calc'
-import { Ban, Check, ChevronLeft, ChevronRight, ClipboardCheck, ClipboardList, Flag, RefreshCw, Send, Timer, Trash2, X } from 'lucide-react'
-import { api, fmtDate, fmtDur, fmtMin, type QTrace, type Test } from './api'
+import { Ban, Check, ChevronLeft, ChevronRight, ClipboardCheck, ClipboardList, Eye, EyeOff, Flag, RefreshCw, Send, Timer, Trash2, X } from 'lucide-react'
+import { api, fmtDate, fmtDur, fmtMin, weekday, type QTrace, type Test, type TestRow } from './api'
+import { trackTone } from './tone'
 import type { Ctx } from './App'
-import { Empty, PageHead } from './ui'
+import { Empty } from './ui'
 import { busyProps, useBusy, useQuestionFocus } from './interact'
 import { highlightCode } from './codefmt'
 import { MathText, TexBlock } from './mathtex'
@@ -17,43 +18,188 @@ const KIND: Record<string, Key> = { eod: 'End-of-day test', c_quiz: 'C quiz', un
 const kindName = (k: string) => (KIND[k] ? tr(KIND[k]) : k)
 const STATUS: Record<string, Key> = { generating: 'preparing', ready: 'ready', in_progress: 'in progress', failed: 'error' }
 
+type Row = TestRow
+const pct = (r: Row) => (r.status === 'submitted' && !r.cancelled && r.max ? r.score! / r.max : null)
+const avgOf = (rs: Row[]) => { const v = rs.map(pct).filter((x): x is number => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null }
+/** a topic's name as shown: the end-of-day test's in the interface language */
+const topicName = (t: { key: string; label: string }) => (t.key === 'eod' ? tr('End-of-day test') : t.label)
+const pctText = (v: number | null) => (v == null ? '—' : `${Math.round(v * 100)}%`)
+type Mode = 'day' | 'topic'
+const MODE_KEY = 'ctu.testsBy'
+
+/** Tests, grouped by the day they were for or by what they were about; each can be hidden from the list or deleted. */
 export function TestsList({ ctx, version }: { ctx: Ctx; version: number }) {
-  const [rows, setRows] = useState<Awaited<ReturnType<typeof api.tests>>>([])
-  useEffect(() => { api.tests().then(setRows).catch(() => {}) }, [version])
-  const del = async (r: (typeof rows)[number]) => {
+  const [rows, setRows] = useState<Row[] | null>(null)
+  useEffect(() => { api.tests().then(setRows).catch(() => setRows([])) }, [version])
+  const [mode, setModeRaw] = useState<Mode>(() => (localStorage.getItem(MODE_KEY) === 'topic' ? 'topic' : 'day'))
+  const setMode = (m: Mode) => { setModeRaw(m); try { localStorage.setItem(MODE_KEY, m) } catch { /* private mode */ } }
+  const [showHidden, setShowHidden] = useState(false)
+  const order = ctx.meta?.plan?.tracks
+  const del = async (r: Row) => {
     const ok = await ctx.confirm({
       title: tr('Delete test #{id}?', { id: r.id }),
       body: tr('Its questions, answers and score go, with the sticking points its wrong answers made; it leaves Progress and XP too. This can\'t be undone.'),
       action: tr('Delete'), danger: true,
     })
     if (!ok) return
-    if (await ctx.run(api.deleteTest(r.id))) setRows((rs) => rs.filter((x) => x.id !== r.id))
+    if (await ctx.run(api.deleteTest(r.id))) setRows((rs) => (rs ?? []).filter((x) => x.id !== r.id))
   }
-  return (
-    <div className="page">
-      <PageHead title={tr('Tests')} sub={tr("End-of-day tests and closed-book quizzes. Wrong answers become sticking points and go into the next day's plan")} />
-      {rows.length === 0 ? (
+  const hide = async (r: Row) => {
+    if (!(await ctx.run(api.hideTest(r.id, !r.hidden)))) return
+    setRows((rs) => (rs ?? []).map((x) => (x.id === r.id ? { ...x, hidden: !r.hidden } : x)))
+    ctx.notify(r.hidden ? tr('Test #{id} is back in the list', { id: r.id }) : tr('Test #{id} hidden. “Show hidden” brings it back', { id: r.id }))
+  }
+  if (!rows) return <div className="page" />
+  const nHidden = rows.filter((r) => r.hidden).length
+  const shown = rows.filter((r) => showHidden || !r.hidden)
+  const head = (
+    <section className="card pc ts-top">
+      <div className="ts-top-r">
+        <div className="ts-top-l">
+          <h1>{tr('Tests')}</h1>
+          <p className="meta">{tr("End-of-day tests and closed-book quizzes. Wrong answers become sticking points and go into the next day's plan")}</p>
+        </div>
+        {rows.length > 0 && (
+          <div className="ts-ctl">
+            <div className="ts-seg" role="group" aria-label={tr('Group tests')}>
+              <button type="button" aria-pressed={mode === 'day'} onClick={() => setMode('day')}>{tr('By day')}</button>
+              <button type="button" aria-pressed={mode === 'topic'} onClick={() => setMode('topic')}>{tr('By topic')}</button>
+            </div>
+            {nHidden > 0 && (
+              <button type="button" className={'btn ts-hid' + (showHidden ? ' on' : '')} aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>
+                {showHidden ? <Check size={15} strokeWidth={2} /> : <Eye size={15} strokeWidth={1.6} />}
+                <span>{tr('Show hidden ({n})', { n: nHidden })}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {rows.length > 0 && <Summary rows={rows} order={order} />}
+    </section>
+  )
+  if (!rows.length) {
+    return (
+      <div className="page wide ts">
+        {head}
         <Empty icon={<ClipboardList size={20} strokeWidth={1.6} />} title={tr('No tests yet')}
           action={<button className="btn sm" onClick={() => ctx.go({ kind: 'day', date: ctx.todayDate })}>{tr('Open today')}<ChevronRight size={14} strokeWidth={1.6} /></button>}>
           {tr("The end-of-day test is prepared from the test task at the end of the day")}
         </Empty>
-      ) : <div className="card">
-        {rows.map((r) => (
-          <div key={r.id} className="list-row test-li">
-            <button className="task-row" onClick={() => ctx.go({ kind: 'test', id: r.id })}>
-              <span className="id">#{r.id}</span>
-              <span>{kindName(r.kind)} · {fmtDate(r.date)}</span>
-              <span className="task-meta">
-                {r.status === 'submitted' ? <span>{r.cancelled ? `${tr('cancelled')} · ` : ''}{r.score}/{r.max}</span> : <span>{r.status === 'ready' && r.used_sec ? tr('paused') : STATUS[r.status] ? tr(STATUS[r.status]) : r.status}</span>}
-                <ChevronRight size={16} strokeWidth={1.5} />
+      </div>
+    )
+  }
+  // groups: a day (newest first), or a topic (the one tested last first); a test with nothing to go on is "No topic"
+  const groups = new Map<string, { key: string; label: string; tone: string | null; rows: Row[] }>()
+  for (const r of shown) {
+    const k = mode === 'day' ? r.date : r.topic?.key ?? '-'
+    if (!groups.has(k)) {
+      groups.set(k, mode === 'day'
+        ? { key: k, label: `${weekday(r.date)}, ${fmtDate(r.date)}${r.date.slice(0, 4) !== (ctx.todayDate || r.date).slice(0, 4) ? ` ${r.date.slice(0, 4)}` : ''}`, tone: null, rows: [] }
+        : { key: k, label: r.topic ? topicName(r.topic) : tr('No topic'), tone: r.topic ? trackTone(r.topic.key, order) : null, rows: [] })
+    }
+    groups.get(k)!.rows.push(r)
+  }
+  const list = [...groups.values()].sort((a, b) => (mode === 'day' ? b.key.localeCompare(a.key) : b.rows[0].id - a.rows[0].id))
+  return (
+    <div className="page wide ts">
+      {head}
+      {!shown.length && (
+        <div className="card pc ts-allhid">
+          <p className="pc-empty">{tr('Every test is hidden.')}</p>
+          <button type="button" className="btn" onClick={() => setShowHidden(true)}><Eye size={15} strokeWidth={1.6} /><span>{tr('Show hidden ({n})', { n: nHidden })}</span></button>
+        </div>
+      )}
+      {list.map((g) => {
+        const done = g.rows.filter((r) => r.status === 'submitted').length
+        const avg = avgOf(g.rows)
+        return (
+          <section key={g.key} className="card pc ts-group" aria-label={g.label}>
+            <header className="pc-h">
+              <h2>{g.tone && <i className="tone-dot" style={{ '--tone': g.tone } as CSSProperties} />}{g.label}</h2>
+              <span className="meta">
+                {tr(g.rows.length === 1 ? '1 test' : '{n} tests', { n: g.rows.length })}
+                {done < g.rows.length && ` · ${tr('{n} handed in', { n: done })}`}
+                {avg != null && ` · ${tr('average {p}', { p: pctText(avg) })}`}
               </span>
-            </button>
-            <button type="button" className="icon-btn sm test-del" onClick={() => del(r)}
-              aria-label={tr('Delete test #{id}', { id: r.id })} title={tr('Delete test')}><Trash2 size={15} strokeWidth={1.6} /></button>
-          </div>
-        ))}
-      </div>}
+            </header>
+            <ul className="ts-rows">
+              {g.rows.map((r) => <TestRowLi key={r.id} r={r} mode={mode} ctx={ctx} order={order} onHide={() => hide(r)} onDelete={() => del(r)} />)}
+            </ul>
+          </section>
+        )
+      })}
     </div>
+  )
+}
+
+/** Average score, how many were handed in, and the topic scoring lowest: over every test, hidden ones too. */
+function Summary({ rows, order }: { rows: Row[]; order?: string[] }) {
+  const graded = rows.filter((r) => pct(r) != null)
+  const avg = avgOf(rows)
+  const taken = rows.filter((r) => r.status === 'submitted').length
+  const topics = new Map<string, { label: string; rows: Row[] }>()
+  for (const r of graded) if (r.topic) { const t = topics.get(r.topic.key) ?? { label: topicName(r.topic), rows: [] }; t.rows.push(r); topics.set(r.topic.key, t) }
+  const weakest = [...topics.entries()].map(([k, t]) => ({ k, label: t.label, n: t.rows.length, avg: avgOf(t.rows)! }))
+    .sort((a, b) => a.avg - b.avg || b.n - a.n)[0]
+  return (
+    <div className="ts-sum">
+      <div className="ts-tile">
+        <span className="ts-tl">{tr('Average score')}</span>
+        <b>{pctText(avg)}</b>
+        <span className="ts-tn">{graded.length ? tr(graded.length === 1 ? 'over 1 graded test' : 'over {n} graded tests', { n: graded.length }) : tr('no graded tests yet')}</span>
+      </div>
+      <div className="ts-tile">
+        <span className="ts-tl">{tr('Handed in')}</span>
+        <b>{taken}<small> / {rows.length}</small></b>
+        <span className="ts-tn">{taken < rows.length ? tr('{n} not handed in', { n: rows.length - taken }) : tr('all of them')}</span>
+      </div>
+      <div className="ts-tile">
+        <span className="ts-tl">{tr('Weakest topic')}</span>
+        {weakest ? <>
+          <b className="ts-weak"><i className="tone-dot" style={{ '--tone': trackTone(weakest.k, order) } as CSSProperties} /><span>{weakest.label}</span></b>
+          <span className="ts-tn">{tr('average {p} over {n}', { p: pctText(weakest.avg), n: weakest.n })}</span>
+        </> : <>
+          <b>—</b>
+          <span className="ts-tn">{tr('no graded test with a topic yet')}</span>
+        </>}
+      </div>
+    </div>
+  )
+}
+
+function TestRowLi({ r, mode, ctx, order, onHide, onDelete }: {
+  r: Row; mode: Mode; ctx: Ctx; order?: string[]; onHide: () => void; onDelete: () => void
+}) {
+  const p = pct(r)
+  const status = r.status === 'submitted' ? (r.cancelled ? tr('cancelled') : '') : r.status === 'ready' && r.used_sec ? tr('paused') : STATUS[r.status] ? tr(STATUS[r.status]) : r.status
+  const title = r.title || kindName(r.kind)
+  const topic = mode === 'day' && r.topic && r.topic.key !== 'eod' && topicName(r.topic) !== title ? topicName(r.topic) : null
+  const sub = [kindName(r.kind) !== title ? kindName(r.kind) : null, topic, mode === 'topic' ? fmtDate(r.date) : null, `#${r.id}`].filter(Boolean).join(' · ')
+  const writing = r.status === 'generating'
+  return (
+    <li className={'ts-row' + (r.hidden ? ' is-hidden' : '')}>
+      <button type="button" className="ts-open" onClick={() => ctx.go({ kind: 'test', id: r.id })}>
+        {mode === 'day' && <i className="tone-dot" style={{ '--tone': r.topic ? trackTone(r.topic.key, order) : 'var(--t3)' } as CSSProperties} />}
+        <span className="ts-tx">
+          <span className="ts-t">{title}</span>
+          <span className="ts-s">{sub}{r.hidden && <span className="chip-s past">{tr('hidden')}</span>}</span>
+        </span>
+        <span className="ts-score">
+          {p != null ? <>
+            <span className="ts-bar" aria-hidden><i style={{ width: `${Math.max(2, p * 100)}%` }} className={p < 0.5 ? 'low' : p < 0.8 ? 'mid' : 'hi'} /></span>
+            <span className="ts-v">{r.score}/{r.max}{status && <small> · {status}</small>}</span>
+          </> : <span className="ts-st">{status || '—'}</span>}
+        </span>
+      </button>
+      <button type="button" className="icon-btn ts-act" onClick={onHide} aria-label={r.hidden ? tr('Show test #{id} in the list', { id: r.id }) : tr('Hide test #{id}', { id: r.id })}
+        title={r.hidden ? tr('Show in the list') : tr('Hide from the list (its score stays)')}>
+        {r.hidden ? <Eye size={17} strokeWidth={1.6} /> : <EyeOff size={17} strokeWidth={1.6} />}
+      </button>
+      <button type="button" className="icon-btn ts-act danger" onClick={onDelete} disabled={writing}
+        aria-label={tr('Delete test #{id}', { id: r.id })} title={writing ? tr('It is being written; it can be deleted once it is ready') : tr('Delete test')}>
+        <Trash2 size={17} strokeWidth={1.6} />
+      </button>
+    </li>
   )
 }
 

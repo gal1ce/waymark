@@ -1,7 +1,8 @@
 import type { FontKey } from './fonts'
 import { dayName, dayShort, fmtDay, MONTHS, tx, unit } from './i18n'
 /** url: a link; repo: a path in the study repo; kintsugi: a file in the reader; ref: a named source without a link */
-export type Resource = { label: string; kind: 'url' | 'repo' | 'kintsugi' | 'ref'; href?: string; path?: string }
+/** use: 'do' = the task's work happens there (a drill site), 'read' = a source to read from */
+export type Resource = { label: string; kind: 'url' | 'repo' | 'kintsugi' | 'ref'; href?: string; path?: string; use?: 'do' | 'read' }
 /** a chapter of Beej's Guide to C, cleaned for the in-app reader (backend app/beej.py) */
 export type BeejChapter = {
   page: string; num: string; title: string; source: string; prev: string | null; next: string | null
@@ -17,7 +18,10 @@ export type Task = {
   spent_sec_live: number; started_at: string | null; compile: Compile; files_exist: Record<string, boolean>
   score: { value: number; max: number; threshold: number | null; passed: number | null } | null
   meta: Record<string, unknown>
+  /** the number this task keeps ("Zetamac score"), and the ones kept under that name, newest first */
+  log?: string; results?: TaskResult[]
 }
+export type TaskResult = { date: string; value: number; mine: boolean }
 export type Block = { id: number; start: string; end: string; kind: string; title: string; tasks: Task[] }
 export type Stuck = { id: number; ts: string; task_id: number | null; source: string; summary: string; detail: string; resolved: number }
 export type Day = {
@@ -43,7 +47,7 @@ export type Overview = {
 }
 export type Warning = { message: string; ts: string }
 /** key: 'ctu' (the built-in CTU plan), 'custom' (an approved plan of the user's own) or null (not set up yet) */
-export type PlanInfo = { key: 'ctu' | 'custom' | null; ready: boolean; label: string; modules: string[] }
+export type PlanInfo = { key: 'ctu' | 'custom' | null; ready: boolean; label: string; modules: string[]; tracks?: string[] }
 export type Mascot = 'waymark' | 'nix'
 export type Meta = { has_api_key: boolean; coach_name?: string; coach_avatar?: string | null; coach_mascot?: Mascot; model: string; repo: string; start_date: string; today: string; now: string; warnings?: Record<string, Warning>; fake_clock?: boolean
   plan: PlanInfo; ai_primary: string | null }
@@ -134,9 +138,13 @@ export type CalDay = {
   date: string; weekday: string; status: 'off' | 'locked' | 'active' | 'closed' | 'past' | 'before'; exists: boolean
   version: string | null; total: number; done: number; minutes: number; kinds: string[]; week: number | null
   test: { score: number; max: number } | null; stuck: number
+  /** the day's tasks in the order of the day, each with its track (a plan track, a block kind, or 'test') */
+  tasks: { title: string; status: 'todo' | 'doing' | 'done'; track: string }[]
 }
 /** deadline: the day the user has to be ready by; end: the day the last unit is projected to end (custom plans) */
-export type Calendar = { month: string; today: string; start: string; days: CalDay[]; deadline?: string | null; end?: string | null; exams?: Record<string, string> }
+export type Calendar = { month: string; today: string; start: string; days: CalDay[]; deadline?: string | null; end?: string | null; exams?: Record<string, string>
+  /** the tracks this month's tasks belong to, in the plan's order: the legend */
+  tracks: { key: string; label: string }[] }
 export type TrackStatus = 'passed' | 'current' | 'tried' | 'todo' | 'done' | 'doing' | 'planned' | 'removed'
 export type KhanUnit = { idx: number; name: string; status: TrackStatus; best: number | null; tries: number }
 export type Score = { id: number; ts: string; date: string; kind: string; item: string; value: number; max: number; threshold: number | null; passed: number | null }
@@ -177,11 +185,25 @@ export type Profile = {
   goals: Goal[]
   week: number; start: string; today: string
   totals: { minutes: number; closed_days: number; tasks_done: number; tests: number; test_correct: number; test_total: number; commits: number; streak: number; best_streak: number }
-  roadmap: { label: string; start: string; end: string; items: string[]; current: boolean }[]
+  roadmap: RoadmapPhase[]
   thresholds: Record<string, { label: string; threshold: number; unit?: string; max?: number }>
+  /** per track: each unit's state in order, units passed of all, the unit being worked on */
+  tracks: TrackUnits[]
+  /** exam dates of the plan's tracks from today on, nearest first */
+  exams: { key: string; label: string; date: string; days: number }[]
+  /** the nearest date work is due by (an exam, else the plan's deadline); null when the plan names none */
+  deadline: { label: string | null; date: string; days: number; kind: 'exam' | 'plan' } | null
+  /** the last study days up to today: minutes studied, minutes planned */
+  recent_days: { date: string; minutes: number; planned: number }[]
 }
+export type RoadmapPhase = { label: string; start: string; end: string; items: string[]; current: boolean }
+export type TrackUnits = { key: string; label: string; units: TrackStatus[]; passed: number; total: number; current: string | null }
 
 export type Goal = { label: string; target: string; note: string }
+/** A test in the Tests list. topic: what it is about (the plan track or block of its task, the subject a chat practice
+    test asked for, or 'eod'); null when nothing tells. title: its task's title, or a practice test's topics. */
+export type TestRow = { id: number; date: string; kind: string; status: string; cancelled?: number; used_sec?: number; score: number | null; max: number | null
+  source: string; created_at: string; hidden: boolean; task_id: number | null; title: string | null; topic: { key: string; label: string } | null }
 
 // A plan of the user's own (onboarding): the answers, the model's checked draft, the approved plan
 export type PlanBlock = { start: string; end: string; kind: string; title: string }
@@ -574,11 +596,13 @@ export const api = {
   explainNow: (taskId: number) => req<{ ok: boolean; explain_early: number }>('POST', `/tasks/${taskId}/explain-now`),
   lesson: (taskId: number) => req<{ lesson: string }>('POST', `/tasks/${taskId}/lesson`),
   lessonLive: (taskId: number) => req<{ live: LessonLive | null }>('GET', `/tasks/${taskId}/lesson/live`),
+  result: (taskId: number, value: number) => req<{ ok: boolean; results: TaskResult[] }>('POST', `/tasks/${taskId}/result`, { value }),
   practiceSet: (taskId: number) => req<{ id: number; existing: boolean }>('POST', `/tasks/${taskId}/practice`),
   retryTest: (id: number) => req<{ id: number }>('POST', `/tests/${id}/retry`),
   rewriteTest: (id: number) => req<{ id: number }>('POST', `/tests/${id}/rewrite`),
   deleteTest: (id: number) => req<{ ok: boolean }>('DELETE', `/tests/${id}`),
-  tests: () => req<{ id: number; date: string; kind: string; status: string; cancelled?: number; used_sec?: number; score: number | null; max: number | null }[]>('GET', '/tests'),
+  tests: () => req<TestRow[]>('GET', '/tests'),
+  hideTest: (id: number, hidden: boolean) => req<{ ok: boolean; hidden: boolean }>('POST', `/tests/${id}/hidden`, { hidden }),
   test: (id: number) => req<Test>('GET', `/tests/${id}`),
   explainer: (id: number) => req<Explainer>('GET', `/explainers/${id}`),
   startTest: (id: number) => req<Test>('POST', `/tests/${id}/start`),
