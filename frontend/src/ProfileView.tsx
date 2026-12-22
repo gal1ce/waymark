@@ -1,9 +1,9 @@
-import { useState } from 'react'
-import { ExternalLink, ImageUp, Pencil, Plus, X } from 'lucide-react'
-import { api, fmtDate, fmtHours, MONTHS, weekday, weekNo, type Activity, type Goal, type Me, type Profile } from './api'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ExternalLink, ImageUp, Pencil, Plus, X } from 'lucide-react'
+import { addDays, api, fmtDate, fmtHours, MONTHS, weekday, weekNo, type Activity, type Goal, type Me, type Profile } from './api'
 import type { Ctx } from './App'
 import { ActivityFeed } from './Activity'
-import { Heatmap, useLoad } from './ui'
+import { Heatmap, useFold, useLoad } from './ui'
 import { phaseName, splitDur, trackTone } from './tone'
 import { busyProps, useBusy } from './interact'
 import { squareAvatar } from './picture'
@@ -26,11 +26,38 @@ export default function ProfileView({ ctx }: { ctx: Ctx }) {
         <RecentDays p={p} ctx={ctx} />
       </div>
       <YearCard act={act} ctx={ctx} />
-      <section className="card pf-card pf-act" aria-labelledby="pf-act-h">
-        <header className="pf-h"><h2 id="pf-act-h">{t('Recent activity')}</h2></header>
-        <ActivityFeed ctx={ctx} initial={3} />
-      </section>
+      <RecentActivity ctx={ctx} />
     </div>
+  )
+}
+
+/** A card's header that can hide the card's body: the title and the chevron both toggle it, remembered per card. */
+function FoldHead({ id, title, open, toggle, meta, actions }: {
+  id: string; title: string; open: boolean; toggle: () => void; meta?: ReactNode; actions?: ReactNode
+}) {
+  return (
+    <header className="pf-h">
+      <h2 id={id}><button type="button" className="pf-fold-t" onClick={toggle} aria-expanded={open}>{title}</button></h2>
+      {open && meta}
+      <span className="pf-h-r">
+        {open && actions}
+        <button type="button" className={'icon-btn sm pf-fold' + (open ? '' : ' shut')} onClick={toggle} aria-expanded={open}
+          aria-label={open ? t('Hide') : t('Show')} title={open ? t('Hide') : t('Show')}>
+          <ChevronDown size={16} strokeWidth={1.6} />
+        </button>
+      </span>
+    </header>
+  )
+}
+
+/** The feed, kept short: a few events (not days: one day can hold dozens of commits), and the card can be hidden. */
+function RecentActivity({ ctx }: { ctx: Ctx }) {
+  const [open, toggle] = useFold('pf-activity')
+  return (
+    <section className={'card pf-card pf-act' + (open ? '' : ' shut')} aria-labelledby="pf-act-h">
+      <FoldHead id="pf-act-h" title={t('Recent activity')} open={open} toggle={() => toggle()} />
+      {open && <ActivityFeed ctx={ctx} initial={6} step={10} perItem />}
+    </section>
   )
 }
 
@@ -173,34 +200,64 @@ function Roadmap({ p, ctx, order }: { p: Profile; ctx: Ctx; order?: string[] }) 
   )
 }
 
-/** The last study days as bars: time tracked against time planned. It stretches to the roadmap's height. */
+/** The last seven study days as bars on an hour scale: time planned behind, time tracked in front. Seven columns are
+    always drawn, so a plan a day old shows one bar on a chart rather than one bar filling the card; columns before the
+    plan began stay empty. The card stretches to the roadmap's height and the scale fills it. */
 function RecentDays({ p, ctx }: { p: Profile; ctx: Ctx }) {
-  const days = p.recent_days.slice(-7)
-  const top = Math.max(1, ...days.map((d) => Math.max(d.minutes, d.planned)))
+  const real = p.recent_days.slice(-7)
+  const pad = 7 - real.length
+  const first = real[0]?.date ?? addDays(p.today, 1)
+  const slots = [
+    ...Array.from({ length: pad }, (_, i) => ({ date: addDays(first, i - pad), minutes: 0, planned: 0, off: true })),
+    ...real.map((d) => ({ ...d, off: false })),
+  ]
+  const most = Math.max(60, ...real.map((d) => Math.max(d.minutes, d.planned)))
+  const step = most <= 240 ? 60 : most <= 480 ? 120 : 180
+  const top = Math.ceil(most / step) * step
+  const ticks = Array.from({ length: top / step + 1 }, (_, i) => i * step)
+  const tracked = real.reduce((a, d) => a + d.minutes, 0)
+  const planned = real.reduce((a, d) => a + d.planned, 0)
+  const pct = (v: number) => `${(v / top) * 100}%`
   return (
     <section className="card pf-card pf-days" aria-labelledby="pf-days-h">
       <header className="pf-h">
         <h2 id="pf-days-h">{t('Last study days')}</h2>
         <span className="meta pf-key"><i className="k-plan" />{t('planned')}<i className="k-done" />{t('tracked')}</span>
       </header>
-      {days.length === 0 ? <p className="pf-empty">{t('Study days show up here once the plan has started')}</p> : (
-        <div className="pf-bars">
-          {days.map((d) => {
-            const now = d.date === p.today
-            const tip = `${fmtDate(d.date)} · ${fmtHours(d.minutes)} ${t('tracked')}${d.planned ? ` · ${fmtHours(d.planned)} ${t('planned')}` : ''}`
-            return (
-              <button key={d.date} type="button" className={'pf-bar' + (now ? ' now' : '')} title={tip} aria-label={tip} onClick={() => ctx.go({ kind: 'day', date: d.date })}>
-                <span className="pf-bar-v mono">{d.minutes ? fmtHours(d.minutes) : '–'}</span>
-                <span className="pf-bar-a">
-                  {d.planned > 0 && <i className="plan" style={{ height: `${(d.planned / top) * 100}%` }} />}
-                  <i className="done" style={{ height: `${(d.minutes / top) * 100}%` }} />
-                </span>
-                <span className="pf-bar-d">{now ? t('Today') : `${weekday(d.date, true)} ${Number(d.date.slice(8))}`}</span>
-              </button>
-            )
-          })}
+      {real.length === 0 ? <p className="pf-empty">{t('Study days show up here once the plan has started')}</p> : (<>
+        <div className="pf-days-sum">
+          <span className="pf-days-v">{fmtHours(tracked)}</span>
+          <span className="pf-days-n">{planned ? t('of {h} planned', { h: fmtHours(planned) }) : t('tracked')} · {t(real.length === 1 ? 'the last study day' : 'the last {n} study days', { n: real.length })}</span>
+          {planned > 0 && <span className={'chip-s' + (tracked >= planned ? ' pos' : '')}>{Math.round((tracked / planned) * 100)}%</span>}
         </div>
-      )}
+        <div className="pf-chart">
+          <div className="pf-axis" aria-hidden>
+            {ticks.map((v) => <span key={v} style={{ bottom: pct(v) }}>{v ? fmtHours(v) : '0'}</span>)}
+          </div>
+          <div className="pf-plot">
+            {ticks.map((v) => <i key={v} className="pf-gl" style={{ bottom: pct(v) }} />)}
+            {slots.map((d) => {
+              const now = d.date === p.today
+              if (d.off) return <span key={d.date} className="pf-col off" title={t('Before the plan started')} />
+              const tip = `${fmtDate(d.date)} · ${fmtHours(d.minutes)} ${t('tracked')}${d.planned ? ` · ${fmtHours(d.planned)} ${t('planned')}` : ''}`
+              return (
+                <button key={d.date} type="button" className={'pf-col' + (now ? ' now' : '')} title={tip} aria-label={tip} onClick={() => ctx.go({ kind: 'day', date: d.date })}>
+                  {d.planned > 0 && <i className="plan" style={{ height: pct(d.planned) }} />}
+                  {d.minutes > 0 && <i className="done" style={{ height: pct(d.minutes) }} />}
+                  {d.minutes > 0 && <span className="pf-col-v mono" style={{ bottom: pct(d.minutes) }}>{fmtHours(d.minutes)}</span>}
+                </button>
+              )
+            })}
+          </div>
+          <div className="pf-days-x">
+            {slots.map((d) => (
+              <span key={d.date} className={d.off ? 'off' : d.date === p.today ? 'now' : ''}>
+                {d.date === p.today ? t('Today') : <>{weekday(d.date, true)} <b>{Number(d.date.slice(8))}</b></>}
+              </span>
+            ))}
+          </div>
+        </div>
+      </>)}
     </section>
   )
 }
@@ -208,13 +265,12 @@ function RecentDays({ p, ctx }: { p: Profile; ctx: Ctx }) {
 /** The study year, full width. */
 function YearCard({ act, ctx }: { act: Activity | null; ctx: Ctx }) {
   const tot = act?.days.reduce((a, d) => ({ min: a.min + d.minutes, on: a.on + (d.minutes >= 30 ? 1 : 0) }), { min: 0, on: 0 })
+  const [open, toggle] = useFold('pf-year')
   return (
-    <section className="card pf-card pf-year" aria-labelledby="pf-year-h">
-      <header className="pf-h">
-        <h2 id="pf-year-h">{t('Study year')}</h2>
-        {tot && act && <span className="meta">{t('{h} studied · {n} active days', { h: fmtHours(tot.min), n: tot.on })} · {t('plan year from {date}', { date: fmtDate(act.start) })}</span>}
-      </header>
-      {act ? <Heatmap days={act.days} onPick={(d) => ctx.go({ kind: 'day', date: d.date })} /> : <div className="heat-skel" />}
+    <section className={'card pf-card pf-year' + (open ? '' : ' shut')} aria-labelledby="pf-year-h">
+      <FoldHead id="pf-year-h" title={t('Study year')} open={open} toggle={() => toggle()}
+        meta={tot && act && <span className="meta">{t('{h} studied · {n} active days', { h: fmtHours(tot.min), n: tot.on })} · {t('plan year from {date}', { date: fmtDate(act.start) })}</span>} />
+      {open && (act ? <Heatmap days={act.days} onPick={(d) => ctx.go({ kind: 'day', date: d.date })} /> : <div className="heat-skel" />)}
     </section>
   )
 }
@@ -303,15 +359,17 @@ function Goals({ goals, exams, ctx }: { goals: Goal[]; exams: Profile['exams']; 
     return exams.find((e) => text.includes(e.label.toLowerCase()) || e.label.toLowerCase().includes(g.label.trim().toLowerCase() || '\u0000'))
   }
 
+  const [open, toggle] = useFold('pf-goals')
+  const shown = open || !!draft
   return (
-    <section className="card pf-card pf-goals" aria-labelledby="pf-goals-h">
-      <header className="pf-h">
-        <h2 id="pf-goals-h">{t('Goals')}</h2>
-        {!draft && <button type="button" className="btn ghost sm" onClick={() => setDraft(goals.map((g) => ({ ...g })))}><Pencil size={13} strokeWidth={1.6} />{t('Edit goals')}</button>}
-      </header>
+    <section className={'card pf-card pf-goals' + (shown ? '' : ' shut')} aria-labelledby="pf-goals-h">
+      <FoldHead id="pf-goals-h" title={t('Goals')} open={shown} toggle={() => { setDraft(null); toggle() }}
+        meta={!draft && goals.length > 0 && <span className="meta">{goals.length}</span>}
+        actions={!draft && <button type="button" className="btn ghost sm" onClick={() => setDraft(goals.map((g) => ({ ...g })))}><Pencil size={13} strokeWidth={1.6} />{t('Edit goals')}</button>} />
+      {!shown ? null : <>
       {!draft && goals.length === 0 && <p className="pf-empty">{t('No goals yet')}</p>}
       {!draft && goals.length > 0 && (
-        <div className="pf-goal-grid">
+        <div className="pf-goal-grid" style={{ ['--cols' as string]: goals.length === 4 ? 4 : Math.min(goals.length, 3), ['--cols-m' as string]: goals.length % 2 === 0 ? 2 : 1 }}>
           {goals.map((x) => {
             const ex = examOf(x)
             return (
@@ -320,8 +378,8 @@ function Goals({ goals, exams, ctx }: { goals: Goal[]; exams: Profile['exams']; 
                   <span className="pf-goal-a">{x.label}</span>
                   {ex && <span className={'chip-s' + (ex.days <= 30 ? ' warn' : '')} title={fmtDate(ex.date)}>{daysLeft(ex.days)}</span>}
                 </div>
-                <div className="pf-goal-t clamp2" title={x.target}>{x.target || '–'}</div>
-                {x.note && <div className="pf-goal-n clamp3" title={x.note}>{x.note}</div>}
+                <div className="pf-goal-t">{x.target || '–'}</div>
+                {x.note && <GoalNote text={x.note} />}
               </article>
             )
           })}
@@ -332,11 +390,11 @@ function Goals({ goals, exams, ctx }: { goals: Goal[]; exams: Profile['exams']; 
           {draft.map((g, i) => (
             <div key={i} className="goal-row">
               <div className="goal-row-top">
-                <input className="input" placeholder={t('Goal')} aria-label={t('Goal')} value={g.label} onChange={(e) => set(i, 'label', e.target.value)} />
-                <input className="input" placeholder={t('Target')} aria-label={t('Target')} value={g.target} onChange={(e) => set(i, 'target', e.target.value)} />
+                <input className="input" maxLength={120} placeholder={t('Goal')} aria-label={t('Goal')} value={g.label} onChange={(e) => set(i, 'label', e.target.value)} />
+                <input className="input" maxLength={300} placeholder={t('Target')} aria-label={t('Target')} value={g.target} onChange={(e) => set(i, 'target', e.target.value)} />
                 <button type="button" className="icon-btn" aria-label={t('Remove goal')} title={t('Remove goal')} onClick={() => setDraft((d) => d!.filter((_, j) => j !== i))}><X size={15} strokeWidth={1.5} /></button>
               </div>
-              <input className="input" placeholder={t('Note')} aria-label={t('Note')} value={g.note} onChange={(e) => set(i, 'note', e.target.value)} />
+              <textarea className="input pf-goal-note-in" rows={3} maxLength={1000} placeholder={t('Note')} aria-label={t('Note')} value={g.note} onChange={(e) => set(i, 'note', e.target.value)} />
             </div>
           ))}
           <div className="inline-form">
@@ -348,6 +406,29 @@ function Goals({ goals, exams, ctx }: { goals: Goal[]; exams: Profile['exams']; 
           <p className="pf-note">{t("Goals are your own notes. Thresholds and the plan don't change here")}</p>
         </form>
       )}
+      </>}
     </section>
+  )
+}
+
+/** A goal's note: three lines, and a "Show all" under it only when the note is longer than that. */
+function GoalNote({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [long, setLong] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || open) return
+    const check = () => setLong(el.scrollHeight > el.clientHeight + 1)
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [open, text])
+  return (
+    <>
+      <div ref={ref} className={'pf-goal-n' + (open ? '' : ' clamp3')}>{text}</div>
+      {long && <button type="button" className="link pf-goal-more" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? t('Show less') : t('Show all')}</button>}
+    </>
   )
 }

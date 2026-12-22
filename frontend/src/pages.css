@@ -22,6 +22,14 @@
 .pf-card .meta, .pc .meta { font: 12px/16px var(--figs); color: var(--t2); font-weight: 400; }
 
 .pc-h, .pf-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.pf-h { flex-wrap: wrap; row-gap: 4px; }
+.pf-h h2 { white-space: nowrap; }
+.pf-h-r { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.pf-fold-t { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.pf-fold { margin: 0 -6px 0 0; color: var(--t2); }
+.pf-fold svg { transition: transform var(--d-hover) var(--ease-out); }
+.pf-fold.shut svg { transform: rotate(-90deg); }
+.pf-card.shut { padding-bottom: 18px; }
 .pc-h h2, .pf-h h2 { margin: 0; font: 600 15px/22px var(--display); letter-spacing: -0.01em; color: var(--t1); }
 .pf-empty, .pc-empty { margin: 0; color: var(--t2); font-size: 13.5px; }
 .pf-note { margin: 0; font-size: 12.5px; color: var(--t2); }
@@ -65,25 +73,30 @@ button.pf-av { display: grid; place-items: center; padding: 0; border: 0; overfl
 .pf-stat-l { font-size: 13px; color: var(--t2); }
 .pf-stat-v { font: 600 30px/1 var(--figs); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--white); white-space: nowrap; }
 .pf-stat-v small { font-size: 15px; font-weight: 400; color: var(--t2); margin-left: 5px; letter-spacing: 0; }
-.pf-stat-n { font-size: 12.5px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-stat-n { font-size: 12.5px; line-height: 17px; color: var(--t2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 
-.pf-goal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+/* as many columns as goals up to three (four make one row of four), so no row ends in an empty slot */
+.pf-goal-grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 12px; }
 .pf-goal { padding: 16px; border-radius: calc(var(--r-card) - 2px); background: var(--tile); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pf-goal-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 24px; }
 .pf-goal-a { font-size: 12.5px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pf-goal-t { font: 500 15px/21px var(--display); color: var(--t1); min-height: 42px; }
+.pf-goal-t { font: 500 15px/21px var(--display); color: var(--t1); text-wrap: pretty; }
+.pf-goal-more { align-self: flex-start; font-size: 12.5px; color: var(--accent-text); margin-top: -2px; }
 .pf-goal-n { font-size: 13px; line-height: 19px; color: var(--t2); }
 .pf-goal-edit { display: flex; flex-direction: column; gap: 12px; }
 .pf-goal-edit .goal-row { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--r-row); background: var(--tile); }
 .pf-goal-edit .goal-row-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; }
 .pf-goal-edit .input { height: 40px; }
+.pf-goal-edit .pf-goal-note-in { height: auto; min-height: 64px; padding-top: 9px; padding-bottom: 9px; resize: vertical; line-height: 20px; font: inherit; font-size: 13.5px; }
 
 /* the roadmap is as tall as its tracks; the chart beside it stretches to the same height */
 .pf-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .pf-tracks { display: flex; flex-direction: column; gap: 10px; }
 .pf-track { padding: 14px; border-radius: calc(var(--r-card) - 2px); background: var(--tile); display: flex; flex-direction: column; gap: 10px; }
 .pf-track-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.pf-track-n { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; min-width: 0; }
+.pf-track-h .meta { flex: none; white-space: nowrap; }
+.pf-track-n { display: inline-flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 500; min-width: 0; }
+.pf-track-n .tone-dot { margin-top: 6px; }
 .pf-cells { display: flex; gap: 3px; }
 .pf-cells i { flex: 1; height: 6px; border-radius: 3px; background: var(--line-strong); min-width: 2px; }
 .pf-cells i.u-passed { background: var(--tone); }
@@ -95,30 +108,47 @@ button.pf-av { display: grid; place-items: center; padding: 0; border: 0; overfl
 .pf-key { display: inline-flex; align-items: center; gap: 6px; }
 .pf-key i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .pf-key i + * { margin-right: 6px; }
-.pf-key .k-plan { background: var(--s-raised-2); box-shadow: inset 0 0 0 var(--hair) var(--line-strong); }
+.pf-key .k-plan { background: oklch(from var(--t2) l c h / 0.16); box-shadow: inset 0 0 0 var(--hair) oklch(from var(--t2) l c h / 0.35); }
 .pf-key .k-done { background: var(--accent); margin-left: 6px; }
-.pf-days { min-height: 260px; }
-.pf-bars { flex: 1; min-height: 150px; display: flex; align-items: stretch; justify-content: space-evenly; gap: 12px; }
-.pf-bar {
-  flex: 1; min-width: 0; max-width: 84px; display: flex; flex-direction: column; gap: 8px; padding: 0; border: 0; background: none; font: inherit; color: inherit;
-  cursor: pointer; border-radius: var(--r-row);
+.pf-days { min-height: 300px; }
+.pf-days-sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.pf-days-v { font: 600 26px/1 var(--figs); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--white); }
+.pf-days-n { font-size: 12.5px; color: var(--t2); }
+.pf-days-sum .chip-s { margin-left: auto; align-self: center; }
+/* axis | plot, then the day names under the plot */
+.pf-chart { flex: 1; min-height: 190px; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(140px, 1fr) auto; column-gap: 10px; row-gap: 8px; }
+.pf-axis { position: relative; min-width: 30px; }
+.pf-axis span { position: absolute; right: 0; transform: translateY(50%); font: 11px/1 var(--figs); color: var(--t3); white-space: nowrap; }
+.pf-plot { position: relative; display: flex; align-items: stretch; margin-top: 8px; }
+.pf-axis { margin-top: 8px; }
+.pf-gl { position: absolute; left: 0; right: 0; height: 0; border-top: var(--hair) solid var(--line); }
+.pf-gl:first-child { border-top-color: var(--line-strong); }
+.pf-col {
+  flex: 1; min-width: 0; position: relative; padding: 0; border: 0; background: none; font: inherit; color: inherit;
+  cursor: pointer; border-radius: 6px;
 }
-.pf-bar:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 3px; }
-.pf-bar-v { font-size: 11.5px; color: var(--t2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pf-bar-a { flex: 1; position: relative; border-radius: 8px; background: var(--s-raised-2); overflow: hidden; min-height: 60px; }
-.pf-bar-a i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 8px; }
-.pf-bar-a i.plan { background: var(--line-strong); }
-.pf-bar-a i.done { background: oklch(from var(--accent) l c h / 0.75); }
-.pf-bar.now .pf-bar-a i.done { background: var(--accent); }
-.pf-bar:hover .pf-bar-a { box-shadow: inset 0 0 0 var(--hair) var(--line-hover); }
-.pf-bar-d { font-size: 12px; text-align: center; color: var(--t2); white-space: nowrap; }
-.pf-bar.now .pf-bar-d { color: var(--t1); font-weight: 500; }
+.pf-col.off { cursor: default; }
+.pf-col:hover:not(.off) { background: oklch(from var(--t1) l c h / 0.03); }
+.pf-col.now { background: oklch(from var(--accent) l c h / 0.06); }
+.pf-col:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 2px; }
+.pf-col i { position: absolute; bottom: 0; left: 50%; width: clamp(12px, 44%, 30px); transform: translateX(-50%); border-radius: 5px 5px 2px 2px; }
+.pf-col i.plan { background: oklch(from var(--t2) l c h / 0.16); box-shadow: inset 0 0 0 var(--hair) oklch(from var(--t2) l c h / 0.35); }
+.pf-col i.done { background: oklch(from var(--accent) l c h / 0.8); }
+.pf-col.now i.done { background: var(--accent); }
+.pf-col-v { position: absolute; left: 0; right: 0; margin-bottom: 4px; font-size: 11px; color: var(--t1); text-align: center; white-space: nowrap; }
+.pf-days-x { grid-column: 2; display: flex; }
+.pf-days-x span { flex: 1; min-width: 0; text-align: center; font-size: 11.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-days-x b { font-weight: 400; }
+.pf-days-x .off { color: var(--t3); opacity: 0.6; }
+.pf-days-x .now { color: var(--t1); font-weight: 500; }
 
 .pf-year .heat-grid { min-width: 640px; }
 /* on a card the year's empty cells need a step of their own: the page's tones would vanish into the card */
 .pf-year, .pc-heat { --h0: var(--s-raised-2); --h-future: oklch(from var(--s-raised-2) l c h / 0.5); --h-off: oklch(from var(--t3) l c h / 0.08); }
 .pf-act { padding: 0; gap: 0; }
 .pf-act > .pf-h { padding: 14px 20px; border-bottom: var(--hair) solid var(--line); }
+.pf-act.shut { padding-bottom: 0; }
+.pf-act.shut > .pf-h { border-bottom: 0; }
 .pf-act .feed { gap: 0; }
 .pf-act .feed-day { gap: 0; padding: 12px 0 4px; }
 .pf-act .feed-day + .feed-day { border-top: var(--hair) solid var(--line); }
@@ -129,18 +159,40 @@ button.pf-av { display: grid; place-items: center; padding: 0; border: 0; overfl
 .pf-act .feed > .card.empty { border: 0; background: none; }
 .pf-act .more { margin: 4px 0 14px; }
 
-@media (max-width: 1100px) {
+/* the profile sits in .main (a size container): its rows follow the column's width, which the sidebar and a docked
+   coach panel take from, not the window's */
+@container main (max-width: 900px) {
   .pf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 900px) {
+  .pf-goal-grid { grid-template-columns: repeat(var(--cols-m, 1), minmax(0, 1fr)); }
   .pf-hero { grid-template-columns: 1fr; }
-  .pf-due { border-left: 0; border-top: var(--hair) solid var(--line); }
+  .pf-due { border-left: 0; border-top: var(--hair) solid var(--line); padding: 18px 24px; }
   .pf-pair { grid-template-columns: 1fr; }
+  .pf-days { min-height: 0; }
+  .pf-chart { min-height: 0; grid-template-rows: 170px auto; }
 }
-@media (max-width: 560px) {
-  .pf-stats { grid-template-columns: 1fr; }
+@container main (max-width: 560px) {
+  .page.pf { gap: 12px; }
+  .pf-card { padding: 16px; }
+  .pf-act { padding: 0; }
+  .pf-act > .pf-h { padding: 12px 16px; }
+  .pf-act .feed-h { padding: 0 16px 4px; }
+  .pf-act .feed-item { padding: 8px 16px; }
+  .pf-hero-l { padding: 18px; gap: 14px; }
+  .pf-av { width: 56px; height: 56px; }
+  .pf-av .me-initial { font-size: 24px; }
+  .pf-who { flex-basis: 180px; }
+  .pf-name { font-size: 22px; line-height: 28px; }
+  .pf-due-v { font-size: 32px; }
+  .pf-stats { gap: 12px; }
+  .pf-stat { padding: 14px; gap: 8px; }
+  .pf-stat-v { font-size: 26px; }
+  .pf-goal-grid { grid-template-columns: 1fr; }
   .pf-goal-edit .goal-row-top { grid-template-columns: 1fr auto; }
   .pf-goal-edit .goal-row-top .input:nth-child(2) { grid-column: 1; }
+  .pf-days-x b { display: none; }
+  /* the header's words go under the title, the buttons stay beside it */
+  .pf-h > .meta { order: 3; flex-basis: 100%; }
+  .pf-days-sum .chip-s { margin-left: 0; }
 }
 
 /* ------------------------------------------------------------ card pages: the shared card */
