@@ -1683,7 +1683,8 @@ def put_goals(body: Goals):
     """Profile goals are display-only text; thresholds and the plan are not touched here."""
     rows = [g.model_dump() for g in body.goals if g.label.strip()][:12]
     for g in rows:
-        g.update({k: v.strip()[:120] for k, v in g.items()})
+        # a cap against runaway text, not a length to aim at: a plan's own notes run to a few sentences
+        g.update({k: v.strip()[:{"label": 120, "target": 300, "note": 1000}[k]] for k, v in g.items()})
     db.kv_set("goals", rows)
     return {"goals": insights.goals()}
 
