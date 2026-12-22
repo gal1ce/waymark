@@ -183,7 +183,8 @@ def meta():
             "coach_name": coach.settings()["name"], "coach_avatar": _avatar_url(), "coach_mascot": coach.mascot(), "today": today().isoformat(), "now": now().isoformat(timespec="seconds"),
             "thresholds": profile.thresholds(), "warnings": health.warnings(), "fake_clock": FAKE_CLOCK,
             "plan": {"key": profile.key(), "ready": profile.ready(), "label": profile.active().get("label", ""),
-                     "modules": profile.modules()}, "ai_primary": providers.primary()}
+                     "modules": profile.modules(), "tracks": [t["key"] for t in profile.tracks() if t.get("key")]},
+            "ai_primary": providers.primary()}
 
 
 def _avatar_url() -> str | None:
@@ -284,6 +285,16 @@ class Score(BaseModel):
 @app.post("/api/tasks/{tid}/score")
 def task_score(tid: int, body: Score):
     return state.record_khan_score(tid, body.percent)
+
+
+class ResultIn(BaseModel):
+    value: float
+
+
+@app.post("/api/tasks/{tid}/result")
+def task_result(tid: int, body: ResultIn):
+    """The number a task keeps (a drill's score), entered on its card."""
+    return state.record_result(tid, body.value)
 
 
 @app.post("/api/tasks/{tid}/compile")
@@ -1029,7 +1040,19 @@ async def test_rewrite(tid: int):
 
 @app.get("/api/tests")
 def tests_list():
-    return db.q("SELECT id,date,kind,status,cancelled,used_sec,score,max,source,created_at FROM tests ORDER BY id DESC LIMIT 50")
+    """Every test (up to tests_eod.LIST_MAX), hidden ones too: the page decides what it shows."""
+    return tests_eod.listing()
+
+
+class HiddenIn(BaseModel):
+    hidden: bool
+
+
+@app.post("/api/tests/{tid}/hidden")
+def test_hidden(tid: int, body: HiddenIn):
+    """Hide a test from the Tests list (or show it again); its score and sticking points stay."""
+    tests_eod.set_hidden(tid, body.hidden)
+    return {"ok": True, "hidden": body.hidden}
 
 
 @app.delete("/api/tests/{tid}")

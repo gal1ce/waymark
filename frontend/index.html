@@ -18,9 +18,15 @@
         var t = localStorage.getItem('ctu.theme') || 'system'
         var d = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
         document.documentElement.dataset.theme = d ? 'dark' : 'light'
+        /* the rest of the look (prefs.ts LOOK_PREFS): palette, ground, corners, motion */
+        var L = { look: ['ctu.look', 'paper ink mono', 'paper'], ground: ['ctu.ground', 'plain faint dots', 'plain'],
+          corners: ['ctu.corners', 'square soft round', 'soft'], motion: ['ctu.motion', 'system reduce', 'system'] }
+        for (var k in L) { var v = localStorage.getItem(L[k][0]); document.documentElement.dataset[k] = v && L[k][1].split(' ').indexOf(v) >= 0 ? v : L[k][2] }
+        var dk = document.documentElement.dataset.look === 'paper' ? ['#f4f7fb', '#1a1b1e'] : ['#f5f5f5', '#0e0e0e']
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', d ? dk[1] : dk[0])
         var a = (localStorage.getItem('ctu.accent.lch') || '').split(' ')
         if (a.length === 3) { var st = document.documentElement.style; st.setProperty('--acc-l', a[0]); st.setProperty('--acc-c', a[1]); st.setProperty('--acc-h', a[2]) }
-      } catch (e) { document.documentElement.dataset.theme = 'light' }
+      } catch (e) { document.documentElement.dataset.theme = 'light'; document.documentElement.dataset.look = 'paper' }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

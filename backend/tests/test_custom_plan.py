@@ -122,7 +122,7 @@ def test_a_new_install_plans_nothing_until_it_has_a_plan(client):
     asyncio.run(planner.ensure_horizon())
     assert not db.q1("SELECT 1 FROM days")
     meta = client.get("/api/meta").json()
-    assert meta["plan"] == {"key": None, "ready": False, "label": "", "modules": []}
+    assert meta["plan"] == {"key": None, "ready": False, "label": "", "modules": [], "tracks": []}
     assert "COACH.md" not in client.get("/api/health").json()["paths"]
 
 

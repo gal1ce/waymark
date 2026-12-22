@@ -76,8 +76,10 @@ def _live_spent(t: dict) -> int:
 
 
 def _minutes_by_day() -> dict[str, int]:
+    """Tracked minutes per day of this plan. Days before its start belong to a plan this one replaced, so they count
+    nowhere: not in totals, streaks, charts or the calendar."""
     out: dict[str, int] = {}
-    for t in db.q("SELECT date, spent_sec, status, started_at FROM tasks"):
+    for t in db.q("SELECT date, spent_sec, status, started_at FROM tasks WHERE date>=?", (start_date().isoformat(),)):
         out[t["date"]] = out.get(t["date"], 0) + _live_spent(t)
     return {k: v // 60 for k, v in out.items()}
 
@@ -155,6 +157,7 @@ def calendar(month: str) -> dict:
             blocks[b["date"]].append(b["kind"])
     tests = {r["date"]: r for r in db.q("SELECT date, score, max FROM tests WHERE kind='eod' AND status='submitted'")}
     stuck = {r["date"]: r["n"] for r in db.q("SELECT date, COUNT(*) AS n FROM stuck GROUP BY date")}
+    day_tasks, legend = _month_tasks(first, nxt)
     out = []
     d = first
     while d < nxt:
@@ -163,20 +166,51 @@ def calendar(month: str) -> dict:
         st = state.day_status(ds)
         if st == "past" and r and r["status"] == "closed":
             st = "closed"
-        if d < start_date() and _is_study(d):
+        before = d < start_date()
+        if before and (_is_study(d) or st == "closed"):
             st = "before"
+        if before:  # what is left of a replaced plan's days is not shown as this plan's
+            r = None
         out.append({"date": ds, "weekday": WEEKDAY_TR_SHORT[d.weekday()], "status": st, "exists": bool(r),
                     "version": r["version"] if r else None, "total": int(r["total"] or 0) if r else 0,
                     "done": int(r["done"] or 0) if r else 0, "minutes": minutes.get(ds, 0),
-                    "kinds": blocks.get(ds, []), "week": week_index(d) if d >= start_date() else None,
-                    "test": {"score": tests[ds]["score"], "max": tests[ds]["max"]} if ds in tests else None,
-                    "stuck": stuck.get(ds, 0)})
+                    "kinds": [] if before else blocks.get(ds, []), "week": None if before else week_index(d),
+                    "test": {"score": tests[ds]["score"], "max": tests[ds]["max"]} if ds in tests and not before else None,
+                    "stuck": 0 if before else stuck.get(ds, 0), "tasks": [] if before else day_tasks.get(ds, [])})
         d += timedelta(days=1)
     from . import tracks
     pr = tracks.projection()
     return {"month": month, "today": today().isoformat(), "start": start_date().isoformat(), "days": out,
             "deadline": pr.get("deadline"), "end": pr.get("projected_end"),
-            "exams": _exams() if plan.key() == "custom" else {}}
+            "exams": _exams() if plan.key() == "custom" else {}, "tracks": legend}
+
+
+def _task_track(meta: dict, block_kind: str, block_title: str) -> tuple[str, str]:
+    """The track a task belongs to: its plan track (a plan of one's own) or its block (math, C, English…)."""
+    k = meta.get("track")
+    tr = plan.track(k) if k else None
+    if tr:
+        return k, tr.get("label") or k
+    return block_kind, block_title or block_kind
+
+
+def _month_tasks(first: date, nxt: date) -> tuple[dict[str, list[dict]], list[dict]]:
+    """Each planned day's tasks in the order of the day (title, status, track), and the tracks they belong to, in the
+    order they first appear: the month's legend."""
+    per: dict[str, list[dict]] = {}
+    legend: dict[str, str] = {}
+    for t in db.q("SELECT t.date, t.title, t.status, t.kind, t.meta, b.kind AS bk, b.title AS bt FROM tasks t "
+                  "JOIN blocks b ON b.id=t.block_id WHERE t.date>=? AND t.date<? AND b.kind<>'break' "
+                  "ORDER BY t.date, b.ord, t.ord", (first.isoformat(), nxt.isoformat())):
+        if t["kind"] == "test" or t["bk"] == "test":
+            k, label = "test", "Test"
+        else:
+            k, label = _task_track(_meta(t), t["bk"], t["bt"])
+        legend.setdefault(k, label)
+        per.setdefault(t["date"], []).append({"title": t["title"], "status": t["status"], "track": k})
+    order = {t.get("key"): i for i, t in enumerate(plan.tracks())}
+    keys = sorted(legend, key=lambda k: (k == "test", order.get(k, len(order))))   # the plan's order; the test last
+    return per, [{"key": k, "label": legend[k]} for k in keys]
 
 
 def _exams() -> dict[str, str]:
@@ -494,10 +528,11 @@ def goals() -> list[dict]:
 def profile() -> dict:
     minutes = _minutes_by_day()
     cur, best = _streaks(minutes)
-    closed = db.q1("SELECT COUNT(*) AS n FROM days WHERE status='closed'")["n"]
-    done = db.q1("SELECT COUNT(*) AS n FROM tasks WHERE status='done'")["n"]
+    since = start_date().isoformat()  # this plan's days only, as in _minutes_by_day
+    closed = db.q1("SELECT COUNT(*) AS n FROM days WHERE status='closed' AND date>=?", (since,))["n"]
+    done = db.q1("SELECT COUNT(*) AS n FROM tasks WHERE status='done' AND date>=?", (since,))["n"]
     tests = db.q1("SELECT COUNT(*) AS n, COALESCE(SUM(score),0) AS s, COALESCE(SUM(max),0) AS m FROM tests "
-                  "WHERE status='submitted' AND kind<>'practice'")
+                  "WHERE status='submitted' AND kind<>'practice' AND date>=?", (since,))
     commits = [c for c in git_log() if c["date"] >= start_date().isoformat()]
     me = account.get()
     # GitHub is shown only when the user chose it; otherwise it is offered when the gh CLI is logged in
@@ -513,7 +548,75 @@ def profile() -> dict:
                    "commits": len(commits), "streak": cur, "best_streak": best},
         "roadmap": roadmap(),
         "thresholds": plan.thresholds(),
+        "tracks": _track_units(),
+        "exams": _upcoming_exams(today()),
+        "deadline": _deadline(),
+        "recent_days": _recent_days(minutes),
     }
+
+
+def _deadline() -> dict | None:
+    """The plan's nearest date that work is due by: a track's exam, else the plan's own deadline. None when the plan
+    names no date (the preset plan's goals carry their months only as text)."""
+    t = today()
+    ex = _upcoming_exams(t)
+    if ex:
+        return {"label": ex[0]["label"], "date": ex[0]["date"], "days": ex[0]["days"], "kind": "exam"}
+    from . import tracks
+    dl = tracks.projection().get("deadline")
+    try:
+        d = date.fromisoformat(dl or "")
+    except ValueError:
+        return None
+    return {"label": None, "date": d.isoformat(), "days": (d - t).days, "kind": "plan"} if d >= t else None
+
+
+def _track_units() -> list[dict]:
+    """Per track, each unit's state (passed, current, tried, planned, todo) and the current unit's name: the Roadmap's
+    cells. A plan of one's own uses its tracks; the preset plan its Khan units and Beej chapters."""
+    if not plan.is_ctu():
+        from . import tracks
+        out = []
+        for tr in tracks.progress():
+            units = [u for u in tr["units"] if u["status"] != "removed"]
+            cur = next((u for u in units if u["status"] in ("current", "tried")), None)
+            out.append({"key": tr["key"], "label": tr["label"], "units": [u["status"] for u in units],
+                        "passed": sum(1 for u in units if u["status"] == "passed"), "total": len(units),
+                        "current": cur["name"] if cur else None})
+        return out
+    khan = _khan_track()
+    beej = _beej_track()
+    bmap = {"done": "passed", "doing": "current", "planned": "planned", "todo": "todo"}
+    kcur = next((k for k in khan if k["status"] in ("current", "tried")), None)
+    bcur = next((b for b in beej if b["status"] == "doing"), None) or next((b for b in beej if b["status"] == "planned"), None)
+    return [
+        {"key": "math", "label": "Khan Academy", "units": [k["status"] for k in khan],
+         "passed": sum(1 for k in khan if k["status"] == "passed"), "total": len(khan), "current": kcur["name"] if kcur else None},
+        {"key": "c", "label": "Beej's C guide", "units": [bmap[b["status"]] for b in beej],
+         "passed": sum(1 for b in beej if b["status"] == "done"), "total": len(beej), "current": bcur["title"] if bcur else None},
+    ]
+
+
+RECENT_DAYS = 14
+
+
+def _recent_days(minutes: dict[str, int]) -> list[dict]:
+    """The last RECENT_DAYS study days up to today: minutes studied and minutes planned (the day's task estimates once
+    it was written). Days off are left out; days before the plan started too."""
+    t, first = today(), start_date()
+    days: list[date] = []
+    d = t
+    while len(days) < RECENT_DAYS and d >= first and d >= t - timedelta(days=60):
+        if _is_study(d) or minutes.get(d.isoformat()):
+            days.append(d)
+        d -= timedelta(days=1)
+    days.reverse()
+    if not days:
+        return []
+    est = {r["date"]: int(r["m"] or 0) for r in db.q("SELECT date, SUM(est_min) AS m FROM tasks WHERE date BETWEEN ? AND ? "
+                                                    "GROUP BY date", (days[0].isoformat(), days[-1].isoformat()))}
+    return [{"date": x.isoformat(), "minutes": minutes.get(x.isoformat(), 0), "planned": est.get(x.isoformat(), 0)}
+            for x in days]
 
 
 def _week_minutes() -> int:

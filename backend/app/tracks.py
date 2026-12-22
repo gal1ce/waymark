@@ -186,7 +186,8 @@ def _clean(rs: list[dict]) -> list[dict]:
     for r in rs[:6]:
         href, label = (r.get("href") or "").strip(), " ".join(str(r.get("label") or "").split())[:120]
         if re.match(r"https://[^\s/]+\S*$", href):
-            out.append({"label": label or href, "kind": "url", "href": href})
+            # "do": the task's work happens there (a drill site), shown apart from the reading
+            out.append({"label": label or href, "kind": "url", "href": href, **({"use": "do"} if r.get("use") == "do" else {})})
         elif label:
             out.append({"label": label, "kind": "ref"})
     return out
@@ -533,12 +534,14 @@ def carry_kinds() -> list[str]:
 
 
 # ------------------------------------------------------------------ the model shapes the day
-RES = {"type": "object", "properties": {"label": {"type": "string"}, "href": {"type": "string"}}}
+RES = {"type": "object", "properties": {"label": {"type": "string"}, "href": {"type": "string"},
+                                       "use": {"type": "string", "enum": ["do", "read"]}}}
 TASK = {"type": "object", "properties": {
     "title": {"type": "string"}, "kind": {"type": "string", "enum": list(KINDS)},
     "est_min": {"type": "integer"}, "detail": {"type": "string"},
     "resources": {"type": "array", "items": RES}, "learning": {"type": "boolean"},
-    "unit": {"type": "integer"}, "steps": {"type": "array", "items": {"type": "string"}}, "tip": {"type": "string"}}}
+    "unit": {"type": "integer"}, "steps": {"type": "array", "items": {"type": "string"}}, "tip": {"type": "string"},
+    "log": {"type": "string"}}}
 PLAN_SCHEMA = llm.strict({"type": "object", "properties": {
     "adapt_note": {"type": "string"},
     "blocks": {"type": "array", "items": {"type": "object", "properties": {
@@ -554,9 +557,15 @@ def _to_internal(t: dict, tr: dict, here: int | None = None) -> dict:
         meta["unit"] = t["unit"]
         if t["kind"] == "unit_quiz":
             meta["item"] = item(tr, t["unit"])
-    res = _keep_sources(_clean(t.get("resources", [])), units[meta["unit"]] if "unit" in meta
-                       else units[here] if isinstance(here, int) and 0 <= here < len(units) else None)
     kind = t["kind"] if t["kind"] in KINDS else "other"
+    own = _clean(t.get("resources", []))
+    if kind == "practice" and any(r.get("use") == "do" for r in own):
+        kind = "other"   # done on another site: the app's Practice set would write problems of a different kind
+    # a drill done elsewhere keeps its own links; the unit's books belong to the unit's study and problems
+    res = own if kind == "other" and any(r.get("use") == "do" for r in own) else _keep_sources(
+        own, units[meta["unit"]] if "unit" in meta else units[here] if isinstance(here, int) and 0 <= here < len(units) else None)
+    if (lg := " ".join(str(t.get("log") or "").split())[:40]):
+        meta["log"] = lg
     if kind == "unit_quiz" and "item" not in meta:
         kind = "review"   # a unit check must name its unit, or its score has nowhere to go
     return T(t["title"][:160], kind, max(5, min(300, int(t["est_min"]))), t.get("detail", "")[:4000], res, [],

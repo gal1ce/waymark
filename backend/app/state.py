@@ -128,7 +128,82 @@ def task_view(t: dict) -> dict:
     t["files_exist"] = {f: (STUDY_REPO / f).exists() for f in t["files"]}
     sc = db.q1("SELECT value,max,threshold,passed FROM scores WHERE task_id=? ORDER BY id DESC LIMIT 1", (t["id"],))
     t["score"] = sc
+    if isinstance(t.get("resources"), list):
+        t["resources"] = [{**r, "use": resource_use(t, r)} if isinstance(r, dict) else r for r in t["resources"]]
+    t["log"] = result_label(t)
+    if t["log"]:
+        t["results"] = results(t["log"], t["id"], t["date"])
     return t
+
+
+# ---------------------------------------------------------------- where a task is done, and what it records
+_NOT_A_NAME = {"the", "and", "with", "from", "chapter", "section", "sections", "book", "books", "guide", "notes", "video",
+               "videos", "course", "online", "free", "official", "optional", "text", "second", "part", "unit", "page"}
+_READS_SOURCES = ("read", "khan_study", "kintsugi_read", "unit_quiz", "test", "c_quiz")
+
+
+def resource_use(t: dict, r: dict) -> str:
+    """'do': the link where the task's work happens (a drill on another site); 'read': a source to read from.
+    The planner says which; on a task written before it did, a link whose name the title or a step uses is where
+    the work happens ("Zetamac warm-up" → the Zetamac link), the unit's books are reading."""
+    if r.get("use") in ("do", "read"):
+        return r["use"]
+    if r.get("kind") != "url" or t.get("kind") in _READS_SOURCES:
+        return "read"
+    name = re.split(r"[:,(–]| - ", str(r.get("label") or ""))[0]
+    words = {w.lower() for w in re.findall(r"[A-Za-z][\w'-]{3,}", name)} - _NOT_A_NAME
+    meta = t.get("meta") or {}
+    said = " ".join([t.get("title") or "", *[s for s in meta.get("steps") or [] if isinstance(s, str)]]).lower()
+    return "do" if any(re.search(rf"\b{re.escape(w)}\b", said) for w in words) else "read"
+
+
+_LOG_STEP = re.compile(r"\b(?:log|record|enter|write\s+down|note\s+down|save)\b[^.;\n]{0,40}?"
+                       r"\b(score|result|time|wpm|accuracy|count)s?\b", re.I)
+
+
+def result_label(t: dict) -> str:
+    """The number the task asks the user to keep ("Zetamac score"), or ''. The planner names it in meta.log; a task
+    written before that only says so in a step ("Log the score in the app")."""
+    meta = t.get("meta") or {}
+    if isinstance(meta.get("log"), str):
+        return " ".join(meta["log"].split())[:40]
+    text = " ".join([*[s for s in meta.get("steps") or [] if isinstance(s, str)], t.get("detail") or ""])
+    m = _LOG_STEP.search(text)
+    if not m:
+        return ""
+    do = next((r for r in t.get("resources") or [] if isinstance(r, dict) and r.get("use") == "do"), None)
+    where = re.split(r"[:,(–]| - ", do["label"])[0].split()[0] if do else re.split(r"[(:–]| - ", t.get("title") or "")[0].strip()
+    return f"{where} {m.group(1).lower()}"[:40]
+
+
+def results(label: str, task_id: int | None = None, ds: str | None = None, limit: int = 8) -> list[dict]:
+    """The numbers kept under this label, newest first: one per task (its latest), so a corrected entry replaces the
+    first, and `mine` marks the given task's (on its own day: a deleted task's number can come back on a new one)."""
+    rows = db.q("SELECT e.task_id, e.date, json_extract(e.data,'$.value') AS value FROM events e WHERE e.type='result' "
+                "AND lower(json_extract(e.data,'$.label'))=lower(?) AND e.id=(SELECT MAX(x.id) FROM events x WHERE "
+                "x.type='result' AND x.task_id IS e.task_id AND x.date=e.date AND lower(json_extract(x.data,'$.label'))=lower(?)) "
+                "ORDER BY e.date DESC, e.id DESC LIMIT ?", (label, label, limit))
+    return [{"date": r["date"], "value": r["value"], "mine": r["task_id"] == task_id and r["date"] == ds} for r in rows]
+
+
+def record_result(task_id: int, value: float) -> dict:
+    """The user's number for a task that keeps one (a drill's score). Entering it again corrects it. The step that
+    says to log it is ticked off."""
+    t = task_view(get_task(task_id))
+    require_active(t["date"])
+    if not t["log"]:
+        raise Refused("This task doesn't keep a result.")
+    if not -1e6 < value < 1e6:
+        raise Refused("That number is out of range.")
+    meta = t.get("meta") or {}
+    steps = [s for s in meta.get("steps") or []]
+    ticks = sorted(set(meta.get("steps_done") or []) | {i for i, s in enumerate(steps) if isinstance(s, str) and _LOG_STEP.search(s)})
+    with db.tx():
+        log_event("result", task_id, {"label": t["log"], "value": value}, d=date.fromisoformat(t["date"]))
+        if ticks != (meta.get("steps_done") or []):
+            db.ex("UPDATE tasks SET meta=? WHERE id=?", (json.dumps({**meta, "steps_done": ticks}, ensure_ascii=False), task_id))
+    bus.publish("task", {"id": task_id})
+    return {"ok": True, "results": results(t["log"], task_id, t["date"])}
 
 
 def get_day(ds: str, *, reveal: bool | None = None) -> dict:

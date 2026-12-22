@@ -11,7 +11,7 @@ function read(): ThemePref {
 function apply(pref: ThemePref) {
   const on = pref === 'dark' || (pref === 'system' && dark().matches)
   document.documentElement.dataset.theme = on ? 'dark' : 'light'
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', on ? '#1a1b1e' : '#f4f7fb')
+  syncFrameColour()
 }
 
 /** System / light / dark, remembered on this computer. System follows the OS setting live. */
@@ -114,4 +114,57 @@ export function useAccent(): [string, (hex: string) => void] {
     setHex(h.toLowerCase())
   }, [])
   return [hex, set]
+}
+
+/** The rest of the look, picked in Settings → Appearance and kept on this computer. Each is an attribute on <html>
+ *  (data-look, data-ground, data-corners, data-motion) that theme.css reads; index.html sets them before the first
+ *  paint, so a saved look never flashes the default.
+ *  - look: the palette. Paper is the app's own (cool graphite), Ink a plain near-black (#131313) with neutral greys,
+ *    Mono greys only, its accent black on light and white on dark.
+ *  - ground: what is behind the cards: plain, faint dots, or dot paper.
+ *  - corners: how round cards and controls are.
+ *  - motion: whether panels and pages animate (system follows the OS setting). */
+export const LOOK_PREFS = {
+  look: { key: 'ctu.look', values: ['paper', 'ink', 'mono'] as const, def: 'paper' },
+  ground: { key: 'ctu.ground', values: ['plain', 'faint', 'dots'] as const, def: 'plain' },
+  corners: { key: 'ctu.corners', values: ['square', 'soft', 'round'] as const, def: 'soft' },
+  motion: { key: 'ctu.motion', values: ['system', 'reduce'] as const, def: 'system' },
+} as const
+export type LookPref = keyof typeof LOOK_PREFS
+export type LookValue<K extends LookPref> = (typeof LOOK_PREFS)[K]['values'][number]
+
+const readLook = <K extends LookPref>(k: K): LookValue<K> => {
+  const p = LOOK_PREFS[k]
+  try { const v = localStorage.getItem(p.key); return ((p.values as readonly string[]).includes(v ?? '') ? v : p.def) as LookValue<K> } catch { return p.def as LookValue<K> }
+}
+
+/** The browser's own colour for its frame (tablet status bar), per palette and mode: the sidebar's tone. */
+const FRAME: Record<string, [string, string]> = { paper: ['#f4f7fb', '#1a1b1e'], ink: ['#f5f5f5', '#0e0e0e'], mono: ['#f5f5f5', '#0e0e0e'] }
+export function syncFrameColour() {
+  const r = document.documentElement
+  const f = FRAME[r.dataset.look ?? 'paper'] ?? FRAME.paper
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', r.dataset.theme === 'dark' ? f[1] : f[0])
+}
+
+/** One look setting: its value, and a setter that saves it and applies it at once (with the theme's cross-fade). */
+export function useLookPref<K extends LookPref>(k: K): [LookValue<K>, (v: LookValue<K>) => void] {
+  const [v, setV] = useState<LookValue<K>>(() => readLook(k))
+  useEffect(() => {
+    const on = () => setV(readLook(k))
+    window.addEventListener('ctu:look', on)
+    return () => window.removeEventListener('ctu:look', on)
+  }, [k])
+  const set = useCallback((x: LookValue<K>) => {
+    try { localStorage.setItem(LOOK_PREFS[k].key, x) } catch { /* private mode: still applies for this visit */ }
+    const root = document.documentElement
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && root.dataset.motion !== 'reduce') {
+      root.classList.add('theme-fade')
+      window.setTimeout(() => root.classList.remove('theme-fade'), 320)
+    }
+    root.dataset[k] = x
+    if (k === 'look') syncFrameColour()
+    setV(x)
+    window.dispatchEvent(new Event('ctu:look'))
+  }, [k])
+  return [v, set]
 }

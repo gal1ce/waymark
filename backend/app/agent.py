@@ -42,7 +42,7 @@ TOOLS = [
     {"name": "update_future_day", "description": "Rewrite the tasks of a locked (future) day. Blocks/times are fixed. Describe what to change and how in 'instructions'; the planner applies it.",
      "input_schema": {"type": "object", "properties": {"date": {"type": "string"}, "instructions": {"type": "string"}},
                       "required": ["date", "instructions"], "additionalProperties": False}},
-    {"name": "create_practice_test", "description": "Create one timed practice test on the app's Tests page (not scored, not a sticking point source) and wait until its questions are written. Use whenever the user asks for a test or quiz; call it once per test when they ask for several. Also use it instead of sending the user to find exercises in a book or on another site: when they need problems to practise, the app writes and checks them. Returns whether it is ready, and its link.",
+    {"name": "create_practice_test", "description": "Create one timed practice test on the app's Tests page (not scored, not a sticking point source) and wait until its questions are written. Use whenever the user asks for a test or quiz; call it once per test when they ask for several. Never for a question about the app or about what they should do (\"do I press Practice set and make a test?\", \"should I make one?\"): answer that and let them decide. Also use it instead of sending the user to find exercises in a book or on another site: when they need problems to practise, the app writes and checks them. Returns whether it is ready, and its link.",
      "input_schema": {"type": "object", "properties": {"topics": {"type": "string", "description": "e.g. 'math (algebra foundations), C (variables)'; empty = what the user studied recently"},
                                                        "count": {"type": "integer", "description": "number of questions, 3-15; 0 = default (6, or the same as the follow-up's base test)"},
                                                        "difficulty": {"type": "string", "enum": ["auto", "easy", "medium", "hard", "harder", "easier"],
@@ -605,6 +605,15 @@ def _task_line(t: dict, cur: dict | None) -> str:
     if sc:
         line += (f"; score {sc['value']:g}/{sc['max']:g} (threshold {sc['threshold']:g}: "
                  f"{'passed' if sc['passed'] else 'BELOW threshold, not learned'})")
+    if t.get("log"):
+        kept = t.get("results") or []
+        mine = next((r["value"] for r in kept if r["mine"]), None)
+        earlier = [f"{r['value']:g} ({r['date']})" for r in kept if not r["mine"]][:6]
+        line += (f"; keeps a result ({t['log']}): " + (f"{mine:g} entered" if mine is not None else "not entered yet")
+                 + (", earlier " + ", ".join(earlier) if earlier else ""))
+    do = [r["label"] for r in t.get("resources") or [] if isinstance(r, dict) and r.get("use") == "do"]
+    if do:
+        line += "; done on: " + ", ".join(do)
     return line
 
 

@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   BookMarked, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, ExternalLink, FileCode2, FolderOpen,
-  GraduationCap, Hammer, ListFilter, Loader2, Lock, NotebookPen, Pause, Play, Plus, RotateCcw, X,
+  GraduationCap, Hammer, ListFilter, Loader2, Lock, MessageSquareText, NotebookPen, Pause, Play, Plus, RotateCcw, X,
 } from 'lucide-react'
-import { addDays, api, blockTitle, fmtDate, fmtDur, fmtMin, toMin, weekday, weekNo, type Block, type CloseItem, type Day, type OutlineBlock, type Stuck, type Task } from './api'
+import { addDays, api, blockTitle, fmtDate, fmtDur, fmtMin, toMin, weekday, weekNo, type Block, type CloseItem, type Day, type OutlineBlock, type Resource, type Stuck, type Task } from './api'
 import type { Ctx } from './App'
 import { beejPage } from './BeejPage'
 import { dayName, getLang, t as tr, tx } from './i18n'
 import { Select } from './controls'
 import { clipTex, stuckDetail, stuckSummary } from './stuck'
 import { bumpXp } from './prefs'
-import { BLOCK_LABEL, KIND_LABEL, ScoreBar, Sec, SOURCE_LABEL } from './ui'
+import { BLOCK_LABEL, KIND_LABEL, ScoreBar, SOURCE_LABEL } from './ui'
 import { busyProps, useBusy, useShake } from './interact'
 import { KhanTestLauncher, KhanUnitPanel } from './Khan'
 import { Fold } from './Fold'
@@ -19,6 +19,7 @@ import { MathText } from './mathtex'
 import { useSaved } from './settingsui'
 import { LessonWriting, useLessonLive } from './lessonlive'
 import { carried, splitSource, stepCount, StepList, TaskRing, TaskTip } from './taskparts'
+import { trackTone } from './tone'
 
 export function useLive(day: Day | null, tick: number) {
   const fetched = useRef(0)
@@ -71,19 +72,28 @@ export default function DayView({ date, ctx }: { date: string; ctx: Ctx }) {
   }
   const filtering = filter.subjects.length > 0 || filter.status !== 'all' || filter.kinds.length > 0
   const times = taskTimes(day)
-  // one list in the order of the day; what is done goes to the end, so the top of the list is what comes next
+  // one list in the order of the day, as a timeline; the running task (or the next) opens on its row
   const all = study.flatMap((b) => b.tasks.map((t) => ({ b, t })))
   const shown = all.filter(({ b, t }) => !filtering || matches(filter, b, t))
-  const list = [...shown.filter(({ t }) => t.status !== 'done'), ...shown.filter(({ t }) => t.status === 'done')]
   const left = all.filter(({ t }) => t.status !== 'done')
-  const planMin = day.progress?.est_total_min ?? all.reduce((a, { t }) => a + t.est_min, 0)
   const details = (id: number) => setPick((p) => ({ id, n: p.n + 1 }))
 
+  // the task the list opens on: the running one, else the next to start
+  const lead = active ? (current ?? next) : null
+  const order = ctx.meta?.plan?.tracks
+  const trackOf = (b: Block, t?: Task | null) => {
+    const key = typeof t?.meta.track === 'string' ? t.meta.track : b.kind
+    return { label: BLOCK_LABEL[b.kind] ?? blockTitle(b.title), tone: trackTone(key, order) }
+  }
+  const blockOf = (id: number | null) => (id == null ? null : blocks.find((b) => b.tasks.some((t) => t.id === id)) ?? null)
+  const eod = tasks.find((t) => t.kind === 'test') ?? null
+  const openStuck = (day.stuck ?? []).filter((s) => !s.resolved).length
+
   return (
-    <div className="page wide lv-page">
+    <div className="page wide lv-page td">
       {day.planning && <PlanningPoll ctx={ctx} />}
-      <DayHead day={day} ctx={ctx} st={st} ver={ver} verWhy={verWhy}
-        brief={open ? dayBrief(day, spent) : null} spent={open ? spent : null} planMin={planMin} />
+      <DayTop day={day} ctx={ctx} st={st} ver={ver} verWhy={verWhy} brief={open ? dayBrief(day, spent) : null}
+        ruler={open && all.length > 0 ? <Ruler items={all} live={live} active={active} onPick={details} trackOf={trackOf} /> : null} />
       {day.extra && <ExtraDayNote day={day} ctx={ctx} />}
 
       {day.status === 'off' && day.can_add?.length ? <AddStudy day={day} ctx={ctx} /> : !open ? (<>
@@ -100,35 +110,48 @@ export default function DayView({ date, ctx }: { date: string; ctx: Ctx }) {
         {day.status === 'locked' && day.outline && day.outline.length > 0 && <Outline items={day.outline} />}
       </>) : (
         <>
-          {/* level 1: the task you are on (or the next one); the only card on the page */}
-          {active && <Focus task={current} next={next} live={live} ctx={ctx} day={day} times={times} onDetails={details} />}
-          {/* level 2: the day as a rail, then its tasks beside the sticking points and the notes */}
-          {all.length > 0 && (
-            <Sec title={tr('The day')} meta={railMeta(times, left.length)}>
-              <DayRail day={day} times={times} onPick={(t) => details(t.id)} />
-            </Sec>
-          )}
-          <div className="lv-split">
-            <Sec title={tr('Tasks')}
-              meta={filtering ? <>{tr('{a} of {b} tasks', { a: shown.length, b: all.length })} · <button type="button" className="linkish" onClick={() => setFilter(NO_FILTER)}>{tr('Clear')}</button></>
-                : left.length ? tr('{n} left · {t}', { n: left.length, t: fmtMin(left.reduce((a, { t }) => a + t.est_min, 0)) }) : tr('all done')}
-              action={<FilterMenu opts={opts} filter={filter} setFilter={setFilter} shown={shown.length} active={filtering} />}>
-              <div className="lv-tasks">
-                {list.map(({ t }) => (
-                  <TaskRow key={t.id} t={t} day={day} live={live} ctx={ctx} at={times.get(t.id)?.s} pick={pick.id === t.id ? pick.n : 0} />
-                ))}
-                {filtering && list.length === 0 && <p className="lv-empty">{tr('No tasks on this day match the filters')}</p>}
-              </div>
-            </Sec>
-            <div className="lv-side">
-              <Sec title={tr('Sticking points')} meta={tr('{n} open', { n: (day.stuck ?? []).filter((s) => !s.resolved).length })}>
-                <StuckList items={day.stuck ?? []} canEdit={active} current={current} ctx={ctx} />
-              </Sec>
-              {(active || day.status === 'closed' || day.status === 'past') && <DayNotes day={day} ctx={ctx} />}
-            </div>
+          <div className="td-split">
+            {/* the day's tasks in the order of the day; the running one (or the next) opens with its controls */}
+            <section className="card pc td-list" aria-label={tr('Tasks')}>
+              <header className="pc-h">
+                <h2>{tr('Tasks, in order')}</h2>
+                <span className="td-list-m">
+                  <span className="meta">{filtering ? <>{tr('{a} of {b} tasks', { a: shown.length, b: all.length })} · <button type="button" className="linkish" onClick={() => setFilter(NO_FILTER)}>{tr('Clear')}</button></>
+                    : left.length ? tr('{n} left · {t}', { n: left.length, t: fmtMin(left.reduce((a, { t }) => a + t.est_min, 0)) }) : tr('all done')}</span>
+                  <FilterMenu opts={opts} filter={filter} setFilter={setFilter} shown={shown.length} active={filtering} />
+                </span>
+              </header>
+              {active && !left.length && all.length > 0 && (
+                <div className="td-alldone" role="status">
+                  <Check size={16} strokeWidth={2} />
+                  <span><b>{tr("Today's tasks are done.")}</b> {tr('Write a line in the day notes, then close the day.')}</span>
+                </div>
+              )}
+              <ol className="tl">
+                {shown.map(({ b, t }, i) => {
+                  const x = times.get(t.id)
+                  return (
+                    <li key={t.id} className={'tl-i ' + t.status + (lead?.id === t.id ? ' is-lead' : '') + (i === 0 ? ' first' : '') + (i === shown.length - 1 ? ' last' : '')}>
+                      <span className="tl-at">{x ? hm(x.s) : ''}</span>
+                      <span className="tl-mark"><TaskRing t={t} sec={live(t)} /></span>
+                      <TaskRow t={t} day={day} live={live} ctx={ctx} track={trackOf(b, t)} lead={lead?.id === t.id} pick={pick.id === t.id ? pick.n : 0} />
+                    </li>
+                  )
+                })}
+              </ol>
+              {filtering && shown.length === 0 && <p className="lv-empty">{tr('No tasks on this day match the filters')}</p>}
+            </section>
+            <aside className="td-side">
+              <section className="card pc td-stuck" aria-label={tr('Sticking points')}>
+                <header className="pc-h"><h2>{tr('Sticking points')}</h2><span className="meta">{tr('{n} open', { n: openStuck })}</span></header>
+                <StuckList items={day.stuck ?? []} canEdit={active} current={current} ctx={ctx}
+                  trackOf={(s) => { const b = blockOf(s.task_id); return b ? trackOf(b, tasks.find((t) => t.id === s.task_id)) : null }} />
+              </section>
+              {(active || day.status === 'closed' || day.status === 'past') && <Tonight day={day} ctx={ctx} eod={eod} />}
+            </aside>
           </div>
-          {/* level 3: why the day holds what it holds, and closing it */}
-          <DayFoot day={day} ctx={ctx} />
+          {/* why the day holds what it holds */}
+          <DayFoot day={day} />
         </>
       )}
     </div>
@@ -151,13 +174,6 @@ export function taskTimes(day: Day) {
 
 export const hm = (min: number) => { const r = Math.round(min); return `${String(Math.floor(r / 60)).padStart(2, '0')}:${String(r % 60).padStart(2, '0')}` }
 
-const railMeta = (times: Map<number, { s: number; e: number }>, left: number) => {
-  const v = [...times.values()]
-  if (!v.length) return undefined
-  const range = `${hm(Math.min(...v.map((x) => x.s)))}–${hm(Math.max(...v.map((x) => x.e)))}`
-  return left ? `${range} · ${tr('{n} left', { n: left })}` : range
-}
-
 /** The day in a sentence: its courses, its size, how far it is. */
 export function dayBrief(day: Day, spentSec: number) {
   const study = (day.blocks ?? []).filter((b) => b.kind !== 'break' && b.tasks.some((t) => t.kind !== 'test'))
@@ -179,28 +195,66 @@ export function Meter({ value, label }: { value: number; label?: string }) {
   return <span className="meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} aria-label={label}><i style={{ width: `${v * 100}%` }} /></span>
 }
 
-function DayHead({ day, ctx, st, ver, verWhy, brief, spent, planMin }: {
-  day: Day; ctx: Ctx; st: string; ver: string; verWhy: string; brief: string | null; spent: number | null; planMin: number
+type TrackOf = (b: Block, t?: Task | null) => { label: string; tone: string }
+
+/** The top of the day: which day it is, asking the coach about it, closing it, and the ruler of its tasks. */
+function DayTop({ day, ctx, st, ver, verWhy, brief, ruler }: {
+  day: Day; ctx: Ctx; st: string; ver: string; verWhy: string; brief: string | null; ruler: ReactNode
 }) {
   const go = (d: string) => ctx.go({ kind: 'day', date: d })
+  const isToday = day.date === ctx.todayDate
+  const askBtn = useRef<HTMLButtonElement>(null)
+  const ask = () => {
+    const r = askBtn.current?.getBoundingClientRect()
+    ctx.ask(`The day ${day.date} (${weekday(day.date)}, ${st})${brief ? `: ${brief}` : ''}`, r ? { x: Math.max(16, r.right - 440), y: r.bottom + 8 } : undefined)
+  }
   return (
-    <header className="lv-head">
-      <div className="lv-head-l">
-        <div className="lv-nav">
-          <button type="button" className="icon-btn sm" onClick={() => go(addDays(day.date, -1))} aria-label={tr('Previous day')}><ChevronLeft size={16} strokeWidth={1.6} /></button>
-          <h1 className="eyebrow">{weekday(day.date)}, {fmtDate(day.date)} · {tr('Week {n}', { n: weekNo(day.week) })} · {st}{ver && <> · <span className="ver" title={verWhy}>{ver}</span></>}</h1>
-          <button type="button" className="icon-btn sm" onClick={() => go(addDays(day.date, 1))} aria-label={tr('Next day')}><ChevronRight size={16} strokeWidth={1.6} /></button>
-          {day.date !== ctx.todayDate && <button type="button" className="btn ghost sm" onClick={() => go(ctx.todayDate)}>{tr('Back to today')}</button>}
+    <section className="card pc td-top" aria-label={tr('The day')}>
+      <div className="td-top-r">
+        <div className="td-when">
+          <div className="td-nav">
+            <button type="button" className="icon-btn" onClick={() => go(addDays(day.date, -1))} aria-label={tr('Previous day')}><ChevronLeft size={17} strokeWidth={1.6} /></button>
+            <span className="td-date">{weekday(day.date)}, {fmtDate(day.date)} · {tr('Week {n}', { n: weekNo(day.week) })} · {st}{ver && <> · <span className="ver" title={verWhy}>{ver}</span></>}</span>
+            <button type="button" className="icon-btn" onClick={() => go(addDays(day.date, 1))} aria-label={tr('Next day')}><ChevronRight size={17} strokeWidth={1.6} /></button>
+          </div>
+          <h1 className="td-h">{isToday ? tr('Today') : weekday(day.date)}</h1>
+          {brief && <p className="td-brief">{brief}</p>}
         </div>
-        {brief && <p className="lv-brief">{brief}</p>}
+        <div className="td-acts">
+          {!isToday && <button type="button" className="btn" onClick={() => go(ctx.todayDate)}><span>{tr('Back to today')}</span></button>}
+          <button ref={askBtn} type="button" className="btn" onClick={ask}><MessageSquareText size={15} strokeWidth={1.6} />{tr('Ask {name}', { name: ctx.meta?.coach_name || tr('the coach') })}</button>
+          {day.status === 'active' && <CloseDay day={day} ctx={ctx} primary />}
+        </div>
       </div>
-      {spent != null && planMin > 0 && (
-        <div className="lv-head-r">
-          <div className="lv-fig"><b>{fmtMin(Math.floor(spent / 60))}</b><span>{tr('of {t}', { t: fmtMin(planMin) })}</span></div>
-          <Meter value={spent / 60 / planMin} label={tr('Time studied today')} />
-        </div>
-      )}
-    </header>
+      {ruler}
+    </section>
+  )
+}
+
+/** The day's tasks as one ruler: each as long as its estimate, done ones filled, the running one half. A piece
+    opens its task in the list. */
+function Ruler({ items, live, active, onPick, trackOf }: {
+  items: { b: Block; t: Task }[]; live: (t: Task) => number; active: boolean; onPick: (id: number) => void; trackOf: TrackOf
+}) {
+  const n = items.length, d = items.filter(({ t }) => t.status === 'done').length
+  const spent = Math.floor(items.reduce((a, { t }) => a + live(t), 0) / 60)
+  const left = Math.round(items.filter(({ t }) => t.status !== 'done').reduce((a, { t }) => a + Math.max(0, t.est_min - live(t) / 60), 0))
+  return (
+    <div className="td-ruler">
+      <div className="td-ruler-h">
+        <b>{tr(n === 1 ? '{d} of 1 task done' : '{d} of {n} tasks done', { d, n })}</b>
+        <span>{tr('{t} tracked', { t: fmtMin(spent) })}{active && (left > 0 ? ` · ${tr('about {t} left', { t: fmtMin(left) })}` : d < n ? '' : ` · ${tr('all done')}`)}</span>
+      </div>
+      <div className="td-segs" role="list" aria-label={tr('Tasks')}>
+        {items.map(({ b, t }) => {
+          const label = `${trackOf(b, t).label} · ${t.title} · ${t.status === 'done' ? tr('done') : t.status === 'doing' ? tr('In progress') : fmtMin(t.est_min)}`
+          return (
+            <button key={t.id} type="button" role="listitem" className={'td-seg ' + t.status} title={label} aria-label={label}
+              style={{ flexGrow: Math.max(5, t.est_min) } as CSSProperties} onClick={() => onPick(t.id)}><i /></button>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -239,9 +293,20 @@ export function DayRail({ day, times, onPick }: { day: Day; times: Map<number, {
   )
 }
 
+/** The links where a task's work happens (a drill on another site), as opposed to its reading. */
+const doLinks = (t: Task) => t.resources.filter((r) => r.use === 'do' && r.kind === 'url')
+
 /** Problem and review tasks: the app writes their problems and checks them (Practice set), so nothing has to be
-    looked up in a book. */
-const solvesInApp = (t: Task) => t.kind === 'practice' || t.kind === 'review'
+    looked up in a book. Not one whose work happens on another site: its problems would be of another kind. */
+const solvesInApp = (t: Task) => (t.kind === 'practice' || t.kind === 'review') && !doLinks(t).length
+
+/** The task's kind as a word; a drill on another site is a drill whatever the planner called it. */
+const kindLabel = (t: Task) => (doLinks(t).length ? tr('drill') : KIND_LABEL[t.kind] ?? t.kind)
+
+/** What a task's reading sources are to it: the work itself on a study task, a look-up on the rest. */
+const readingLabel = (t: Task) =>
+  t.kind === 'read' || t.kind === 'khan_study' || t.kind === 'kintsugi_read' ? tr('What to read')
+    : doLinks(t).length || t.kind === 'practice' || t.kind === 'review' ? tr('Optional reading') : tr('Links')
 
 /** The first paragraph of a task's text, without the markdown. */
 const gist = (md: string | null | undefined) => {
@@ -249,74 +314,23 @@ const gist = (md: string | null | undefined) => {
   return p.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^#+\s*/gm, '').replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim()
 }
 
-/** Level 1 of Today: the running task, or the next one to start. */
-function Focus({ task, next, live, ctx, day, times, onDetails }: {
-  task: Task | null; next: Task | null; live: (t: Task) => number; ctx: Ctx; day: Day; times: Map<number, { s: number; e: number }>; onDetails: (id: number) => void
-}) {
-  const [busy, run] = useBusy()
-  const [which, setWhich] = useState('')
-  const act = (id: number, a: 'start' | 'pause' | 'done') => {
-    setWhich(a)
-    return run(async () => { const r = await ctx.run(api.task(id, a)); r?.warnings?.forEach((w) => ctx.notify(w, 'warn')); if (r && a === 'done') bumpXp(); ctx.refresh() })
+/** Where a task's work happens, as a chip: in the app (a test, a practice set, the reader) or outside it (a site,
+    a book, the editor). */
+function whereOf(t: Task): { label: string; app: boolean } | null {
+  const ext = doLinks(t)
+  if (ext.length) return { label: tr('on {site}', { site: splitSource(ext[0].label).main }), app: false }
+  if (t.kind === 'test' || t.kind === 'c_quiz' || t.kind === 'unit_quiz') return { label: tr('test in the app'), app: true }
+  if (solvesInApp(t)) return { label: tr('practice set in the app'), app: true }
+  if (t.kind === 'khan_study' || t.kind === 'khan_test') return { label: tr('on Khan Academy'), app: false }
+  const read = t.resources.find((r) => r.use !== 'do')
+  if (read) {
+    if (read.kind === 'kintsugi' || (read.kind === 'url' && beejPage(read.href))) return { label: tr('reader in the app'), app: true }
+    if (read.kind === 'url') return { label: tr('on {site}', { site: splitSource(read.label).main }), app: false }
+    if (read.kind === 'ref') return { label: splitSource(read.label).main, app: false }
+    return { label: tr('in your files'), app: false }
   }
-  const bp = (a: string) => busyProps(busy && which === a)
-  const t = task ?? next
-  if (!t) {
-    return (
-      <section className="lead" aria-label={tr('All done')}>
-        <div className="eyebrow pos">{tr('All done')}</div>
-        <h2 className="lead-title">{tr("Today's tasks are done.")}</h2>
-        <p className="lead-sub">{tr('Write a line in the day notes, then close the day at the end of the page.')}</p>
-      </section>
-    )
-  }
-  const doing = t.status === 'doing'
-  const block = (day.blocks ?? []).find((b) => b.tasks.some((x) => x.id === t.id))
-  const sec = live(t)
-  const hintIn = Math.max(0, 30 - Math.floor(sec / 60))
-  const at = times.get(t.id)
-  const text = gist(t.detail)
-  return (
-    <section className={'lead' + (doing ? ' on' : '')} aria-label={doing ? tr('In progress') : tr('Up next')} data-ask={`${t.title}\n${t.detail ?? ''}`.slice(0, 500)}>
-      <div className="lead-top">
-        <div className="lead-l">
-          <div className={'eyebrow' + (doing ? ' acc' : '')}>
-            {doing ? tr('In progress') : tr('Up next')} · {KIND_LABEL[t.kind] ?? t.kind}{block && ` · ${blockTitle(block.title)}`}{!doing && at ? ` · ${hm(at.s)}` : ''}
-          </div>
-          <h2 className="lead-title">{t.title}</h2>
-          {text && <p className="lead-sub">{text}</p>}
-        </div>
-        <div className="lead-r">
-          {doing ? <>
-            <div className="lead-timer">{fmtDur(sec)}</div>
-            <div className="lead-note">{tr('of {t}', { t: fmtMin(t.est_min) })} · {t.learning ? (hintIn ? tr('coach hint in {n} min', { n: hintIn }) : tr('coach hint available')) : tr('not a learning task')}</div>
-            <Meter value={sec / 60 / Math.max(1, t.est_min)} label={tr('Time on this task')} />
-          </> : <>
-            <div className="lead-timer dim">{fmtMin(t.est_min)}</div>
-            <div className="lead-note">{tr('estimated')}</div>
-          </>}
-        </div>
-      </div>
-      <div className="lead-acts">
-        {doing ? <>
-          <button className="btn primary lg" {...bp('done')} onClick={() => act(t.id, 'done')}><Check size={15} strokeWidth={1.8} />{tr('Done')}</button>
-          <button className="btn lg" {...bp('pause')} onClick={() => act(t.id, 'pause')}><Pause size={15} strokeWidth={1.6} />{tr('Pause')}</button>
-        </> : (
-          <button className="btn primary lg" autoFocus {...bp('start')} onClick={() => act(t.id, 'start')}><Play size={15} strokeWidth={1.6} />{tr('Start')}</button>
-        )}
-        {solvesInApp(t) && day.status === 'active' && (
-          <button className="btn lg" {...bp('practice')} title={tr('Original problems of the same kind, checked in the app; the ones you miss become sticking points')}
-            onClick={() => { setWhich('practice'); run(async () => {
-              if (t.status === 'todo') await ctx.run(api.task(t.id, 'start'))   // the set's time counts as the task's
-              const r = await ctx.run(api.practiceSet(t.id))
-              if (r) ctx.go({ kind: 'test', id: r.id })
-            }) }}><BookOpen size={15} strokeWidth={1.6} />{tr('Practice set')}</button>
-        )}
-        <button type="button" className="btn ghost lg" onClick={() => onDetails(t.id)}>{tr('Details')}</button>
-        <span className="lead-res"><Resources task={t} ctx={ctx} inline /></span>
-      </div>
-    </section>
-  )
+  if (t.files.length) return { label: tr('in your editor'), app: false }
+  return null
 }
 
 /** A plan of the user's own that starts on a later day: start it today instead. The first work comes today and the
@@ -524,19 +538,17 @@ function whyLines(day: Day): { note?: string | null; lines: string[] } | null {
   return { note: day.adapt_note, lines }
 }
 
-/** Level 3 of Today: why the day holds what it holds (one line, opens to the reasons), and closing the day. */
-function DayFoot({ day, ctx }: { day: Day; ctx: Ctx }) {
+/** The foot of Today: why the day holds what it holds (one line, opens to the reasons). */
+function DayFoot({ day }: { day: Day }) {
   const why = whyLines(day)
   const [open, setOpen] = useState(false)
-  const active = day.status === 'active'
-  if (!why && !active) return null
+  if (!why) return null
   return (
     <footer className="lv-foot">
       <div className="lv-foot-row">
         {why && <button type="button" className="lv-why" aria-expanded={open} onClick={() => setOpen(!open)}>
           {tr('Why this plan?')}{open ? <ChevronDown size={14} strokeWidth={1.6} /> : <ChevronRight size={14} strokeWidth={1.6} />}</button>}
         {why && !open && <span className="lv-why-gist">{why.note || why.lines[0]}</span>}
-        {active && <CloseDay day={day} ctx={ctx} />}
       </div>
       {open && why && (
         <div className="why-b">
@@ -549,7 +561,9 @@ function DayFoot({ day, ctx }: { day: Day; ctx: Ctx }) {
   )
 }
 
-function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t: Task) => number; ctx: Ctx; at?: number; pick?: number }) {
+function TaskRow({ t, day, live, ctx, track, lead, pick }: {
+  t: Task; day: Day; live: (t: Task) => number; ctx: Ctx; track: { label: string; tone: string }; lead?: boolean; pick?: number
+}) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   // "Details" on the focus card and a task on the rail open its row here
@@ -583,23 +597,33 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
   const { from: carriedFrom, detail } = carried(t)
   const steps = stepCount(t)
   const notes = typeof t.meta.track === 'string' ? <TopicNotes topic={t.title.split(' · ')[0]} ctx={ctx} /> : null
+  const where = whereOf(t)
   return (
-    <div ref={box} className={'task ' + t.status + (open ? ' open' : '')} data-ask={`${t.title}\n${t.detail ?? ''}`.slice(0, 500)}>
-      <button className={'task-row' + (at != null ? ' timed' : '')} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <TaskRing t={t} sec={sec} />
-        {at != null && <span className="task-at">{hm(at)}</span>}
-        <span className="task-title">{t.title}</span>
+    <div ref={box} className={'task tl-card ' + t.status + (open ? ' open' : '') + (lead ? ' is-lead' : '')} data-ask={`${t.title}\n${t.detail ?? ''}`.slice(0, 500)}>
+      <button className="task-row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="tl-main">
+          <span className="task-title">{t.title}</span>
+          <span className="tl-chips">
+            <span className="tl-chip trk" style={{ '--tone': track.tone } as CSSProperties}><i className="tone-dot" />{track.label}</span>
+            {where && <span className={'tl-chip ' + (where.app ? 'app' : 'ext')}>{where.label}</span>}
+          </span>
+        </span>
         <span className="task-meta">
           {t.compile && <span title={t.compile.data.file} className={'cmp' + (compileFail ? ' fail' : '')}>
             <span className={'dot ' + (compileFail ? 'neg' : 'pos')} />{compileFail ? tr('error') : tr('compiled')}</span>}
           {t.score && <span>{t.score.value}{t.score.max === 100 ? '%' : `/${t.score.max}`}</span>}
           {skipped && <span className="skip-tag">{tr('not needed')}</span>}
           {steps.n > 0 && t.status !== 'done' && <span className="steps-n" title={tr('Steps: {d} of {n} done', steps)}>{steps.d}/{steps.n}</span>}
-          <span className="kind">{KIND_LABEL[t.kind] ?? t.kind}</span>
+          <span className="kind tl-kind">{kindLabel(t)}</span>
           <span className="mins">{sec >= 60 ? `${fmtMin(Math.round(sec / 60))} / ` : ''}{fmtMin(t.est_min)}</span>
           {open ? <ChevronDown size={16} strokeWidth={1.5} /> : <ChevronRight size={16} strokeWidth={1.5} />}
         </span>
       </button>
+      {lead && active && t.status !== 'done' && <LeadBar t={t} sec={sec} act={act} bp={bp} ctx={ctx} practice={() => { setWhich('practice'); run(async () => {
+        if (t.status === 'todo') await ctx.run(api.task(t.id, 'start'))   // the set's time counts as the task's
+        const r = await ctx.run(api.practiceSet(t.id))
+        if (r) ctx.go({ kind: 'test', id: r.id })
+      }) }} />}
       {open && (
         <div className="task-body">
           {skipped && <div className="skip-note"><Check size={14} strokeWidth={2} />{tr('Not needed today: you passed the unit test ({n}%). The lessons stay here if you want to review.', { n: skipped.percent ?? '' })}</div>}
@@ -609,6 +633,11 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
             ? <Fold title={tr('How this task works')} remember="khan-study-how"><div className="md"><CoachMd text={detail} ctx={ctx} /></div></Fold>
             : <div className="md"><CoachMd text={detail} ctx={ctx} /></div>)}
           <StepList t={t} ctx={ctx} active={active} />
+          {doLinks(t).length > 0 && <section className="task-sec" aria-label={tr('Where you do it')}>
+            <h4 className="task-sec-h">{tr('Where you do it')}</h4>
+            <Resources task={t} ctx={ctx} cards use="do" />
+          </section>}
+          {t.log && <ResultField t={t} active={active} ctx={ctx} />}
           <TaskTip t={t} />
           {hasLesson && (
             <details className="task-lesson" open>
@@ -622,7 +651,10 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
             </details>
           )}
           {!hasLesson && lessonLive && <LessonWriting lv={lessonLive} title={t.title.split(' · ')[0]} ctx={ctx} />}
-          <Resources task={t} ctx={ctx} cards />
+          {t.resources.some((r) => r.use !== 'do') && <section className="task-sec" aria-label={readingLabel(t)}>
+            <h4 className="task-sec-h">{readingLabel(t)}</h4>
+            <Resources task={t} ctx={ctx} cards use="read" />
+          </section>}
           {t.files.length > 0 && (
             <div className="files">
               {t.files.map((f) => (
@@ -646,16 +678,17 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
           {notes}
           {active && (
             <div className="task-acts">
-              {t.status === 'todo' && <button className="btn ghost" {...bp('done')} onClick={() => act('done')}><Check size={14} strokeWidth={1.5} />{tr('Done')}</button>}
-              {t.status === 'todo' && <button className={'btn' + (quietStart ? '' : ' primary')} {...bp('start')} onClick={() => act('start')}><Play size={14} strokeWidth={1.5} />{tr('Start')}</button>}
-              {t.status === 'doing' && <button className="btn" {...bp('pause')} onClick={() => act('pause')}><Pause size={14} strokeWidth={1.5} />{tr('Pause')}</button>}
-              {t.status === 'doing' && <button className={'btn' + (quietStart ? '' : ' primary')} {...bp('done')} onClick={() => act('done')}><Check size={14} strokeWidth={1.5} />{tr('Done')}</button>}
+              {/* the lead row has these above, on its bar */}
+              {t.status === 'todo' && !lead && <button className="btn ghost" {...bp('done')} onClick={() => act('done')}><Check size={14} strokeWidth={1.5} />{tr('Done')}</button>}
+              {t.status === 'todo' && !lead && <button className={'btn' + (quietStart ? '' : ' primary')} {...bp('start')} onClick={() => act('start')}><Play size={14} strokeWidth={1.5} />{tr('Start')}</button>}
+              {t.status === 'doing' && !lead && <button className="btn" {...bp('pause')} onClick={() => act('pause')}><Pause size={14} strokeWidth={1.5} />{tr('Pause')}</button>}
+              {t.status === 'doing' && !lead && <button className={'btn' + (quietStart ? '' : ' primary')} {...bp('done')} onClick={() => act('done')}><Check size={14} strokeWidth={1.5} />{tr('Done')}</button>}
               {t.status === 'done' && <button className="btn ghost" {...bp('reopen')} onClick={() => act('reopen')}><RotateCcw size={14} strokeWidth={1.5} />{tr('Undo')}</button>}
               {isTest && <TestLauncher t={t} day={day} ctx={ctx} />}
               {lessonable && !hasLesson && <button className="btn" {...busyProps(writingLesson || (busy && which === 'lesson'))}
                 title={tr('A short lesson in the app: the idea, the definitions, a worked example of a different problem, common mistakes and what to read next')}
                 onClick={() => { setWhich('lesson'); run(async () => { if (await ctx.run(api.lesson(t.id))) ctx.refresh() }) }}><GraduationCap size={14} strokeWidth={1.5} />{writingLesson ? tr('Writing the lesson…') : lessonLive?.phase === 'failed' ? tr('Try the lesson again') : tr('Lesson')}</button>}
-              {solvesInApp(t) && <button className="btn primary" {...bp('practice')} title={tr('Original problems of the same kind, checked in the app; the ones you miss become sticking points')}
+              {solvesInApp(t) && !lead && <button className="btn primary" {...bp('practice')} title={tr('Original problems of the same kind, checked in the app; the ones you miss become sticking points')}
                 onClick={() => { setWhich('practice'); run(async () => {
                   if (t.status === 'todo') await ctx.run(api.task(t.id, 'start'))   // the set's time counts as the task's
                   const r = await ctx.run(api.practiceSet(t.id))
@@ -680,6 +713,45 @@ function TaskRow({ t, day, live, ctx, at, pick }: { t: Task; day: Day; live: (t:
 }
 
 /** The user's notebook pages about this task's unit, and a way to start one. */
+/** The running task's bar (or the next one's): its time against the estimate and what to do now. */
+function LeadBar({ t, sec, act, bp, ctx, practice }: {
+  t: Task; sec: number; ctx: Ctx; act: (a: 'start' | 'pause' | 'done') => unknown; bp: (a: string) => ReturnType<typeof busyProps>; practice: () => void
+}) {
+  const doing = t.status === 'doing'
+  const hintIn = Math.max(0, 30 - Math.floor(sec / 60))
+  const text = gist(t.detail)
+  const startBtn = useRef<HTMLButtonElement>(null)
+  // the next task's Start takes the keyboard's focus as the old focus card's did, without scrolling the page to it
+  useEffect(() => { if (!doing) startBtn.current?.focus({ preventScroll: true }) }, [doing, t.id])
+  return (
+    <div className="tl-now" aria-label={doing ? tr('In progress') : tr('Up next')} role="group">
+      {text && <p className="tl-gist clamp2">{text}</p>}
+      <div className="tl-now-m">
+        <Meter value={doing ? sec / 60 / Math.max(1, t.est_min) : 0} label={tr('Time on this task')} />
+        <span className="tl-now-t">
+          {doing ? <><b>{fmtDur(sec)}</b> {tr('of {t}', { t: fmtMin(t.est_min) })}</> : <>{tr('Up next')} · {fmtMin(t.est_min)} {tr('estimated')}</>}
+          {doing && <> · {t.learning ? (hintIn ? tr('coach hint in {n} min', { n: hintIn }) : tr('coach hint available')) : tr('not a learning task')}</>}
+        </span>
+      </div>
+      <div className="tl-acts">
+        {doing ? <>
+          <button className="btn primary" {...bp('done')} onClick={() => act('done')}><Check size={15} strokeWidth={1.8} />{tr('Done')}</button>
+          <button className="btn" {...bp('pause')} onClick={() => act('pause')}><Pause size={15} strokeWidth={1.6} />{tr('Pause')}</button>
+        </> : (
+          <button ref={startBtn} className="btn primary" {...bp('start')} onClick={() => act('start')}><Play size={15} strokeWidth={1.6} />{tr('Start')}</button>
+        )}
+        {solvesInApp(t) && (
+          <button className="btn" {...bp('practice')} title={tr('Original problems of the same kind, checked in the app; the ones you miss become sticking points')}
+            onClick={practice}><BookOpen size={15} strokeWidth={1.6} />{tr('Practice set')}</button>
+        )}
+        {doLinks(t).map((r, i) => <a key={i} className="btn link-btn" href={r.href} target="_blank" rel="noreferrer">
+          <ExternalLink size={15} strokeWidth={1.6} />{tr('Open {name}', { name: splitSource(r.label).main })}</a>)}
+        {!doLinks(t).length && <span className="lead-res"><Resources task={t} ctx={ctx} inline use="read" /></span>}
+      </div>
+    </div>
+  )
+}
+
 function TopicNotes({ topic, ctx }: { topic: string; ctx: Ctx }) {
   const [pages, setPages] = useState<{ id: number; title: string }[] | null>(null)
   useEffect(() => { api.notesAbout(topic).then((r) => setPages(r.pages)).catch(() => setPages([])) }, [topic])
@@ -697,8 +769,9 @@ function TopicNotes({ topic, ctx }: { topic: string; ctx: Ctx }) {
   )
 }
 
-function Resources({ task, ctx, inline, cards }: { task: Task; ctx: Ctx; inline?: boolean; cards?: boolean }) {
-  if (!task.resources.length) return null
+function Resources({ task, ctx, inline, cards, use }: { task: Task; ctx: Ctx; inline?: boolean; cards?: boolean; use?: 'do' | 'read' }) {
+  const list: Resource[] = use ? task.resources.filter((r) => (r.use === 'do') === (use === 'do')) : task.resources
+  if (!list.length) return null
   // as cards: the source's name on top and the part to read under it
   const label = (l: string) => {
     if (!cards) return l
@@ -707,7 +780,7 @@ function Resources({ task, ctx, inline, cards }: { task: Task; ctx: Ctx; inline?
   }
   return (
     <div className={'res' + (inline ? ' inline' : '') + (cards ? ' cards' : '')}>
-      {task.resources.map((r0, i) => {
+      {list.map((r0, i) => {
         const r = { ...r0, label: label(r0.label) as string }
         const bj = r.kind === 'url' ? beejPage(r.href) : null
         if (bj) return <button key={i} onClick={() => ctx.go({ kind: 'beej', ...bj })}><BookOpen size={13} strokeWidth={1.5} />{r.label}</button>
@@ -718,6 +791,45 @@ function Resources({ task, ctx, inline, cards }: { task: Task; ctx: Ctx; inline?
           <FolderOpen size={13} strokeWidth={1.5} />{r.label}</button>
       })}
     </div>
+  )
+}
+
+/** The number a task keeps (a drill's score): typed in once done, corrected by typing it again; the earlier ones
+    under the same name sit beside it, so the trend is in view. */
+function ResultField({ t, active, ctx }: { t: Task; active: boolean; ctx: Ctx }) {
+  const [v, setV] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [busy, run] = useBusy()
+  const [shaking, shake] = useShake()
+  const mine = t.results?.find((r) => r.mine)
+  const typing = active && (!mine || editing)
+  const earlier = (t.results ?? []).filter((r) => !r.mine).slice(0, 5)
+  const bad = v !== '' && Number.isNaN(Number(v.replace(',', '.')))
+  if (!active && !mine && !earlier.length) return null
+  return (
+    <section className="task-sec task-result" aria-label={t.log}>
+      <h4 className="task-sec-h">{tr('Your result')}</h4>
+      <form className="inline-form" onSubmit={(e) => {
+        e.preventDefault()
+        const n = Number(v.replace(',', '.'))
+        if (!v.trim() || Number.isNaN(n)) { shake(); return }
+        run(async () => {
+          if (await ctx.run(api.result(t.id, n))) { ctx.notify(tr('Saved: {v}', { v: n })); setV(''); setEditing(false); ctx.refresh() }
+        })
+      }}>
+        <label className="form-l" htmlFor={'result-' + t.id}>{t.log}</label>
+        {mine && !typing && <span className="result-now mono">{mine.value}</span>}
+        {mine && !typing && active && <button type="button" className="btn ghost sm" onClick={() => { setV(String(mine.value)); setEditing(true) }}>{tr('Change')}</button>}
+        {typing && <>
+          <input id={'result-' + t.id} className={'input w80 mono' + (shaking ? ' shake' : '')} inputMode="decimal" autoFocus={editing}
+            aria-invalid={bad || undefined} value={v} onChange={(e) => setV(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && editing) { setEditing(false); setV('') } }} />
+          <button className="btn" type="submit" {...busyProps(busy)}><span>{tr('Save')}</span></button>
+          {editing && <button type="button" className="btn ghost" onClick={() => { setEditing(false); setV('') }}>{tr('Cancel')}</button>}
+        </>}
+        {earlier.length > 0 && <span className="form-n">{tr('Earlier: {list}', { list: earlier.map((r) => `${r.value} (${fmtDate(r.date)})`).join(' · ') })}</span>}
+      </form>
+    </section>
   )
 }
 
@@ -762,7 +874,11 @@ function TestLauncher({ t, day, ctx }: { t: Task; day: Day; ctx: Ctx }) {
 }
 
 
-export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (Stuck & { date?: string })[]; canEdit: boolean; current: Task | null; ctx: Ctx; showDate?: boolean }) {
+export function StuckList({ items, canEdit, current, ctx, showDate, trackOf }: {
+  items: (Stuck & { date?: string })[]; canEdit: boolean; current: Task | null; ctx: Ctx; showDate?: boolean
+  /** the track a point's task belongs to, shown above it */
+  trackOf?: (s: Stuck) => { label: string; tone: string } | null
+}) {
   const [text, setText] = useState('')
   const [busy, run] = useBusy()
   const [shaking, shake] = useShake()
@@ -785,17 +901,21 @@ export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (
       )}
       {items.length === 0 && <div className="empty">{tr('None for now. Long idle stretches, repeated compile errors, overtime and wrong test answers land here on their own')}</div>}
       <div className="stuck-list">
-        {shown.map((s) => (
+        {shown.map((s) => {
+          const trk = trackOf?.(s)
+          return (
           <div key={s.id} className={'stuck-item res-' + s.resolved} data-ask={`Sticking point: ${s.summary}${s.detail ? `\n${s.detail}` : ''}`}>
             <div>
+              {trk && <div className="stuck-trk" style={{ '--tone': trk.tone } as CSSProperties}><i className="tone-dot" />{trk.label}</div>}
               <div className="stuck-sum"><MathText text={stuckSummary(s)} /></div>
               <div className="src">{SOURCE_LABEL[s.source] ?? s.source} · {showDate && s.date ? `${fmtDate(s.date)} ` : ''}{s.ts.slice(11, 16)}{s.detail && <> · <MathText text={clipTex(stuckDetail(s.detail), 120)} /></>}</div>
             </div>
             {!s.resolved && canEdit && (
-              <ResolveBtn onClick={() => ctx.run(api.resolve(s.id)).then(ctx.refresh)}><Check size={14} strokeWidth={1.5} />{tr('Got past it')}</ResolveBtn>
+              <ResolveBtn onClick={() => ctx.run(api.resolve(s.id)).then(ctx.refresh)}><Check size={14} strokeWidth={1.5} />{tr('Resolve')}</ResolveBtn>
             )}
           </div>
-        ))}
+          )
+        })}
       </div>
       {(more > 0 || all) && sorted.length > STUCK_SHOWN && (
         <button className="stuck-more" onClick={() => setAll((x) => !x)} aria-expanded={all}>
@@ -808,7 +928,7 @@ export function StuckList({ items, canEdit, current, ctx, showDate }: { items: (
 }
 const STUCK_SHOWN = 5
 
-function CloseDay({ day, ctx }: { day: Day; ctx: Ctx }) {
+function CloseDay({ day, ctx, primary }: { day: Day; ctx: Ctx; primary?: boolean }) {
   const [sure, setSure] = useState(false)
   const [items, setItems] = useState<CloseItem[] | null>(null)
   const [busy, run] = useBusy()
@@ -821,10 +941,10 @@ function CloseDay({ day, ctx }: { day: Day; ctx: Ctx }) {
     <>
       <span className="lv-close">
         {!sure
-          ? <button className="btn sm" title={what} {...busyProps(busy)} onClick={ask}><span>{tr('Close the day')}</span></button>
+          ? <button className={primary ? 'btn primary' : 'btn sm'} title={what} {...busyProps(busy)} onClick={ask}><span>{tr('Close the day')}</span></button>
           : <>
-              <button className="btn ghost sm" onClick={() => setSure(false)}>{tr('Cancel')}</button>
-              <button className="btn primary sm" {...busyProps(busy)} onClick={() => run(async () => {
+              <button className={primary ? 'btn ghost' : 'btn ghost sm'} onClick={() => setSure(false)}>{tr('Cancel')}</button>
+              <button className={primary ? 'btn primary' : 'btn primary sm'} {...busyProps(busy)} onClick={() => run(async () => {
                 const ok = await ctx.run(api.close(day.date, missing.length > 0))
                 setSure(false)
                 if (ok) { ctx.notify(tr('Closing the day, rebuilding tomorrow')); ctx.refresh() }
@@ -851,17 +971,51 @@ function CloseDay({ day, ctx }: { day: Day; ctx: Ctx }) {
 function DayNotes({ day, ctx }: { day: Day; ctx: Ctx }) {
   const [draft, setDraft] = useState<string | null>(null)   // null: not edited, show what is saved
   const [saved, markSaved] = useSaved()
+  const box = useRef<HTMLTextAreaElement>(null)
+  const value = draft ?? day.summary ?? ''
+  // the box grows with what is written in it (and the card around it lets it fill the rail)
+  useLayoutEffect(() => { const el = box.current; if (!el) return; el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px` }, [value])
   const save = async () => {
     if (draft === null || draft === (day.summary ?? '')) { setDraft(null); return }
     const r = await ctx.run(api.notes(day.date, draft))
     if (r) { setDraft(null); markSaved(); ctx.refresh() }
   }
   return (
-    <Sec title={tr('Day notes')} meta={saved ? <span className="sg-saved" role="status"><Check size={13} strokeWidth={2.2} />{tr('Saved')}</span> : tr('saved when you leave the box')}>
-      <textarea className="input notes-box" value={draft ?? day.summary ?? ''} placeholder={tr("What went well, what didn't, what to look at tomorrow")}
-        aria-label={tr('Day notes')} title={ctx.meta?.plan?.key !== 'ctu' ? tr('Saved with the day when you leave the box.') : tr('Saved into PROGRESS.md when you leave the box.')}
+    <div className="td-notes">
+      <div className="td-notes-h">
+        <label htmlFor={'day-notes-' + day.date}>{tr('Day notes')}</label>
+        <span className="meta">{saved ? <span className="sg-saved" role="status"><Check size={13} strokeWidth={2.2} />{tr('Saved')}</span> : tr('saved when you leave the box')}</span>
+      </div>
+      <textarea ref={box} id={'day-notes-' + day.date} className="input notes-box" value={value} placeholder={tr("What went well, what didn't, what to look at tomorrow")}
+        title={ctx.meta?.plan?.key !== 'ctu' ? tr('Saved with the day when you leave the box.') : tr('Saved into PROGRESS.md when you leave the box.')}
         onChange={(e) => setDraft(e.target.value)} onBlur={save} />
-    </Sec>
+    </div>
+  )
+}
+
+/** The evening: the end-of-day test and the day's notes. */
+function Tonight({ day, ctx, eod }: { day: Day; ctx: Ctx; eod: Task | null }) {
+  const active = day.status === 'active'
+  const test = day.test
+  return (
+    <section className="card pc td-night" aria-label={tr('Tonight')}>
+      <header className="pc-h"><h2>{tr('Tonight')}</h2></header>
+      {eod && (
+        <div className="td-eod">
+          <div className="td-eod-l">
+            <div className="td-eod-t">{tr('End-of-day test')}</div>
+            <div className="td-eod-n">
+              {test?.status === 'submitted' && test.max ? tr('{a} of {b} right', { a: test.score ?? 0, b: test.max })
+                : test ? tr('written, not handed in yet')
+                  : tr('about {t}, after the tasks', { t: fmtMin(eod.est_min) })}
+            </div>
+          </div>
+          {active && <span className="td-eod-b"><TestLauncher t={eod} day={day} ctx={ctx} /></span>}
+          {!active && test && <button type="button" className="btn" onClick={() => ctx.go({ kind: 'test', id: test.id })}><span>{tr('Open')}</span></button>}
+        </div>
+      )}
+      <DayNotes day={day} ctx={ctx} />
+    </section>
   )
 }
 
